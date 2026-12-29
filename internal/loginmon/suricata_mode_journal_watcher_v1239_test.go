@@ -74,7 +74,8 @@ func TestSuricataMode_KeepsJournalWatcherAndBansSSHFailures(t *testing.T) {
 		t.Fatalf("mode=suricata: 30 sshd failures from 192.0.2.11 produced no ban")
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := atomic.LoadInt64(&bans); got != 1 {
-		t.Fatalf("ban events for 192.0.2.11 = %d, want exactly 1", got)
+	// v1.242: at most one ban of each strength (temporary, escalated, permanent).
+	if got := atomic.LoadInt64(&bans); got < 1 || got > 3 {
+		t.Fatalf("ban events for 192.0.2.11 = %d, want 1 to 3 (one of each strength)", got)
 	}
 }

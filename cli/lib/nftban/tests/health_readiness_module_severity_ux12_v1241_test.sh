@@ -59,7 +59,7 @@ chmod 0755 "$T/stubs/nft" "$T/stubs/systemctl"
 # existing `[[ -r ]]` guard in cmd_health.sh leaves its code at 0, so only BotScan can raise.
 rm -f "$T/lib/core/nftban_firewall_transition_health.sh"
 # Committed install transaction, so the install axis is not what raises the verdict.
-printf 'INSTALL_STATE=COMMITTED\n' > "$T/state/install_state"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/state/install_state"
 
 # ---------------------------------------------------------------------------
 echo "=== U: nftban_render_operator_readiness, 6th argument (unit) ==="

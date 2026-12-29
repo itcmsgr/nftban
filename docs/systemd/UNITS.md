@@ -14,7 +14,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 > `OnBootSec=` directives where applicable. The unit file is authoritative; this
 > table is a curated projection.
 
-## Timers (21)
+## Timers (22)
 
 | Timer | Schedule | Purpose |
 |-------|----------|---------|
@@ -27,6 +27,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-core-feeds.timer` | Daily 3:20 + boot+15m | Threat feed updates |
 | `nftban-rbl-check.timer` | Twice daily 02:00/14:00 + boot+10m | RBL verification |
 | `nftban-pro-inventory.timer` | Daily 4:00 + boot+30m | Pro inventory collection |
+| `nftban-pro-health.timer` | Every 5min, off by default (opt-in) | Pro health report |
 | `nftban-pro-license.timer` | Every 6h + boot+5m | License validation |
 | `nftban-core-geoip.timer` | Weekly Sun 2:30 + boot+30m | GeoIP database update |
 | `nftban-geoban-refresh.timer` | Weekly Mon 3:30 + persistent | GeoBan country-CIDR refresh |
@@ -40,7 +41,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-soak.timer` | Every 2h at HH:17 (staggered off cron storm) | Soak validation (read-only checks + bounded rebuild) |
 | `nftban-tunnel.timer` | Every 5min | DNS tunnel suspicion scan |
 
-## Services (31)
+## Services (32)
 
 | Service | Category | Purpose |
 |---------|----------|---------|
@@ -56,7 +57,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-boot-bypass-guard.service` | oneshot | As of v1.235: runs only with `nftban=disabled`, after `nftables.service`; if NFTBan tables were loaded anyway, deletes `ip`/`ip6 nftban` and records it |
 | `nftban-boot-content.service` | oneshot, early boot | As of v1.236: after `nftables.service` and before `network-pre.target`, loads the durable whitelist, `blacklist.d` bans and feeds into the sets the boot projection created (same renderer as reload/rebuild); skipped when disabled, bypassed or inert; result in `/run/nftban/boot-content.state` |
 | `nftban-boot-normal.service` | oneshot, early boot | As of v1.235: without the bypass, restores a projection set aside by a previous bypass boot, and keeps the projection inert while NFTBan is disabled |
-| `nftban-commit-confirm-boot.service` | oneshot, early boot | As of v1.235: decides a pending `nftban firewall rebuild --confirm` apply at boot, before the daemon; repeats the alarm while a rollback has failed |
+| `nftban-commit-confirm-boot.service` | oneshot, early boot | As of v1.235: decides a pending `nftban firewall rebuild --confirm` apply at boot, before the daemon; repeats the alarm while a rollback has failed. As of v1.242: after a rollback at boot it starts the firewall again that the unconfirmed `nftban enable` had switched off |
 | `nftban-unified-exporter.service` | oneshot | Metrics export |
 | `nftban-watchdog.service` | oneshot | Watchdog check |
 | `nftban-core-feeds.service` | oneshot | Feed updates |
@@ -66,6 +67,7 @@ package inventory projection: `install/packaging/systemd/nftban-systemd-install.
 | `nftban-update-check.service` | oneshot | Update check (unprivileged) |
 | `nftban-update-apply.service` | oneshot | Auto-update apply (gated) |
 | `nftban-pro-inventory.service` | oneshot | Pro inventory |
+| `nftban-pro-health.service` | oneshot | Pro health report (runs as `nftban`) |
 | `nftban-pro-license.service` | oneshot | Pro license check |
 | `nftban-alert@.service` | template | Alert notifications |
 | `nftban-botscan.service` | oneshot | Bot scanner processor (Clock 3) |

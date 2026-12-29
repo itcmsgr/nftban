@@ -79,7 +79,8 @@ echo "=== v1.209.2 BotScan collector gather streaming ==="
 if grep -qE 'new="\$\(nftban_http_read_incremental' "$COLLECTOR"; then
   no "T0 collector still uses new=\$(read_incremental) bash slurp"
 else ok "T0 collector no longer captures read into a bash variable (no 10MB/source slurp)"; fi
-grep -qE 'nftban_http_read_incremental "\$canon" 2>/dev/null > >\(spool_append_batch "\$_bts" >&"\$_spfd"\)' "$COLLECTOR" \
+# v1.242: the rest of a rotated log goes through the same stream, before the new file.
+grep -qE '\{ rotated_rest "\$canon"; nftban_http_read_incremental "\$canon" 2>/dev/null; \} > >\(spool_append_batch "\$_bts" >&"\$_spfd"\)' "$COLLECTOR" \
   && ok "T0 collector streams read_incremental into the spool (v1.239 batch-marker writer)" || no "T0 streaming append not found in collector"
 
 # T1: cycle 1 — new bytes stream to spool, cursor advances.

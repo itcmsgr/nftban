@@ -24,6 +24,8 @@ set -Eeuo pipefail
 # Prevent double-loading
 [[ -n "${NFTBAN_LOGGER_LOADED:-}" ]] && return 0
 readonly NFTBAN_LOGGER_LOADED=1
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # Source central config for canonical paths (NO HARDCODED FALLBACKS)
 # shellcheck source=/etc/nftban/nftban.conf
@@ -114,7 +116,7 @@ nftban_log() {
         log_dir="$(dirname "$NFTBAN_LOG_FILE")"
 
         if [[ -w "$log_dir" ]] || [[ -w "$NFTBAN_LOG_FILE" ]]; then
-            echo "$log_line" >> "$NFTBAN_LOG_FILE" 2>/dev/null || true
+            nftban_log_line "$NFTBAN_LOG_FILE" "$log_line" || true
         fi
     fi
 
@@ -186,7 +188,7 @@ nftban_log_to_module_file() {
     log_dir="$(dirname "$module_log")"
 
     if [[ -w "$log_dir" ]] || [[ -w "$module_log" ]]; then
-        echo "$log_line" >> "$module_log" 2>/dev/null || true
+        nftban_log_line "$module_log" "$log_line" || true
     fi
 }
 

@@ -170,7 +170,7 @@ else
 
     # JSONL integrity of the newest per-update-run record (Z6 self-bounded log).
     jsonl_result="n/a"
-    newest_jsonl="$(find "$NFTLOG/update-runs" -type f -name 'run.jsonl' -printf '%T+ %p\n' 2>/dev/null | sort | tail -1 | awk '{print $2}')"
+    newest_jsonl="$(find "${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-runs" "$NFTLOG/update-runs" -type f -name 'run.jsonl' -printf '%T+ %p\n' 2>/dev/null | sort | tail -1 | awk '{print $2}')"
     if [ -n "$newest_jsonl" ] && [ -f "$newest_jsonl" ]; then
         bad=0
         while IFS= read -r line; do

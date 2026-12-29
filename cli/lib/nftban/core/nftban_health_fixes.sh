@@ -36,12 +36,16 @@
 set -Eeuo pipefail
 
 # Prevent double-loading
-[[ -n "${_NFTBAN_HEALTH_FIXES_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_HEALTH_FIXES_LOADED:-}" ]] \
+    && declare -F _nftban_hf_reinstall_cmd >/dev/null && return 0
 _NFTBAN_HEALTH_FIXES_LOADED=1
 
 # v1.236: direct nft writes go through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh"
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_enter_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # Default paths (for direct sourcing compatibility)
 : "${NFTBAN_LIB_DIR:=/usr/lib/nftban}"
@@ -158,18 +162,25 @@ nftban_health_fix_auditor_acls() {
     local acl_errors=0
 
     # Log directory - auditor needs traverse (x) and read (r) on specific logs
+    local log_real sub
+    declare -F perms_opened_file >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" 2>/dev/null || true
     if [[ -d ${NFTBAN_LOG_DIR} ]]; then
+        log_real="$(realpath -- "${NFTBAN_LOG_DIR}")"
         setfacl -m g:nftban-auditor:x ${NFTBAN_LOG_DIR} 2>/dev/null || ((++acl_errors))
         for logfile in bans.log login_monitor.log feeds.log nftban-actions.log ddos.log portscan.log; do
-            [[ -f "${NFTBAN_LOG_DIR}/$logfile" ]] && setfacl -m g:nftban-auditor:r "${NFTBAN_LOG_DIR}/$logfile" 2>/dev/null || true
+            # v1.242: on the opened file, never by its name
+            [[ ! -f "$log_real/$logfile" ]] || perms_opened_file "$log_real/$logfile" setfacl -m g:nftban-auditor:r \
+                || echo "  ⚠ Auditor access not set: ${NFTBAN_LOG_DIR}/$logfile (ls -l shows what it is)"
         done
     fi
 
     # Reports directory - auditor needs traverse to reach auditors/ subdir
     if [[ -d "${NFTBAN_DATA_DIR}" ]]; then
         setfacl -m g:nftban-auditor:x "${NFTBAN_DATA_DIR}" 2>/dev/null || ((++acl_errors))
-        [[ -d "${NFTBAN_DATA_DIR}/reports" ]] && setfacl -m g:nftban-auditor:x "${NFTBAN_DATA_DIR}/reports" 2>/dev/null || ((++acl_errors))
-        [[ -d "${NFTBAN_DATA_DIR}/reports/auditors" ]] && setfacl -m g:nftban-auditor:rx "${NFTBAN_DATA_DIR}/reports/auditors" 2>/dev/null || ((++acl_errors))
+        # v1.242: these two belong to the service account: on the folder that was entered
+        for sub in reports:x reports/auditors:rx; do
+            ( nftban_enter_dir "${NFTBAN_DATA_DIR}/${sub%:*}" && setfacl -m "g:nftban-auditor:${sub#*:}" . ) 2>/dev/null || ((++acl_errors))
+        done
     fi
 
     # Config directory - auditor needs read access to view (not modify) configuration
@@ -254,12 +265,10 @@ nftban_health_fix_permissions() {
             # locks. Each name below, with its nftban writer:
             #   queue.lock                  nftban-queue-processor (helpers/nftban_task_queue.sh)
             #   botscan-processor.lock      nftban-botscan-collector / nftban-botscan-processor
-            #   suricata_fallback_requested nftban watchdog run (core/nftban_watchdog_checks.sh)
-            #   .sync_last .sync_last.pending  nft_ipc_sync, also called by the queue processor
             # A file written by tmp+mv in this nftban-owned directory needs no re-own. chown -h on a
             # regular file only: a symlink planted here is never followed.
             local _rf
-            for _rf in queue.lock botscan-processor.lock suricata_fallback_requested .sync_last .sync_last.pending; do
+            for _rf in queue.lock botscan-processor.lock; do
                 if [[ -f "/run/nftban/$_rf" && ! -L "/run/nftban/$_rf" ]]; then
                     chown -h nftban:nftban "/run/nftban/$_rf" 2>/dev/null || true
                 fi
@@ -272,8 +281,14 @@ nftban_health_fix_permissions() {
             fi
             # Fix socket ownership explicitly (root:nftban for daemon IPC)
             if [[ -S /run/nftban/nftband.sock ]]; then
-                chown root:nftban /run/nftban/nftband.sock 2>/dev/null || true
-                chmod 660 /run/nftban/nftband.sock 2>/dev/null || true
+                chown -h root:nftban /run/nftban/nftband.sock 2>/dev/null || true
+                # v1.242: the mode is set by the program that makes the socket (nftband.socket, or the
+                # daemon), so a wrong one is reported here with the command that makes the socket again.
+                local _sock_mode
+                _sock_mode="$(stat -c '%a' /run/nftban/nftband.sock 2>/dev/null)"
+                if [[ -n "$_sock_mode" && "$_sock_mode" != 660 ]]; then
+                    echo "  ⚠ /run/nftban/nftband.sock has mode $_sock_mode, expected 660. Make it again: systemctl restart nftband"
+                fi
             fi
         fi
 
@@ -373,6 +388,7 @@ nftban_health_fix_permissions() {
 
     local fixed_count=0
     local need_root_count=0
+    local legacy_left=0
     declare -a need_root_fixes=()
 
     for dir in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
@@ -392,8 +408,18 @@ nftban_health_fix_permissions() {
             local can_fix=0
             local issues=()
 
+            # v1.242: root changes a directory only through core/nftban_permissions.sh, which did not load here
+            if [[ $running_as_root -eq 1 ]]; then
+                if [[ "$current_perms $current_owner:$current_group" != "$expected_perms $expected_owner:$expected_group" \
+                      && "0$current_perms $current_owner:$current_group" != "$expected_perms $expected_owner:$expected_group" ]]; then
+                    echo "  ✖ Not corrected: $dir is $current_perms $current_owner:$current_group, wanted $expected_perms ${expected_owner}:${expected_group}"
+                    legacy_left=1
+                fi
+                continue
+            fi
+
             # Check if we own this directory (can fix permissions)
-            if [[ "$current_owner" == "nftban" ]] || [[ $running_as_root -eq 1 ]]; then
+            if [[ "$current_owner" == "nftban" ]]; then
                 can_fix=1
             fi
 
@@ -412,25 +438,10 @@ nftban_health_fix_permissions() {
 
             # Check ownership
             if [[ "$current_owner" != "$expected_owner" ]] || [[ "$current_group" != "$expected_group" ]]; then
-                if [[ $running_as_root -eq 1 ]]; then
-                    # Verify user/group exists before changing
-                    if [[ "$expected_owner" == "nftban" ]] && ! id -u nftban >/dev/null 2>&1; then
-                        continue  # Skip if nftban user doesn't exist
-                    fi
-                    local target_group="$expected_group"
-                    if [[ "$expected_group" == "nftban" ]] && ! getent group nftban >/dev/null 2>&1; then
-                        target_group="$expected_owner"  # Fallback to owner
-                    fi
-
-                    if chown "${expected_owner}:${target_group}" "$dir" 2>/dev/null; then
-                        issues+=("owner: $current_owner:$current_group → ${expected_owner}:${target_group}")
-                    fi
-                else
-                    # Not root, can't change ownership
-                    need_root_fixes+=("$dir: chown ${expected_owner}:${expected_group} (currently $current_owner:$current_group)")
-                    # v1.19.20 FIX
-                    ((need_root_count++)) || true
-                fi
+                # Not root, can't change ownership
+                need_root_fixes+=("$dir: chown ${expected_owner}:${expected_group} (currently $current_owner:$current_group)")
+                # v1.19.20 FIX
+                ((need_root_count++)) || true
             fi
 
             # Report what we fixed
@@ -445,6 +456,10 @@ nftban_health_fix_permissions() {
     # /usr/share/nftban are package files. Detected and reported, never written.
     local usr_drift=0
     _nftban_hf_usr_check || usr_drift=1
+    if [[ $legacy_left -eq 1 ]]; then
+        echo "  ✖ ${lib_dir}/core/nftban_permissions.sh did not load — run: $(_nftban_hf_reinstall_cmd)"
+        usr_drift=1
+    fi
 
     # v1.241 FS-NOFOLLOW-001 (D13/D14): the Suricata log directory and its files are corrected by the
     # permissions module (perms_enforce_log_files, perms_enforce_suricata_identity). This branch runs
@@ -530,18 +545,27 @@ nftban_health_fix_directories() {
             fi
 
             if [[ $can_create -eq 1 ]]; then
-                # We can create this directory
-                if mkdir -p "$dir" 2>/dev/null; then
-                    # Set ownership (only if root or already correct owner)
-                    if [[ $running_as_root -eq 1 ]]; then
-                        chown "${owner}:${group}" "$dir" 2>/dev/null || true
-                        chmod "$perms" "$dir" 2>/dev/null || true
-                        echo "  ✓ Created $dir (${perms} ${owner}:${group})"
-                    else
-                        # nftban user created it, ownership is already correct
-                        chmod "$perms" "$dir" 2>/dev/null || true
-                        echo "  ✓ Created $dir (${perms} ${owner}:${group})"
+                # We can create this directory. Root (v1.242): through _perms_fix_dir, which works in the
+                # directory it entered and refuses a link; the account: by name, it can only reach its own.
+                local mk_why="mkdir failed (check parent directory permissions)" mk_rc=0
+                if [[ $running_as_root -eq 1 ]]; then
+                    if ! declare -F _perms_fix_dir >/dev/null 2>&1; then
+                        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" 2>/dev/null || true
                     fi
+                    if declare -F _perms_fix_dir >/dev/null 2>&1; then
+                        [[ "$owner" == root ]] || id -u "$owner" >/dev/null 2>&1 || owner=root
+                        mk_why="$(_perms_fix_dir "$dir" "${owner}:${group}" "$perms")" || mk_rc=$?
+                        [[ $mk_rc -ne 10 ]] || mk_rc=0
+                    else
+                        mk_rc=1; mk_why="core/nftban_permissions.sh did not load"
+                    fi
+                elif mkdir -p "$dir" 2>/dev/null; then
+                    chmod "$perms" "$dir" 2>/dev/null || true
+                else
+                    mk_rc=1
+                fi
+                if [[ $mk_rc -eq 0 ]]; then
+                    echo "  ✓ Created $dir (${perms} ${owner}:${group})"
                     : $((fixed_count++))
 
                     # Log to audit trail
@@ -549,8 +573,7 @@ nftban_health_fix_directories() {
                         perms_log_audit "Health auto-fix: Created directory $dir ($perms $owner:$group)"
                     fi
                 else
-                    # mkdir failed
-                    need_root_dirs+=("$dir: mkdir failed (check parent directory permissions)")
+                    need_root_dirs+=("$dir: $mk_why")
                     # v1.19.20 FIX
                     ((need_root_count++)) || true
                 fi
@@ -1716,12 +1739,6 @@ nftban_health_fix_daemon_memory() {
             return 1
         fi
     fi
-
-    # Save metrics for trending
-    local metrics_file="${NFTBAN_RUN_DIR:-/run/nftban}/daemon_memory.dat"
-    echo "$(date +%s) $rss_kb $uptime_sec $mb_per_hour $memory_pressure" >> "$metrics_file" 2>/dev/null || true
-    # Keep only last 100 entries
-    tail -100 "$metrics_file" > "$metrics_file.tmp" 2>/dev/null && mv "$metrics_file.tmp" "$metrics_file" 2>/dev/null || true
 
     return 0
 }

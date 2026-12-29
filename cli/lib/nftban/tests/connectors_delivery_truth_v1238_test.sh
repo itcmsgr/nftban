@@ -91,8 +91,8 @@ conf a-es 'CONNECTOR_NAME="a-es"' 'CONNECTOR_TYPE="elasticsearch"' 'CONNECTOR_EN
 out=$(run)
 grep -q 'auth=ok' "$W/recv" 2>/dev/null && grep -q 'metric=True' "$W/recv" && ok "document received at the destination with the configured credentials" || no "ES delivery/auth" "$(cat "$W/recv" 2>/dev/null) $out"
 [[ "$out" == *"R elasticsearch 1/0"* && "$out" == *"RC=0"* ]] && ok "recorded as delivered only after the 201 acknowledgement" || no "ES result" "$out"
-grep -qF "$P" "$W/curl_argv" && no "password visible in curl argv" || ok "password not on curl argv (netrc file)"
-[[ -z "$(ls -A "$W/run")" ]] && ok "netrc file removed" || no "netrc file left in run dir"
+grep -qF "$P" "$W/curl_argv" && no "password visible in curl argv" || ok "password not on curl argv"
+[[ -z "$(ls -A "$W/run")" ]] && ok "no credential file in the run directory" || no "credential file left in run dir"
 
 echo "=== a second connector does not inherit the first one's credentials ==="
 conf b-es 'CONNECTOR_NAME="b-es"' 'CONNECTOR_TYPE="elasticsearch"' 'CONNECTOR_ENABLED="true"' "CONNECTOR_ES_URL=\"$URL\""
@@ -150,9 +150,10 @@ add() {   # add <directory>: the real _cmd_connector_add and _connector_save
       _connector_config_path(){ echo "$NFTBAN_CONNECTORS_DIR/$1.conf"; }
       _connector_exists(){ return 1; }
       _connector_print_error(){ echo "ERR $*"; }; _connector_print_success(){ echo "OK $*"; }
+      source "$3"   # cmd_connector.sh loads it too
       eval "$1"; eval "$2"; rc=0
       _cmd_connector_add t1 --type file --path /tmp/t1.json || rc=$?   # as cli/sbin/nftban: errexit is off inside
-      exit "$rc"' _ "$save_fn" "$add_fn" 2>&1) || rc=$?
+      exit "$rc"' _ "$save_fn" "$add_fn" "$(dirname "$CON")/../lib/nftban_config_kv.sh" 2>&1) || rc=$?
     out+=" rc=$rc"
 }
 add_fn=$(awk '/^_cmd_connector_add\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$CON")

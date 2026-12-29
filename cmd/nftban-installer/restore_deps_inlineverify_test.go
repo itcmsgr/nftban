@@ -310,10 +310,11 @@ func TestInlineVerify_4B4_IsSafetyNetRemovalSafe_NoMutation(t *testing.T) {
 	dep := newInlineVerifyDepWithTarget(t, mock, "csf")
 	_, _ = dep.IsSafetyNetRemovalSafe(context.Background())
 
-	// Allowed Run commands (read-only): ss -tlnp; nothing else.
+	// Allowed Run commands (read-only): ss -tln --cgroup (v1.242) and ss -tlnp; nothing else.
 	allowedRun := func(cmd executor.RecordedCommand) bool {
 		if cmd.Name == "ss" {
-			if len(cmd.Args) == 1 && cmd.Args[0] == "-tlnp" {
+			switch strings.Join(cmd.Args, " ") {
+			case "-tlnp", "-tln --cgroup":
 				return true
 			}
 		}

@@ -38,7 +38,7 @@ func seedHappyPreflight(mock *executor.MockExecutor) {
 	// nft in PATH — mock the sh -c command-v check
 	mock.RunResults["sh:-c:command -v nft >/dev/null 2>&1"] = executor.Result{ExitCode: 0}
 	// state marker is terminal
-	mock.Files["/var/lib/nftban/state/install_state"] = []byte("COMMITTED\n")
+	mock.Files["/var/lib/nftban/state/install_state"] = installStateFixture("COMMITTED")
 }
 
 // Tests for Preflight ────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ func TestPreflight_MissingNft_Fails(t *testing.T) {
 func TestPreflight_StaleInProgress_IsWarning(t *testing.T) {
 	mock := executor.NewMockExecutor()
 	seedHappyPreflight(mock)
-	mock.Files["/var/lib/nftban/state/install_state"] = []byte("PREPARE_COMPLETE\n")
+	mock.Files["/var/lib/nftban/state/install_state"] = installStateFixture("PREPARE_COMPLETE")
 
 	res := Preflight(mock, newTestLogger(), "")
 	if !res.Passed {
@@ -292,4 +292,41 @@ func hasCheckFailed(res *PreflightResult, name string) bool {
 		}
 	}
 	return false
+}
+
+// installStateFixture is the file as the installer writes it: a comment header and KEY=VALUE lines.
+func installStateFixture(st string) []byte {
+	return []byte("# NFTBan install state\n# Do not edit\nINSTALL_STATE=" + st +
+		"\nINSTALL_MODE=upgrade\nINSTALL_VERSION=1.241.1\nPHASE_REACHED=validate\nFAILURE_REASON=\n")
+}
+
+// v1.242 BUG-UPDATE-PREFLIGHT-MATCHES-WHOLE-INSTALL-STATE-FILE-AGAINST-BARE-TOKENS: every
+// terminal state of the real file is terminal here; a record without a state is not.
+func TestPriorState_ReadsTheRealFile(t *testing.T) {
+	const path = "/var/lib/nftban/state/install_state"
+	for st, stale := range map[string]bool{
+		"COMMITTED": false, "DEGRADED": false, "APPLIED_UNVERIFIED": false, "FAILED_REBUILD": false,
+		"FAILED_PREFLIGHT_DISK_SPACE": false, "REBUILD_REFUSED_BUSY": false,
+		"PREPARE_COMPLETE": true, "SWITCH_COMPLETE": true,
+	} {
+		mock := executor.NewMockExecutor()
+		seedHappyPreflight(mock)
+		mock.Files[path] = installStateFixture(st)
+		if got := isStaleInProgress(mock); got != stale {
+			t.Errorf("%s: stale=%t, want %t", st, got, stale)
+		}
+		r := BuildRecoveryPlan(mock)
+		if r.Available == stale {
+			t.Errorf("%s: recovery available=%t", st, r.Available)
+		}
+		if note := strings.Join(r.Notes, "|"); !strings.Contains(note, "prior install_state = "+st) || strings.Contains(note, "INSTALL_MODE") {
+			t.Errorf("%s: notes %q", st, note)
+		}
+	}
+	mock := executor.NewMockExecutor()
+	seedHappyPreflight(mock)
+	mock.Files[path] = []byte("# NFTBan install state\nINSTALL_MODE=upgrade\n")
+	if !isStaleInProgress(mock) {
+		t.Error("a record without INSTALL_STATE= must be reported, not read as finished")
+	}
 }

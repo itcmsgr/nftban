@@ -372,7 +372,11 @@ nftban_geoban_apply_to_nftables() {
 
         if nft_ipc_sync_or_apply "geoban" "$element_fragment" 2>/dev/null; then
             rm -f "$element_fragment" 2>/dev/null
-            nftban_success "Added $cidr_count_v4 IPv4 CIDRs to $set_v4"
+            if [[ "${NFTBAN_IPC_SYNC_LAST_EFFECT:-}" == partial ]]; then
+                nftban_warn "GeoBan IPv4 not fully applied, the sync was partial (${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown})"
+            else
+                nftban_success "Added $cidr_count_v4 IPv4 CIDRs to $set_v4"
+            fi
         else
             rm -f "$element_fragment" 2>/dev/null
             nftban_error "Failed to add IPv4 CIDRs (IPC command failed)"
@@ -402,7 +406,11 @@ nftban_geoban_apply_to_nftables() {
         # v1.213.0: FULL sync (durable geoban.d source) with legacy additive fallback
         if nft_ipc_sync_or_apply "geoban" "$element_fragment" 2>/dev/null; then
             rm -f "$element_fragment" 2>/dev/null
-            nftban_success "Added $cidr_count_v6 IPv6 CIDRs to $set_v6"
+            if [[ "${NFTBAN_IPC_SYNC_LAST_EFFECT:-}" == partial ]]; then
+                nftban_warn "GeoBan IPv6 not fully applied, the sync was partial (${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown})"
+            else
+                nftban_success "Added $cidr_count_v6 IPv6 CIDRs to $set_v6"
+            fi
         else
             rm -f "$element_fragment" 2>/dev/null
             # v1.235 P1S-A (owner 2026-10-08): propagate the failure like IPv4 (it only
@@ -417,6 +425,11 @@ nftban_geoban_apply_to_nftables() {
     # =========================================================================
 
     echo ""
+    # v1.242: a partial sync is said, never reported as applied (one sync covers both families).
+    if [[ "${NFTBAN_IPC_SYNC_LAST_EFFECT:-}" == partial ]]; then
+        nftban_warn "GeoBan not fully applied: the sync was partial (${NFTBAN_IPC_SYNC_LAST_REASONS:-unknown})"
+        return 0
+    fi
     nftban_success "GeoBan applied to dedicated geoban sets!"
     nftban_info "IPv4: $cidr_count_v4 CIDRs added to $table_v4 $set_v4"
     if [[ "$has_ipv6" == "true" && $cidr_count_v6 -gt 0 ]]; then
@@ -594,7 +607,8 @@ nftban_geoban_fetch_bash() {
     # line must be an IPv4 CIDR (the IPDENY zone format); a bad file is never installed, so an
     # existing good file stays in place and no false success is reported.
     local bad_lines
-    bad_lines=$(grep -vcE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+[[:space:]]*$' "$cache_file" || true)
+    local octet='(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])' # v1.242: 999.1.2.3/99 is no range either
+    bad_lines=$(LC_ALL=C grep -avcE "^($octet\\.){3}$octet/(3[0-2]|[12]?[0-9])[[:space:]]*$" "$cache_file" || true)
     if [[ "${bad_lines:-0}" -ne 0 ]]; then
         nftban_error "Downloaded data for $cc has ${bad_lines} invalid line(s); nothing changed"
         rm -f "$cache_file"
@@ -1035,7 +1049,6 @@ nftban_geoban_list() {
 
     echo "╔═══════════════════════════════════════════════════════════════════════════╗"
     echo "║  🌍 GeoBan Active Countries                                              ║"
-    echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
     echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     echo ""
 
@@ -1212,7 +1225,6 @@ nftban_geoban_status() {
 
     echo "╔═══════════════════════════════════════════════════════════════════════════╗"
     echo "║  🌍 GeoBan Status                                                        ║"
-    echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
     echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     echo ""
 

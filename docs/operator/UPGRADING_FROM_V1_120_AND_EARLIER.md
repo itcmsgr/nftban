@@ -94,9 +94,8 @@ optional leading-letter strip). Inputs like `not-a-version`,
 
 The companion document
 [`docs/operator/CSF_REMOVAL_AND_TAKEOVER.md`](CSF_REMOVAL_AND_TAKEOVER.md)
-recommends the codified `nftban firewall takeover --panel-auto-takeover`
-path for disarming CSF before upgrade. If your local operator
-sequence diverges and reaches `da build remove_csf`, note that the
+describes how to switch CSF off by hand. As of v1.242.0 NFTBan does not
+do this for you. If you use `da build remove_csf`, note that the
 DirectAdmin command **deletes `/etc/csf/csf.allow` and
 `/etc/csf/csf.deny`** as part of its full removal pass. If you have
 operator-curated entries in those files you may want to re-arm CSF
@@ -112,9 +111,7 @@ These files are NOT recreated by `da build set csf yes && da build csf`
 — that command re-fetches CSF from upstream and writes default
 configurations. Operator entries must be restored from your backup.
 
-The codified takeover path (`nftban firewall takeover`) preserves
-`/etc/csf/` byte-equivalent and avoids this issue entirely, but is a
-disarm (reversible) rather than a remove (over-removal).
+`da build set csf no` keeps `/etc/csf/` and avoids this issue.
 
 ## Code references
 

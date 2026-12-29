@@ -654,6 +654,8 @@ echo "[C5] clause 5 — no fall-through OK"
 declare -a DECLARED_STATES=(
   DEGRADED_BACKLOG_GROWING DEGRADED_BUDGET_HIT DEGRADED_INPUT_BLIND
   DISABLED_BY_CONFIG ERROR_RUNTIME_FAILURE OK_SCANNED_BOTS_FOUND OK_SCANNED_NO_BOTS
+  # v1.242: a quiet scan is not a blind scan; a missing or unreadable source has its own state.
+  OK_NO_NEW_INPUT OK_NEW_LINES_HARMLESS DEGRADED_SOURCE_MISSING DEGRADED_SOURCE_UNREADABLE
 )
 EMITTED=$(awk '/^nftban_botscan_health_state\(\)/{c=1} c{print} c&&/^}/{exit}' "$ADAPT" \
           | grep -oE 'echo "[A-Z_]+"' | sed -e 's/^echo "//' -e 's/"$//' | sort -u)
@@ -664,8 +666,8 @@ else
   no "C5.1 emittable-state population changed" "emitted=[$(printf '%s' "$EMITTED" | tr '\n' ' ')] declared=[$(printf '%s' "$DECLARED" | tr '\n' ' ')]"
 fi
 # Plus the states written directly by nftban_botscan.sh, bypassing the classifier
-# (v1.239: OK_NO_NEW_INPUT = collector-fed host, empty spool).
-for s in DISABLED_BY_CONFIG NO_INPUT_DISCOVERED OK_NO_NEW_INPUT; do
+# (v1.242: OK_NO_NEW_INPUT comes from the classifier now, so an empty spool cannot hide an unreadable log).
+for s in DISABLED_BY_CONFIG NO_INPUT_DISCOVERED; do
   grep -q "health_state=\"$s\"" "$BOTSCAN" \
     && ok "C5.2 direct-write state $s is present in nftban_botscan.sh (bypasses the classifier)" \
     || no "C5.2 direct-write state $s no longer written — reader coverage assumptions change"
@@ -762,7 +764,7 @@ C5R="$(reader_check)"; C5R_RC="${C5R%%|*}"
 # record, the reader must reach its verdict through a branch that NAMES the
 # state class. Executed, not grepped: OK_* may return OK; nothing else may.
 echo "  --- clause 5 positive-assertion coverage matrix (enabled, timer active, handoff clean) ---"
-for s in DEGRADED_BACKLOG_GROWING DEGRADED_BUDGET_HIT DEGRADED_INPUT_BLIND NO_INPUT_DISCOVERED; do
+for s in DEGRADED_BACKLOG_GROWING DEGRADED_BUDGET_HIT DEGRADED_INPUT_BLIND DEGRADED_SOURCE_MISSING DEGRADED_SOURCE_UNREADABLE NO_INPUT_DISCOVERED; do
   fixture true "$s" 10 0 false
   r="$(reader_check)"; r="${r%%|*}"
   [[ "$r" != "0" ]] \

@@ -104,6 +104,11 @@ run_server() {
               nftban_rbl_update_state nftban_rbl_check_new_listing nftban_rbl_send_alert \
               nftban_rbl_check_ip_parallel nftban_rbl_check_ip
     local rc=0
+    if [[ "${STRICT:-0}" == 1 ]]; then
+      host() { return 127; }; export -f host
+      set -Eeuo pipefail; trap 'echo ERRTRAP' ERR
+      nftban_cmd_rbl_server check --fresh 2>&1; echo "RC=$?"; exit 0
+    fi
     nftban_cmd_rbl_server check --fresh 2>&1 || rc=$?
     echo "RC=$rc"
   )
@@ -147,6 +152,11 @@ printf '%s\n' "$o" | grep -qE '^Checking: 198\.19\.100\.50' && ok "T6 new public
 # 7. zero eligible hostname answers => self-only (Total=2)
 o="$(run_server "")"
 [[ "$(total_line "$o")" == "2" ]] && ok "T7 zero hostname answers => self only (Total=2)" || no "T7 Total wrong ($(total_line "$o"))"
+
+# 7b. v1.242: no answer is UNKNOWN, and with the error trap on it is no error of the command.
+has "$o" "UNKNOWN: no address found for host.example" && ok "T7b no answer is shown as UNKNOWN" || no "T7b no answer is not shown as UNKNOWN"
+STRICT=1; o="$(run_server "")"; STRICT=0
+{ ! has "$o" "ERRTRAP" && has "$o" "UNKNOWN: no address found" && has "$o" "RC=0"; } && ok "T7c no 'host' command, error trap on: no script error" || no "T7c script error: $o"
 
 # 8. Total == count of admitted unique public 'Checking:' lines
 o="$(run_server "host.example has address 127.0.1.1")"

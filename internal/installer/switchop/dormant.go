@@ -9,7 +9,7 @@
 // meta:created_date="2026-12-07"
 // meta:description="Backs up and disables+masks ufw/firewalld that are installed but not active, so they cannot start at boot (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW)"
 // meta:inventory.files="internal/installer/switchop/dormant.go"
-// meta:inventory.binaries="cp"
+// meta:inventory.binaries="cp,env"
 // meta:inventory.env_vars=""
 // meta:inventory.config_files="/etc/ufw,/etc/default/ufw,/etc/firewalld"
 // meta:inventory.systemd_units="ufw.service,firewalld.service"
@@ -85,10 +85,14 @@ type backupEntry struct {
 //
 // Any failure returns an error and the caller must change nothing.
 func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix string, withRules bool, now time.Time) (string, error) {
-	if !exec.FileExists(ConflictsBackupBase) {
-		return "", fmt.Errorf("backup location %s does not exist (check: nftban fhs)", ConflictsBackupBase)
+	base := ConflictsBackupBase
+	if !exec.FileExists(base) {
+		if !withRules {
+			return "", fmt.Errorf("backup location %s does not exist (check: nftban fhs)", base)
+		}
+		base = "/root" // a new installation from source: NFTBan's data folder is not there yet
 	}
-	dir := fmt.Sprintf("%s/conflicts_fix_%s_%s", ConflictsBackupBase, now.UTC().Format("20060102_150405"), suffix)
+	dir := fmt.Sprintf("%s/conflicts_fix_%s_%s", base, now.UTC().Format("20060102_150405"), suffix)
 	if err := exec.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("cannot create %s: %w", dir, err)
 	}
@@ -114,6 +118,16 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 			restore = append(restore, p.restore+" < "+f)
 		}
 	}
+	if withRules && exec.CommandExists("nft") {
+		r := exec.Run("nft", "list", "ruleset")
+		if r.ExitCode != 0 {
+			return "", fmt.Errorf("nft list ruleset failed (exit %d): %s", r.ExitCode, strings.TrimSpace(r.Stderr))
+		}
+		if err := exec.WriteFileAtomic(dir+"/nft-ruleset.txt", []byte(r.Stdout), 0o600); err != nil {
+			return "", fmt.Errorf("cannot write %s/nft-ruleset.txt: %w", dir, err)
+		}
+		manifest = append(manifest, "nft rules (for reading): "+dir+"/nft-ruleset.txt")
+	}
 	for _, e := range entries {
 		for _, p := range e.Paths {
 			if !exec.FileExists(p) {
@@ -122,7 +136,9 @@ func writeConflictsBackup(exec executor.Executor, entries []backupEntry, suffix 
 			if err := exec.MkdirAll(dir+"/files", 0o700); err != nil {
 				return "", fmt.Errorf("cannot create %s/files: %w", dir, err)
 			}
-			if r := exec.Run("cp", "-a", "--parents", "--", p, dir+"/files/"); r.ExitCode != 0 {
+			// Relative to /: cp of coreutils 9.1 (Debian 12) ends with 1 for the first absolute path
+			// with -a --parents. The parent directories keep the mode of the originals.
+			if r := exec.Run("env", "-C", "/", "cp", "-a", "--parents", "--", strings.TrimPrefix(p, "/"), dir+"/files/"); r.ExitCode != 0 {
 				return "", fmt.Errorf("cannot copy %s into %s/files (exit %d): %s", p, dir, r.ExitCode, strings.TrimSpace(r.Stderr))
 			}
 			manifest = append(manifest, fmt.Sprintf("file (%s): %s", e.Name, p))
@@ -217,6 +233,7 @@ func VerifyBackup(exec executor.Executor, dir string) error {
 }
 
 // DisableDormant backs up, then disables and masks every dormant competing firewall.
+// v1.242: kept for later evaluation, not reachable in v1.242. NFTBan never changes another firewall.
 // now is injected for tests.
 func DisableDormant(exec executor.Executor, dormant []extfw.Dormant, now time.Time, log *logging.Logger) DormantResult {
 	var res DormantResult

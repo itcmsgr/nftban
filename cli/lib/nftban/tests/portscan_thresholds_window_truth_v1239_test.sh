@@ -41,7 +41,7 @@ PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 mkdir -p "$W/log" "$W/etc/conf.d/portscan" "$W/bin" "$W/data" "$W/cache"
 # PATH without journalctl / systemctl / nft: file source only, nothing live.
-for b in bash date awk sort tr grep wc cat mkdir dirname tail head sed cut stat; do
+for b in bash date awk sort tr grep wc cat mkdir dirname tail head sed cut stat dd; do
     p=$(command -v "$b") && ln -s "$p" "$W/bin/$b"
 done
 

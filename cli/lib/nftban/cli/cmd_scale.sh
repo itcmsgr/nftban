@@ -59,7 +59,7 @@ _scale_show() {
             echo "Scale data not available — daemon may not be running."
             echo ""
             echo "The daemon maintains in-memory counters for all nft sets."
-            echo "Start it with: systemctl start nftband"
+            echo "Start it with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
         fi
         return 1
     fi

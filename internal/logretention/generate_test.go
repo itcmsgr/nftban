@@ -93,6 +93,43 @@ func TestGenerateActivatesAndWritesState(t *testing.T) {
 	}
 }
 
+// v1.242: the two FHS gates leave SelfBoundedForensicLogs out of the rotation targets. That is right only
+// while logrotate never gets one of these records: no stanza names or matches it, in no generated file.
+func TestSelfBoundedLogsNeverReachLogrotate(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Generate(baseOpts(dir)); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var patterns []string
+	for _, name := range []string{"nftban", "nftban-suricata"} {
+		for _, f := range strings.Fields(readFile(t, filepath.Join(dir, "logrotate.d", name))) {
+			if strings.HasPrefix(f, "/") {
+				patterns = append(patterns, f)
+			}
+		}
+	}
+	matches := func(path string) string {
+		for _, p := range patterns {
+			if ok, err := filepath.Match(p, path); err != nil || ok || strings.HasPrefix(path, strings.TrimSuffix(p, "/")+"/") {
+				return p
+			}
+		}
+		return ""
+	}
+	if matches("/var/log/nftban/bans.log") == "" {
+		t.Fatal("control: a rotated log is not found in the generated files")
+	}
+	logs := SelfBoundedForensicLogs()
+	if len(logs) == 0 {
+		t.Fatal("no self-bounded log")
+	}
+	for _, l := range logs {
+		if p := matches(l.Path); p != "" {
+			t.Errorf("%s would be rotated by %s", l.Path, p)
+		}
+	}
+}
+
 // Z3: a second generation with identical inputs must rewrite NOTHING — the policy
 // file keeps its inode + mtime (no churn), the state file keeps its mtime, and
 // Generate reports Unchanged. This is the 15-minute maintenance-timer case.

@@ -90,7 +90,7 @@ head_of() { grep -m1 'System Status' <<<"$1" || true; }
 
 out=$(term "$VDOC" DEGRADED_INPUT_BLIND)
 h=$(head_of "$out")
-[[ "$h" == "  NFTBan v"*" — System Status — PROTECTED · Modules: DEGRADED" ]] \
+[[ "$h" == "  System Status — PROTECTED · Modules: DEGRADED" ]] \
     && ok "M1 BotScan DEGRADED_INPUT_BLIND: headline names the module verdict ('${h#  }')" || bad "M1 headline: '$h'"
 grep -qE '^  Modules\.+ +DEGRADED — action needed' <<<"$out" && ok "M1 SYSTEM Modules line: DEGRADED — action needed" || bad "M1 Modules line: $out"
 grep -qF 'botscan: DEGRADED — some log sources were not scanned (DEGRADED_INPUT_BLIND) (next: nftban botscan status)' <<<"$out" \
@@ -101,7 +101,7 @@ grep -q 'loginmon: ' <<<"$out" && bad "M1 an ACTIVE module was listed as needing
 
 out=$(term "$VDOC" OK_SCANNED_NO_BOTS)
 h=$(head_of "$out")
-[[ "$h" == "  NFTBan v"*" — System Status — PROTECTED" ]] && ok "M2 BotScan OK: headline unchanged" || bad "M2 headline: '$h'"
+[[ "$h" == "  System Status — PROTECTED" ]] && ok "M2 BotScan OK: headline unchanged" || bad "M2 headline: '$h'"
 grep -qE '^  Modules\.+ +ACTIVE$' <<<"$out" && ok "M2 SYSTEM Modules line: ACTIVE" || bad "M2 Modules: $out"
 
 # The emergency ruleset: exit 1 (contract 26_), and the headline says what is active.

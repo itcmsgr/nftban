@@ -87,12 +87,13 @@
 # =============================================================================
 # Exported: the receiver needs to know which profile revision produced a payload,
 # so a field-set change is detectable rather than silent.
-export NFTBAN_PRO_PROFILE_VERSION="1"
+# v1.242: version 2 = version 1 without `hostname` (22 fields; owner decision 2026-11-28: no
+# hostname leaves the host). Version 1 was never sent. Sender: nftban_pro_health_send (lib/nftban_pro.sh).
+export NFTBAN_PRO_PROFILE_VERSION="2"
 
 NFTBAN_PRO_PROFILE_FIELDS=(
     # --- IDENTITY: which host is speaking -----------------------------------
     "server_id|local:server_id"
-    "hostname|local:hostname"
     "nftban_version|local:nftban_version"
 
     # --- OBSERVATION: when this truth was established, and under which schema
@@ -178,7 +179,6 @@ _nftban_pro_local() {
             [[ -r "$f" ]] || return 1
             tr -d '\n' < "$f"
             ;;
-        hostname)       hostname -f 2>/dev/null || hostname ;;
         nftban_version) cat "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null | head -1 ;;
         *) return 1 ;;
     esac
@@ -202,9 +202,14 @@ nftban_pro_profile_build() {
         local vbin="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-validate"
         [[ -x "$vbin" ]] || { echo "nftban_pro_profile_build: validator not executable: $vbin" >&2; return 1; }
         # A validator failure is NOT an empty document — fail loudly.
-        vjson="$("$vbin" --json 2>/dev/null)" || true
+        vjson="$(timeout 60 "$vbin" --json 2>/dev/null)" || true
         [[ -n "$vjson" ]] || { echo "nftban_pro_profile_build: validator produced no document" >&2; return 1; }
     fi
+
+    # Text that is not a JSON object would turn every field into null: that is a failed
+    # observation, not a report.
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$vjson" \
+        || { echo "nftban_pro_profile_build: the validator document is not a JSON object" >&2; return 1; }
 
     local out="{" first=1 e field producer val
     for e in "${NFTBAN_PRO_PROFILE_FIELDS[@]}"; do

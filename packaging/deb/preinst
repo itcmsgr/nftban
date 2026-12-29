@@ -773,6 +773,61 @@ nftban_forward_unmanaged_preflight() {
     fi
     return 1
 }
+
+# v1.242 (owner 2026-12-29): NFTBan never stops, disables or changes another firewall or Fail2ban.
+# Beside one, a new installation stays inactive and nftban enable stops. This is the one check of
+# the shell side (texts and backup: firewall_conflict_guide.sh). Only services and their own switch
+# are read, no rules: installed but switched-off tools, left-over configuration files, nftables
+# itself and container networking are no conflict.
+_nxf_line() { # <name> <unit>... -> "<name>|<running|boot|running+boot>|<unit>[,<unit>]"; nothing: neither
+    # The exit code alone is no answer: in a chroot 'systemctl is-active' looks at nothing, prints
+    # nothing and ends with 0 for every unit.
+    _nxf_n=$1; shift; _nxf_r=""; _nxf_b=""; _nxf_us=""
+    for _nxf_u in "$@"; do
+        _nxf_h=""
+        if _nxf_a=$(systemctl is-active "$_nxf_u" 2>/dev/null); then
+            case "$_nxf_a" in active|reloading|refreshing) _nxf_r=running; _nxf_h=1 ;; *) _nxf_blind=1 ;; esac
+        fi
+        if _nxf_a=$(systemctl is-enabled "$_nxf_u" 2>/dev/null) && [ -n "$_nxf_a" ]; then _nxf_b=boot; _nxf_h=1; fi
+        [ -z "$_nxf_h" ] || _nxf_us="$_nxf_us,$_nxf_u"
+    done
+    [ -n "$_nxf_us" ] || return 0
+    [ -z "$_nxf_r" ] || [ -z "$_nxf_b" ] || _nxf_r="running+"
+    echo "$_nxf_n|$_nxf_r$_nxf_b|${_nxf_us#,}"
+}
+# One line per program that runs or starts at boot. rc 0: checked. rc 1: systemctl gives no answer, so
+# no line is not "no conflict".
+nftban_exclusive_firewall_conflicts() {
+    _nxf_blind=""
+    # ufw.service says little: it is active also when ufw is switched off, and 'ufw enable' does not
+    # start it. Its loaded chain (the one that 'ufw status' looks at) says that ufw is running, its own
+    # switch and a unit that is not masked say that it starts at boot.
+    if command -v ufw >/dev/null 2>&1; then
+        _nxf_w=""
+        case "$(iptables -n -L ufw-user-input 2>/dev/null)" in *"Chain ufw-user-input"*) _nxf_w=running ;; esac
+        if grep -Eiq "^[[:space:]]*ENABLED=[\"']?yes" "${NFTBAN_XF_ROOT:-}/etc/ufw/ufw.conf" 2>/dev/null \
+           && [ "$(systemctl is-enabled ufw.service 2>/dev/null)" != masked ]; then
+            _nxf_i=$(_nxf_line ufw ufw.service)
+            case "$_nxf_w:$_nxf_i" in
+                running:*"|boot|"*) echo "ufw|running+boot|ufw.service" ;;
+                *) echo "${_nxf_i:-ufw|running|ufw.service}" ;;
+            esac
+        elif [ -n "$_nxf_w" ]; then
+            echo "ufw|running|ufw.service"
+        fi
+    fi
+    _nxf_line firewalld firewalld.service
+    _nxf_line csf csf.service lfd.service
+    # On Debian and Ubuntu these two units are only other names of netfilter-persistent.
+    for _nxf_i in iptables ip6tables; do
+        _nxf_w=$(_nxf_line "$_nxf_i" "$_nxf_i.service")
+        [ -n "$_nxf_w" ] || continue
+        [ "$(systemctl show -p Id --value "$_nxf_i.service" 2>/dev/null)" = netfilter-persistent.service ] || echo "$_nxf_w"
+    done
+    _nxf_line netfilter-persistent netfilter-persistent.service
+    _nxf_line fail2ban fail2ban.service
+    [ -z "$_nxf_blind" ]
+}
 # End of inlined nftban_immutable_owned library.
 # == END GENERATED immutable-owned lib ==
 
@@ -1068,7 +1123,8 @@ _nftban_nftables_conf_ownership_transition() {
     # support bundle already collects, giving support visibility without adding
     # another logging subsystem.
     _rec_log=/var/log/nftban/installer.log
-    if mkdir -p /var/log/nftban 2>/dev/null; then
+    # The log directory belongs to the service account: only a regular file is written, no link is followed.
+    if mkdir -p /var/log/nftban 2>/dev/null && [ ! -L "$_rec_log" ] && { [ ! -e "$_rec_log" ] || [ -f "$_rec_log" ]; }; then
         {
             echo "MIGRATION=nftables-conf-generated-state"
             echo "CLASSIFICATION=UNKNOWN_EXISTING_CONTENT"
@@ -1077,7 +1133,10 @@ _nftban_nftables_conf_ownership_transition() {
             echo "BACKUP_SHA256=${_s1}"
             echo "TIMESTAMP=${_stamp}"
             echo "RESULT=PRESERVED_AND_CONTINUED"
-        } >> "$_rec_log" 2>/dev/null || true
+        } 2>/dev/null | dd of="$_rec_log" oflag=append,nofollow,nonblock conv=notrunc 2>/dev/null \
+            || logger -t nftban -p daemon.warning "log not written: $_rec_log" 2>/dev/null || true
+    else
+        logger -t nftban -p daemon.warning "log not written: $_rec_log" 2>/dev/null || true
     fi
 
     echo "nftban: NOTICE /etc/nftban/nftables.conf did not match a known package or"
@@ -1228,7 +1287,6 @@ if command -v iptables >/dev/null 2>&1 || command -v ip6tables >/dev/null 2>&1; 
         echo "[i] INFO: iptables-nft detected (advisory)"
         echo "    iptables-nft translates iptables rules into nftables and may"
         echo "    create conflicting tables (e.g. 'ip filter')."
-        echo "    Recommended: switch to iptables-legacy or remove iptables-nft"
     else
         echo "[i] INFO: iptables detected (co-exists with nftables)"
         echo "    iptables-legacy uses a separate kernel API from nftables."
@@ -1280,14 +1338,14 @@ nftban_fw_pkg_wording() {
     if [ "$fw_active" -eq 1 ]; then
         echo "[!] WARNING: $fw_name is installed and ACTIVE (conflicts with nftables)"
         echo "    NFTBan manages nftables directly. An active $fw_name will conflict."
-        echo "    Recommended: $fw_remove (or stop/disable $fw_unit)"
+        echo "    NFTBan does not change $fw_name. Please resolve the conflict manually."
         LEGACY_FOUND=1
     elif [ "$fw_masked" -eq 1 ]; then
         echo "[i] INFO: $fw_name is installed but masked — will not start; acceptable"
     elif [ "$fw_enabled" -eq 1 ]; then
         echo "[!] WARNING: $fw_name is installed and enabled but inactive"
         echo "    It will start on boot and may then conflict with NFTBan."
-        echo "    Recommended: disable $fw_unit if unused"
+        echo "    NFTBan does not change $fw_name. Please resolve the conflict manually."
     else
         echo "[i] INFO: $fw_name is installed but inactive — no conflict now"
         echo "    Remove ($fw_remove) or keep it disabled."
@@ -1337,50 +1395,19 @@ fi
 echo ""
 echo "Checking for conflicting firewall services..."
 
-CONFLICTS_FOUND=0
-
-# Check ufw (common on Ubuntu/Debian)
-if command -v ufw >/dev/null 2>&1; then
-    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
-        echo "[!] WARNING: ufw is ACTIVE"
-        echo "    NFTBan manages nftables directly and may conflict with ufw."
-        echo "    Recommended action:"
-        echo "      ufw disable"
-        echo ""
-        CONFLICTS_FOUND=1
-    fi
-fi
-
-# Check firewalld (rare on Debian but possible)
-if systemctl is-active firewalld >/dev/null 2>&1; then
-    echo "[!] WARNING: firewalld is ACTIVE"
-    echo "    NFTBan manages nftables directly and may conflict with firewalld."
-    echo "    Recommended action:"
-        echo "      systemctl stop firewalld"
-        echo "      systemctl disable firewalld"
-    echo ""
-    CONFLICTS_FOUND=1
-fi
-
-# Check iptables-persistent service - differentiate iptables-nft (conflict) vs legacy (OK)
-if systemctl is-active iptables-persistent >/dev/null 2>&1 || systemctl is-active netfilter-persistent >/dev/null 2>&1; then
-    IPT_SVC_VERSION=$(iptables --version 2>/dev/null || echo "")
-    if echo "$IPT_SVC_VERSION" | grep -q "nf_tables"; then
-        echo "[!] WARNING: iptables-persistent/netfilter-persistent is ACTIVE (iptables-nft backend)"
-        echo "    iptables-nft creates nftables tables that may conflict with NFTBan."
-        echo "    Recommended action:"
-        echo "      systemctl stop netfilter-persistent"
-        echo "      systemctl disable netfilter-persistent"
-        echo ""
-        CONFLICTS_FOUND=1
+# v1.242 (owner 2026-12-29): another firewall or Fail2ban never stops the package and is never changed.
+# The answer first: in a pipe its exit code is lost (1 = not checked, which is not "no conflict").
+if _nxf_found=$(nftban_exclusive_firewall_conflicts); then _nxf_checked=1; else _nxf_checked=0; fi
+CONFLICTS=$(printf '%s\n' "$_nxf_found" | cut -d'|' -f1 | paste -sd ' ' -)
+if [ "$_nxf_checked" -eq 0 ] || [ -n "$CONFLICTS" ]; then
+    [ -z "$CONFLICTS" ] || echo "[!] Also on this server: $CONFLICTS"
+    [ "$_nxf_checked" -eq 1 ] || echo "[!] WARNING: NOT CHECKED whether another firewall or Fail2ban runs: systemctl gives no answer (for example in a chroot)."
+    if [ "$1" = install ] && [ ! -e /usr/lib/nftban/VERSION ]; then
+        echo "    NFTBan will be installed, but NOT ACTIVE. The steps follow at the end."
     else
-        echo "[i] INFO: iptables-persistent/netfilter-persistent is ACTIVE (legacy backend)"
-        echo "    iptables-legacy co-exists with nftables (separate kernel APIs)."
-        echo "    cPanel/WHM, CSF/LFD, and cPHulk may require this service."
+        echo "    The update goes on and does not change this. Details: nftban health conflicts"
     fi
-fi
-
-if [ $CONFLICTS_FOUND -eq 0 ]; then
+else
     echo "[✓] No conflicting firewall services detected"
 fi
 
@@ -1390,7 +1417,7 @@ fi
 echo ""
 echo "Checking network connectivity..."
 
-if curl -sI --connect-timeout 5 https://github.com >/dev/null 2>&1; then
+if curl -sI --connect-timeout 5 --max-time 10 https://github.com >/dev/null 2>&1; then
     echo "[✓] Internet connectivity: OK (github.com reachable)"
 else
     echo "[!] Warning: Cannot reach github.com"
@@ -1423,19 +1450,6 @@ if [ $PREREQ_FAILED -eq 1 ]; then
     # Print root cause to stderr as well (survives dpkg/apt noise)
     [ -n "$PREREQ_ERRORS" ] && echo "NFTBan: $PREREQ_ERRORS" >&2
     exit 1
-fi
-
-if [ $CONFLICTS_FOUND -eq 1 ]; then
-    echo "[!] WARNING: Firewall conflicts detected"
-    echo ""
-    echo "NFTBan can still be installed, but conflicts may cause issues."
-    echo "Recommended: Disable conflicting firewalls before continuing."
-    echo ""
-    echo "To proceed anyway, you can ignore this warning."
-    echo "To abort installation, press Ctrl+C now (waiting 10 seconds)..."
-    echo "════════════════════════════════════════════════════════════════════════════════"
-    echo ""
-    sleep 10
 fi
 
 echo "[✓] All critical prerequisites satisfied"

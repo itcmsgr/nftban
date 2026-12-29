@@ -93,6 +93,7 @@ type Module struct {
 	// Empty source means NONE was loaded (inactive or unknown).
 	modeConfigSource string
 	modeConfigBasis  string
+	runs             runHealth
 }
 
 // New creates a new portscan detection module
@@ -298,6 +299,7 @@ func (m *Module) Start(ctx context.Context) error {
 
 	m.mu.Lock()
 	m.status.MarkRunning()
+	m.runs = runHealth{since: time.Now()}
 	m.mu.Unlock()
 
 	// Enable portscan detection
@@ -377,6 +379,12 @@ func (m *Module) Stop() error {
 type PortscanStatusExtra struct {
 	Mode              string `json:"mode"`
 	SuricataAvailable bool   `json:"suricata_available"`
+	// v1.242: how the detection runs end (see runHealth).
+	RunState    string `json:"run_state"`
+	RunsFailed  int    `json:"runs_failed"`
+	RunsRefused int    `json:"runs_bans_refused"`
+	LastGoodRun string `json:"last_good_run"`
+	RunError    string `json:"run_error"`
 }
 
 // ToExtraInfo serializes the typed struct into the module.ExtraInfo
@@ -385,6 +393,11 @@ func (e PortscanStatusExtra) ToExtraInfo() module.ExtraInfo {
 	return module.ExtraInfo{
 		"mode":               e.Mode,
 		"suricata_available": e.SuricataAvailable,
+		"run_state":          e.RunState,
+		"runs_failed":        e.RunsFailed,
+		"runs_bans_refused":  e.RunsRefused,
+		"last_good_run":      e.LastGoodRun,
+		"run_error":          e.RunError,
 	}
 }
 
@@ -393,14 +406,22 @@ func (m *Module) Status() module.Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	m.status.UpdateUptime()
+	status := m.status // a copy: only the read lock is held, and several callers can ask at once
+	status.UpdateUptime()
 	extra := PortscanStatusExtra{
 		Mode:              m.mode,
 		SuricataAvailable: m.suricataAvail,
+		RunState:          m.runs.state(time.Now()),
+		RunsFailed:        m.runs.failed,
+		RunsRefused:       m.runs.refused,
+		RunError:          m.runs.lastErr,
 	}
-	m.status.Extra = extra.ToExtraInfo()
+	if m.runs.good {
+		extra.LastGoodRun = m.runs.since.UTC().Format(time.RFC3339)
+	}
+	status.Extra = extra.ToExtraInfo()
 
-	return m.status
+	return status
 }
 
 // detectMode detects the current portscan detection mode
@@ -440,6 +461,59 @@ func (m *Module) runDetectionCycle(ctx context.Context) {
 			m.runCycle()
 		}
 	}
+}
+
+// Limits of runHealth: 3 failed runs in a row, or 15 minutes without a good one. One run may last
+// PortscanCycleTimeout (5 minutes) and the next one starts up to a minute later, so 15 minutes hold
+// more than two of the longest runs.
+const (
+	runFailLimit    = 3
+	runGoodInterval = 15 * time.Minute
+	// rcBansRefused: exit code of nftban_portscan_run when the detection worked and a ban was refused.
+	rcBansRefused = 80
+)
+
+// runHealth says whether the detection runs end well. It counts runs, not detections: a run on a
+// quiet server that finds nothing is a good run. A run with a refused ban is a good run too (the
+// detection worked) and is counted apart. The elapsed time is monotonic, so the sleep of a machine
+// does not count; it begins at the start of the module. v1.242.
+type runHealth struct {
+	since   time.Time // end of the last good run, or the start of the module
+	good    bool      // since is the end of a good run
+	ended   bool      // at least one run has ended
+	failed  int       // failed runs in a row
+	refused int       // runs in a row with refused bans; a failed run in between does not change it
+	lastErr string    // error of the last failed run; empty after a good one
+}
+
+func (r *runHealth) record(err error, now time.Time) {
+	r.ended = true
+	var ee *exec.ExitError
+	refused := errors.As(err, &ee) && ee.ExitCode() == rcBansRefused
+	if err != nil && !refused {
+		r.failed++
+		r.lastErr = err.Error()
+		return
+	}
+	r.since, r.good, r.failed, r.lastErr = now, true, 0, ""
+	if refused {
+		r.refused++
+	} else {
+		r.refused = 0
+	}
+}
+
+// state: starting, ok, failing or bans_refused.
+func (r *runHealth) state(now time.Time) string {
+	switch {
+	case r.failed >= runFailLimit, !r.since.IsZero() && now.Sub(r.since) >= runGoodInterval:
+		return "failing"
+	case !r.ended:
+		return "starting"
+	case r.refused >= runFailLimit:
+		return "bans_refused"
+	}
+	return "ok"
 }
 
 // errCycleTimeout marks a cycle killed at cycleTimeout (recorded as the module's last error).
@@ -485,6 +559,12 @@ func (m *Module) runCycle() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	before := m.runs.state(time.Now())
+	m.runs.record(err, time.Now())
+	if after := m.runs.state(time.Now()); after != before {
+		log.Printf("[portscan] detection runs: %s -> %s (failed in a row: %d, with refused bans in a row: %d, last error: %q)",
+			before, after, m.runs.failed, m.runs.refused, m.runs.lastErr)
+	}
 	m.status.RecordEvent()
 	if err != nil {
 		m.status.RecordError(err)

@@ -270,9 +270,9 @@ Expected location: $binary
 This command requires the $name Go binary.
 In CLI-only mode (bash scripts only), this feature is unavailable.
 
-Solutions:
-  1. Install nftban with Go components: ./install.sh
-  2. Build from source: go build -o bin/$name ./cmd/$name
+The nftban-core package ships it. To restore it, reinstall the package from a root shell:
+  RHEL family:    dnf reinstall nftban-core
+  Debian, Ubuntu: apt install --reinstall nftban-core
 EOF
         fi
         return 1
@@ -403,6 +403,29 @@ nftban_refuse_extra_args() {
         return 1
     done
     return 0
+}
+
+# v1.242 (owner 2026-12-24): a command that ends the whole protection says so and asks. Without a
+# terminal it refuses unless --yes is given. The boot, package and rebuild paths call systemctl or
+# the library functions, never these commands, so they meet no question.
+# Args: command (without 'nftban'), effect, how to come back, then the arguments of the command.
+nftban_confirm_protection_end() {
+    local what="$1" effect="$2" back="$3" arg confirm=""
+    shift 3
+    echo "WARNING: 'nftban ${what}' ends the protection of this server."
+    echo "         ${effect}"
+    echo "         To switch it on again: ${back}"
+    for arg in "$@"; do
+        case "$arg" in --yes|-y) echo "Confirmed with ${arg}."; return 0 ;; esac
+    done
+    if [[ ! -t 0 ]]; then
+        echo "REFUSED: there is no terminal to ask on. Nothing was changed. To do it: nftban ${what} --yes" >&2
+        return 1
+    fi
+    read -r -p "Are you sure? (yes/no): " confirm || confirm=""
+    [[ "$confirm" == "yes" ]] && return 0
+    echo "Aborted. Nothing was changed."
+    return 1
 }
 
 # Check if running as root

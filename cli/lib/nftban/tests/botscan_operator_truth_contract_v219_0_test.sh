@@ -181,7 +181,10 @@ grep -qE '^[[:space:]]*return \$banned\b' "$BOTSCAN" \
 grep -q 'signals="${_BOTSCAN_SIGNALS_EMITTED:-0}"' "$BOTSCAN" && ok "structural companion: signals passed to record_runstate (shape only)" || no "signals passed"
 grep -q 'unique_ips="${#_BOTSCAN_IP_HITS\[@\]}"' "$BOTSCAN" && ok "structural companion: unique_ips passed to record_runstate (shape only)" || no "unique_ips passed"
 grep -q 'unique_ips_flagged_last' "$ADAPT" && ok "runstate: unique_ips_flagged_last field" || no "unique_ips field"
-grep -q 'RESERVED_NO_PRODUCER' "$ADAPT" && ok "runstate: lines_prefiltered marked RESERVED (not faked)" || no "lines_prefiltered honesty"
+# v1.242: the counter has a producer now (lines read minus lines after the prefilter), so it is no longer
+# marked RESERVED_NO_PRODUCER. Before the first measured scan it must still say that nothing was measured.
+grep -q 'NOT_MEASURED_YET' "$ADAPT" && ! grep -q '"RESERVED_NO_PRODUCER"' "$ADAPT" \
+  && ok "runstate: lines_prefiltered is measured, or says NOT_MEASURED_YET" || no "lines_prefiltered honesty"
 
 # ---- Status honesty ----
 # ⛔ REFINED v1.229.10 — same correction as the render assertion above. The

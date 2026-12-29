@@ -36,8 +36,9 @@ func TestDisableDormantBacksUpThenDisablesAndMasks(t *testing.T) {
 		t.Fatalf("result: %+v", r)
 	}
 	for _, c := range [][]string{
-		{"cp", "-a", "--parents", "--", "/etc/ufw", dir + "/files/"},
-		{"cp", "-a", "--parents", "--", "/etc/default/ufw", dir + "/files/"},
+		// v1.242: relative to /, an absolute path fails with cp of coreutils 9.1 (Debian 12)
+		{"env", "-C", "/", "cp", "-a", "--parents", "--", "etc/ufw", dir + "/files/"},
+		{"env", "-C", "/", "cp", "-a", "--parents", "--", "etc/default/ufw", dir + "/files/"},
 		{"systemctl", "disable", "ufw.service"},
 		{"systemctl", "mask", "ufw.service"},
 	} {
@@ -54,7 +55,7 @@ func TestDisableDormantBacksUpThenDisablesAndMasks(t *testing.T) {
 		}
 	}
 	for i, c := range m.Commands {
-		if c.Name == "cp" && i > first {
+		if c.Name == "env" && i > first {
 			t.Fatalf("a copy ran after the unit change: %+v", m.Commands)
 		}
 	}

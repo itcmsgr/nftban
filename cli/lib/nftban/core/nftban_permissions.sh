@@ -241,6 +241,8 @@ _perms_fix_dir() (
     [[ "${PERMS_DRYRUN:-0}" != 1 ]] || { echo "DRYRUN: $cur → $og ${mode#0}"; exit 10; }
     err=""
     [[ "${cur% *}" == "$og" ]] || err="$(chown -h -- "$og" . 2>&1)" || true
+    # PERMS_DROP_ACL=1 (autoheal): an ACL is removed when the mode has to change
+    if [[ "${PERMS_DROP_ACL:-0}" == 1 && "$(stat -c %a .)" != "${mode#0}" && "$(getfacl -- . 2>/dev/null)" == *mask::* ]]; then setfacl -b -- . 2>/dev/null || true; fi
     # five digits: with four, GNU chmod keeps a setgid bit that the spec does not have
     [[ "$(stat -c %a .)" == "${mode#0}" ]] || err+="$(chmod -- "0$mode" . 2>&1)" || true
     now="$(stat -c '%U:%G %a' .)" || exit 1
@@ -268,6 +270,16 @@ perms_fix_dir() {
            fi ;;
     esac
     return 1
+}
+
+# perms_opened_file FILE CMD [ARGS...]: runs CMD ARGS on the file that was opened, not on its name (chmod,
+# setfacl). The opened file must be the one at this path (no link in it), regular, with one name. FILE is
+# absolute and without links. A FIFO ends after 5 s.
+perms_opened_file() {
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    timeout 5 bash -c 'f="$1"; shift; exec 3<"$f" || exit 1
+        [[ -f /proc/$$/fd/3 && "$(readlink /proc/$$/fd/3)" == "$f" && "$(stat -Lc %h /proc/$$/fd/3)" == 1 ]] || exit 2
+        "$@" "/proc/$$/fd/3"' _ "$@" 2>/dev/null
 }
 
 # perms_link_in PATH: prints the first link at PATH or between it and its nftban* directory
@@ -456,10 +468,10 @@ perms_enforce_var_files() {
         # v1.241 D22: generated/ too (log-retention state record and lock are root:root 0644, fhs-spec).
         # v1.241 D22: trust/ too (provider lists root:root 0644, caches root:nftban 0640, fhs-spec globs).
         # v1.241 FS-NOFOLLOW (D13 B): geoip/, analytics/, stats/, recorder/, suricata/, panels/ and exports/ too (root:nftban 0640, fhs-spec globs).
-        perms_sweep root find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
+        perms_sweep root find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/update-runs" -prune -o -path "$PERMS_VAR/rebuild-modules" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f \( -not -user nftban -o -not -group nftban \) -- -links 1 -execdir chown -h nftban:nftban {} +
 
         # Files 640 (only owner read/write, group read)
-        perms_sweep nftban find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -- -exec chmod 0640 {} +
+        perms_sweep nftban find "$PERMS_VAR" \( -path "$PERMS_VAR/reports/auditors" -o -path "$PERMS_VAR/state" \) -prune -o -path "$PERMS_VAR/backups" -prune -o -path "$PERMS_VAR/backup" -prune -o -path "$PERMS_VAR/update-backups" -prune -o -path "$PERMS_VAR/update-runs" -prune -o -path "$PERMS_VAR/rebuild-modules" -prune -o -path "$PERMS_VAR/pro" -prune -o -path "$PERMS_VAR/feeds" -prune -o -path "$PERMS_VAR/generated" -prune -o -path "$PERMS_VAR/trust" -prune -o -path "$PERMS_VAR/geoip" -prune -o -path "$PERMS_VAR/analytics" -prune -o -path "$PERMS_VAR/stats" -prune -o -path "$PERMS_VAR/recorder" -prune -o -path "$PERMS_VAR/suricata" -prune -o -path "$PERMS_VAR/panels" -prune -o -path "$PERMS_VAR/exports" -prune -o -type f -not -perm 0640 -- -exec chmod 0640 {} +
 
         # v1.240 (owner 2026-12-07): a backup whose provenance cannot be verified (written before
         # v1.240, when the sweep made its files nftban-owned, or changed since) is marked in its
@@ -483,6 +495,12 @@ perms_enforce_var_files() {
             [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
             perms_run find "$_bkd" -type f \( ! -user root -o ! -group root \) -exec chown -h root:root {} +
             perms_run find "$_bkd" -type f ! -perm 0600 -exec chmod 0600 {} +
+        done
+        # v1.242: the records of update and rebuild runs: root:nftban 0640, in folders of root.
+        for _bkd in "$PERMS_VAR/update-runs" "$PERMS_VAR/rebuild-modules"; do
+            [[ -d "$_bkd" && ! -L "$_bkd" ]] || continue
+            perms_run find "$_bkd" -type f -links 1 \( ! -user root -o ! -group nftban \) -exec chown -h root:nftban {} +
+            perms_run find "$_bkd" -type f -links 1 -user root ! -perm 0640 -exec chmod 0640 {} +
         done
 
         # v1.237: the exact state entries (fhs-spec file_permissions exact: true), restored IN PLACE by
@@ -848,9 +866,5 @@ nftban_permissions_check() {
     fi
 }
 
-# =============================================================================
-# EXPORTS
-# =============================================================================
-
-export -f nftban_permissions_enforce_all
-export -f nftban_permissions_check
+# No "export -f": a child nftban would find the function by name without the rest of this file
+# (cli/cmd_permissions.sh loads the file only when the function is missing).

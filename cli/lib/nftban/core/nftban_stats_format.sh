@@ -34,7 +34,7 @@
 # v1.241: nftban_mktemp / nftban_mktemp_dir (scratch temporaries that also work from a unit,
 # lib/nft_writers.sh). Idempotent; a no-op when env.sh already loaded it.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
-declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+declare -F nftban_mktemp nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Enhanced strict mode
 set -Eeuo pipefail
@@ -349,8 +349,8 @@ nftban_stats_generate_dashboard() {
     else
         # Fallback: Scan geoban config files.
         # v1.150 13.2: the real geoban config dir is /etc/nftban/geoban.d and
-        # banned-country files are named 50-ban-<CC>.conf with MODE=...ban
-        # (nftban_geoban.sh writes them there). The pre-v1.150 path scanned
+        # banned-country files are named 50-ban-<CC>.conf (nftban_geoban.sh writes them
+        # there; v1.242: without the ^MODE= line this reader looked for). The pre-v1.150 path scanned
         # ${DATA_DIR}/geoban/*.conf for MODE=...block — a dir/token that never
         # existed, so geoban always showed 0 even with countries banned.
         # geoban has NO separate kernel IP set (CIDRs load into blacklist_*);
@@ -360,7 +360,7 @@ nftban_stats_generate_dashboard() {
             local blocked_countries=0
             shopt -s nullglob 2>/dev/null || true
             for file in "$geoban_dir"/50-ban-*.conf; do
-                [[ -f "$file" ]] && grep -q "^MODE=.*ban" "$file" 2>/dev/null && { ((blocked_countries++)) || true; }
+                [[ -f "$file" ]] && blocked_countries=$((blocked_countries + 1))
             done
             shopt -u nullglob 2>/dev/null || true
             geoban_total=$blocked_countries
@@ -407,6 +407,7 @@ nftban_stats_generate_dashboard() {
         feeds=$(echo "$sources" | jq -r '.feeds // 0')
         suricata_bans=$(echo "$sources" | jq -r '.suricata // 0')
         botscan_bans=$(echo "$sources" | jq -r '.botscan // 0')
+        nftban_uint_vars login_bans portscan_bans ddos_bans manual feeds suricata_bans botscan_bans
 
         echo "  By source (ban events, this period):"
         printf "      %-18s %s\n" "Login.........." "$login_bans"

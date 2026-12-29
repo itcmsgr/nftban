@@ -10,7 +10,7 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-09-25"
 # meta:description="The owner-ruled 11-step enable/disable transaction (V1_234_0 claim-truth contract §6-§7, rulings L1-L3), shared by every module that has a plan-bearing reconcile root. It was written for PortScan (lane v1233-1-portscan) and moved here UNCHANGED IN BEHAVIOUR so DDoS reuses the same lock acquisition, transaction-record writer/format, outcome derivation + rc table and kernel-postcondition discipline instead of copying them. The module supplies only what is module-specific, through named hooks: its reconcile root, its kernel observation, its expected kernel class per effective mode, its input loader, its labels and a record-write wrapper. v1.233.1 minimal reuse, not the v1.234 generic framework."
-# meta:inventory.files="/run/nftban/module-txn-<module>.env, /run/nftban-writers/nft_operations.lock"
+# meta:inventory.files="/run/nftban-writers/module-txn-<module>.env, /run/nftban-writers/nft_operations.lock"
 # meta:inventory.binaries="systemctl,date"
 # meta:inventory.env_vars="NFTBAN_PLAN_RECORD_DIR,NFTBAN_RUN_DIR"
 # meta:inventory.config_files="conf.d/<module>/main.conf.local (through nftban_module_set_enabled only)"
@@ -72,7 +72,7 @@ _NFTBAN_MODULE_TXN_LOADED=1
 NFTBAN_MTXN_KCLASS=""; NFTBAN_MTXN_KDETAIL=""
 
 nftban_mtxn_record_path() {
-    printf '%s/module-txn-%s.env' "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}" "${1:-$_MT_MOD}"
+    printf '%s/module-txn-%s.env' "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}" "${1:-$_MT_MOD}"
 }
 
 _nftban_mtxn_reset() {
@@ -386,7 +386,7 @@ _nftban_mtxn_lifecycle() {
     local i ready="false" expect gen_now
     if ! systemctl is-active --quiet nftband 2>/dev/null; then
         _MT_STAGE="DEGRADED"
-        _MT_REASON="kernel rules verified (${_MT_KDETAIL}), but nftband is not running — ${_MT_WHAT} is NOT active. Start it: systemctl start nftband"
+        _MT_REASON="kernel rules verified (${_MT_KDETAIL}), but nftband is not running — ${_MT_WHAT} is NOT active. Start it: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
         return 0
     fi
     echo "  Restarting nftband daemon (lifecycle action)..."
@@ -550,8 +550,8 @@ nftban_module_txn() {
         _nftban_mtxn_finish "REFUSED" "a convergence transaction is already open in this process tree (target ${NFTBAN_PLAN_TARGET_GENERATION})"
         return $?
     fi
-    if [[ ! -d "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}" ]]; then
-        _nftban_mtxn_finish "REFUSED" "runtime directory ${NFTBAN_PLAN_RECORD_DIR:-/run/nftban} is absent (owned by systemd-tmpfiles: systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf)"
+    if [[ ! -d "${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}" ]]; then
+        _nftban_mtxn_finish "REFUSED" "runtime directory ${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers} is absent (owned by systemd-tmpfiles: systemd-tmpfiles --create /usr/lib/tmpfiles.d/nftban.conf)"
         return $?
     fi
 

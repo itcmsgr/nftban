@@ -68,6 +68,14 @@ MemoryMax=256M
 CPUQuota=50%
 
 # Security hardening (aligned with nftban-health-fix.service pattern)
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: record of the last full sync
+#   /run/nftban-writers: recovery lock, nft locks, convergence records, scratch files of the rebuild
+# The other paths are those of nftban-firewall-init.service, which runs the same rebuild.
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban /var/cache/nftban /run/nftban /run/nftban-writers
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectHome=yes

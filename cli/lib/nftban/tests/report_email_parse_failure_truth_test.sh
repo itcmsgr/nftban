@@ -39,7 +39,7 @@ command -v jq >/dev/null 2>&1 || { ne "jq absent — subject cannot execute"; ec
 [[ -f "$SUBJ" && -f "$CMD" ]] || { ne "subject files absent"; echo "=== PASS=$PASS FAIL=$FAIL NOT_EXECUTED=$NOT_EXECUTED ==="; echo "RESULT: NOT_EXECUTED"; exit 0; }
 
 SBOX="$(mktemp -d)"; trap 'rm -rf "$SBOX"' EXIT
-export NFTBAN_DATA_DIR="$SBOX"
+export NFTBAN_DATA_DIR="$SBOX" NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban"
 
 GOOD='{"ok":true,"data":{"load":{"1m":0.39,"5m":0.65,"cpus":8},"memory":{"used_percent":22},"disk":{"path":"/var/log","used_percent":15}}}'
 # The operator's own error class: the key/value separator after "5m" is gone.

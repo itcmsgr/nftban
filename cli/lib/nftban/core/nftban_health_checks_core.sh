@@ -153,10 +153,9 @@ _health_check_metrics_file() {
 nftban_health_should_alert() {
     local alert_key="$1"
     local throttle_seconds="${NFTBAN_ALERT_THROTTLE_SECONDS:-3600}"
-    local state_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
 
     # Prefix with 'health_' to namespace health check alerts
-    nftban_should_alert "health_${alert_key}" "$throttle_seconds" "$state_dir"
+    nftban_should_alert "health_${alert_key}" "$throttle_seconds"
 }
 
 # =============================================================================
@@ -310,6 +309,12 @@ nftban_health_check_auditor_acls() {
             status=$HEALTH_WARNING
         fi
     done
+
+    # v1.242: the maintenance of a running NFTBan sets them; switched off is not a fault.
+    if [[ ${#acl_issues[@]} -gt 0 ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        acl_issues=()
+        status=$HEALTH_OK
+    fi
 
     # Auto-heal: Set ACLs if missing
     if [[ ${#acl_issues[@]} -gt 0 ]]; then

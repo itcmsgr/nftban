@@ -23,6 +23,7 @@ package validator
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -163,6 +164,7 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 			Message:     "nft returned empty ruleset",
 			Remediation: "Run: nftban firewall rebuild",
 		})
+		applySwitchedOff(result)
 		result.Summary = computeSummary(result)
 		return result, nil
 	}
@@ -256,7 +258,7 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	} else if timerCount == 0 {
 		result.Findings = append(result.Findings, Finding{
 			Code:        CodeTimerNone,
-			Severity:    SeverityError,
+			Severity:    timerNoneSeverity(),
 			Component:   "service",
 			Message:     "no active nftban timers found — maintenance, watchdog, and exports will not run",
 			Remediation: "Run: systemctl enable --now nftban-maintenance.timer nftban-watchdog.timer",
@@ -289,7 +291,11 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	//
 	// Read-only and conservative: UNKNOWN also produces a finding, so an
 	// unqueryable host degrades rather than silently passing.
-	if f := csfConflictFinding(DetectCSFConflict()); f != nil {
+	if f := conflictSeverity(csfConflictFinding(DetectCSFConflict())); f != nil {
+		result.Findings = append(result.Findings, *f)
+	}
+	// v1.242: the same for ufw, firewalld, the iptables services and fail2ban.
+	if f := conflictSeverity(firewallConflictFinding(detectFirewallConflicts())); f != nil {
 		result.Findings = append(result.Findings, *f)
 	}
 
@@ -299,6 +305,9 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	if f := bootContentFinding(); f != nil {
 		result.Findings = append(result.Findings, *f)
 	}
+
+	// v1.242: a switched-off NFTBan is not broken.
+	applySwitchedOff(result)
 
 	// Compute summary
 	result.Summary = computeSummary(result)
@@ -630,6 +639,15 @@ func checkTimerState() (int, error) {
 	return defaultTimerChecker.CountActiveTimers()
 }
 
+// timerNoneSeverity: a rebuild cannot start timers ('nftban enable' starts the maintenance timer only
+// after it), so in its own before/after comparison (NFTBAN_VALIDATE_IN_REBUILD) no timer is a warning.
+func timerNoneSeverity() Severity {
+	if os.Getenv("NFTBAN_VALIDATE_IN_REBUILD") == "1" {
+		return SeverityWarn
+	}
+	return SeverityError
+}
+
 // evaluateOverallStatus determines the final status from results.
 func evaluateOverallStatus(result *ValidationResult) Status {
 	// Already set to DOWN if nft failed
@@ -690,8 +708,10 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 			hasActiveModule = true
 		}
 	}
+	// v1.242: the DDoS evidence is a drop counter. It counts only beside the chains it belongs to,
+	// so that a counter alone never proves protection.
 	if result.Modules.DDoS != nil && result.Modules.DDoS.Config == ConfigEnabled {
-		if result.Modules.DDoS.Effective == EffectiveEnforcing {
+		if result.Modules.DDoS.Effective == EffectiveEnforcing && result.Modules.DDoS.Structural == StructuralPresent {
 			hasActiveModule = true
 		}
 	}
@@ -700,8 +720,13 @@ func evaluateOverallStatus(result *ValidationResult) Status {
 			hasActiveModule = true
 		}
 	}
+	if result.Modules.Portscan != nil && result.Modules.Portscan.Config == ConfigEnabled {
+		if result.Modules.Portscan.Effective == EffectiveEnforcing || result.Modules.Portscan.Effective == EffectiveObserving {
+			hasActiveModule = true
+		}
+	}
 	if result.Modules.Blacklist != nil {
-		if result.Modules.Blacklist.Manual.State == "enforcing" {
+		if result.Modules.Blacklist.Manual.State == "enforcing" || result.Modules.Blacklist.Feeds.InKernel {
 			hasActiveModule = true
 		}
 	}

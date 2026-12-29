@@ -36,6 +36,9 @@ const (
 	// Ban/Unban events
 	EventBan   EventType = "ban"
 	EventUnban EventType = "unban"
+	// EventBanFailed (v1.242): a ban asked for with EventBan is not in the firewall (write error or
+	// busy). The module that asked must not count the address as banned.
+	EventBanFailed EventType = "ban_failed"
 
 	// Login events
 	EventLoginFail    EventType = "login_fail"

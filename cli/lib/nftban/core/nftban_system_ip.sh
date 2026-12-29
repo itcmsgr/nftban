@@ -81,6 +81,17 @@ nftban_get_public_ip() {
         fi
     fi
 
+    # v1.242: a service on Enterprise Linux with SELinux may not run `ip`: read the kernel's own
+    # list before asking an external service.
+    if declare -F _nftban_hostaddr_scan >/dev/null 2>&1; then
+        ip=$(_nftban_hostaddr_scan | awk -F'\t' -v f="$ip_type" '
+            $2 == f && $3 != "loopback" && $3 != "link-local" && !d { print $1; d = 1 }')
+        if [[ -n "$ip" ]]; then
+            echo "$ip"
+            return 0
+        fi
+    fi
+
     # Fallback method: External services (if ip command unavailable or no result)
     local services=(
         "https://api.ipify.org"
@@ -116,38 +127,13 @@ nftban_get_public_ip() {
 # CURRENT USER IP DETECTION
 # =============================================================================
 
+# The address of this SSH session: SSH_CLIENT/SSH_CONNECTION, or the peer of the sshd process that this
+# command runs under (sudo removes the variables). v1.242: it no longer takes the first name of 'who'
+# or 'last'; that could be the address of another person.
 nftban_get_current_user_ip() {
-    # Try SSH_CLIENT first (most reliable for SSH connections)
-    local ssh_client="${SSH_CLIENT:-}"; ssh_client="${ssh_client%% *}"
-    if [[ -n "$ssh_client" ]]; then
-        echo "$ssh_client"
-        return 0
-    fi
-
-    # Try SSH_CONNECTION
-    if [[ -n "${SSH_CONNECTION}" ]]; then
-        echo "${SSH_CONNECTION%% *}"
-        return 0
-    fi
-
-    # Try who command
-    local who_output
-    who_output=$(who -u 2>/dev/null | awk '{print $NF}' | tr -d '()' | head -1)
-    if [[ -n "$who_output" && "$who_output" != "0.0.0.0" && "$who_output" != ":0" ]]; then
-        echo "$who_output"
-        return 0
-    fi
-
-    # Try last command
-    local last_ip
-    last_ip=$(last -i 2>/dev/null | grep "still logged in" | awk '{print $3}' | head -1)
-    if [[ -n "$last_ip" && "$last_ip" != "0.0.0.0" ]]; then
-        echo "$last_ip"
-        return 0
-    fi
-
-    # No remote connection detected
-    return 1
+    # shellcheck source=/usr/lib/nftban/lib/ssh_admin_port_guard.sh
+    declare -F nftban_ssh_active_admin_ip >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" || return 1
+    nftban_ssh_active_admin_ip
 }
 
 # =============================================================================
@@ -416,36 +402,26 @@ nftban_whitelist_system_sync() {
     # Supports both IPv4 and IPv6
     if [[ "${protect_session:-false}" == "true" ]]; then
         echo "[0/${steps}] Session protection enabled..."
-        local session_ip
-        session_ip=$(nftban_get_current_user_ip 2>/dev/null || true)
-
-        if [[ -n "$session_ip" && "$session_ip" != "127.0.0.1" && "$session_ip" != "::1" ]]; then
-            # Detect IP family
-            local ip_family="unknown"
-            if [[ "$session_ip" =~ : ]]; then
-                ip_family="ipv6"
-            elif [[ "$session_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                ip_family="ipv4"
-            fi
-
-            echo "  Detected session IP: $session_ip ($ip_family)"
-
-            if [[ "$ip_family" == "ipv4" || "$ip_family" == "ipv6" ]]; then
-                if nftban_add_system_ip "$session_ip" "Admin session (--protect-session)"; then
-                    protected=$((protected + 1)) || true
-                    echo "  Added to whitelist_${ip_family}: $session_ip"
-                else
-                    failed=$((failed + 1)) || true
+        # v1.242: 30 minutes in the session whitelist, not a permanent line in 00-system.conf.
+        local session_ip _ps_rc=0
+        # shellcheck source=/dev/null
+        ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_firewall.sh" >/dev/null 2>&1; set +e
+          _whitelist_session_protect_admin protect-session --no-reload ) || _ps_rc=$?
+        case "$_ps_rc" in
+            0)  protected=$((protected + 1))
+                session_ip=$(nftban_get_current_user_ip 2>/dev/null || true)
+                # --quick does no reload at the end, so the live set gets the address here.
+                if [[ "$quick_mode" == "true" && -n "$session_ip" ]] && ! nftban_is_ip_in_whitelist_set "$session_ip"; then
+                    if [[ "$session_ip" == *:* ]]; then nft_ipc_add_element "ip6 nftban" "whitelist_ipv6" "$session_ip" 1800 >/dev/null 2>&1
+                    else nft_ipc_add_element "ip nftban" "whitelist_ipv4" "$session_ip" 1800 >/dev/null 2>&1; fi \
+                        || echo "  [WARN] Stored, not active now; it is loaded at the next firewall reload"
                 fi
                 if nftban_remove_from_blacklists "$session_ip"; then
                     removed_from_blacklist=$((removed_from_blacklist + 1)) || true
-                fi
-            else
-                echo "  [WARN] Invalid IP format: $session_ip - skipping"
-            fi
-        else
-            echo "  No SSH session IP detected; session protection skipped"
-        fi
+                fi ;;
+            3)  : ;;   # the helper said that the address is not known
+            *)  failed=$((failed + 1)) ;;
+        esac
         echo ""
     fi
 
@@ -647,7 +623,9 @@ nftban_show_system_whitelist() {
 
     if [[ ! -f "$NFTBAN_WHITELIST_SYSTEM" ]]; then
         if [[ "$json_output" == true ]]; then
-            json_output_error "System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
+            # v1.242: json_output_error does not exist; the helper is json_error.
+            declare -F json_error >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../helpers/json_output.sh" || return 1
+            json_error "System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
         else
             echo "❌ System whitelist not found: $NFTBAN_WHITELIST_SYSTEM"
             echo ""

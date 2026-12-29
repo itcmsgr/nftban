@@ -50,6 +50,10 @@ umask 027
 [[ -n "${NFTBAN_WATCHDOG_LOADED:-}" ]] && return 0
 readonly NFTBAN_WATCHDOG_LOADED=1
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # CONFIGURATION (defaults - override in conf.d/watchdog.conf)
 # =============================================================================
@@ -439,7 +443,7 @@ nftban_watchdog_report_save() {
     nftban_watchdog_report > "$report_file"
 
     # Set permissions
-    chown nftban:nftban "$report_file" 2>/dev/null || true
+    chown -h nftban:nftban "$report_file" 2>/dev/null || true
     chmod 640 "$report_file"
 
     echo "$report_file"
@@ -521,7 +525,7 @@ nftban_watchdog_metrics_export() {
     mv "$tmp_file" "$NFTBAN_WATCHDOG_METRICS_FILE"
 
     # Set permissions
-    chown nftban:nftban "$NFTBAN_WATCHDOG_METRICS_FILE" 2>/dev/null || true
+    chown -h nftban:nftban "$NFTBAN_WATCHDOG_METRICS_FILE" 2>/dev/null || true
     chmod 640 "$NFTBAN_WATCHDOG_METRICS_FILE"
 
     return 0
@@ -717,7 +721,7 @@ EOF
         echo "{\"samples\":[$sample],\"retention_hours\":$NFTBAN_WATCHDOG_TREND_RETENTION}" > "$NFTBAN_WATCHDOG_TREND_FILE"
     fi
 
-    chown nftban:nftban "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
+    chown -h nftban:nftban "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
     chmod 640 "$NFTBAN_WATCHDOG_TREND_FILE" 2>/dev/null || true
 }
 
@@ -931,7 +935,7 @@ nftban_watchdog_collect_module_resources() {
     #   module_<name>_status      - Exit status (0=ok, 1=fail)
     #   module_<name>_cpu_pct     - Estimated CPU percentage (embedded only)
     #   module_<name>_mem_pct     - Estimated memory percentage (embedded only)
-    #   module_<name>_last_run    - Last run timestamp (epoch)
+    #   module_<name>_last_run    - Start of the last run (epoch; 0 = not run since the boot; unknown)
     #
     # Usage: nftban_watchdog_collect_module_resources
 
@@ -951,18 +955,18 @@ nftban_watchdog_collect_module_resources() {
 
         # Check if service is enabled or has run recently
         if ! systemctl is-enabled "$service_name" &>/dev/null && \
-           ! systemctl show "$service_name" -p ActiveEnterTimestamp --value 2>/dev/null | grep -qv '^$'; then
+           ! systemctl show "$service_name" -p InactiveExitTimestamp --value 2>/dev/null | grep -qv '^$'; then
             continue
         fi
 
         # Get service properties in one call for efficiency
         local props
-        props=$(systemctl show "$service_name" \
+        props=$(LC_ALL=C TZ=UTC systemctl show "$service_name" \
             -p ExecMainStartTimestampMonotonic \
             -p ExecMainExitTimestampMonotonic \
             -p ExecMainStatus \
             -p MemoryPeak \
-            -p ActiveEnterTimestamp \
+            -p InactiveExitTimestamp \
             2>/dev/null) || continue
 
         # Parse properties
@@ -985,10 +989,10 @@ nftban_watchdog_collect_module_resources() {
                         memory_peak="$value"
                     fi
                     ;;
-                ActiveEnterTimestamp)
-                    # Convert to epoch if present
+                InactiveExitTimestamp)
+                    # The start of the last run (these oneshot services have no ActiveEnterTimestamp).
                     if [[ -n "$value" && "$value" != "n/a" ]]; then
-                        last_run_ts=$(date -d "$value" +%s 2>/dev/null || echo "0")
+                        last_run_ts=$(LC_ALL=C TZ=UTC date -d "$value" +%s 2>/dev/null) || last_run_ts="unknown"
                     fi
                     ;;
             esac
@@ -1052,6 +1056,7 @@ nftban_watchdog_collect_module_resources() {
 
         src_portscan=$(echo "$bans_json" | jq -r '.portscan // 0')
         src_ddos=$(echo "$bans_json" | jq -r '.ddos // 0')
+        nftban_uint_vars src_portscan src_ddos
         # geoban is not a direct source, estimate from feeds or manual for now
         # For geoban, we check if the module is active
         # Geoban is an embedded module, check if enabled via data file
@@ -1059,6 +1064,7 @@ nftban_watchdog_collect_module_resources() {
             # Geoban doesn't generate bans the same way, check its status
             local geoban_countries
             geoban_countries=$(jq -r '.geoban.countries_blocked // 0' "$stats_cache" 2>/dev/null || echo "0")
+            nftban_uint_vars geoban_countries
             src_geoban=$((geoban_countries > 0 ? 1 : 0))  # Active indicator
         fi
 
@@ -1185,21 +1191,13 @@ _watchdog_append_trend() {
 
     # Ensure directory exists with proper permissions
     if [[ ! -d "$trend_dir" ]]; then
-        # Try to create directory
-        if ! mkdir -p "$trend_dir" 2>/dev/null; then
-            # Try with sudo if we're root (shouldn't happen but safety)
-            if [[ $EUID -eq 0 ]]; then
-                mkdir -p "$trend_dir" && chown nftban:nftban "$trend_dir" && chmod 750 "$trend_dir"
-            fi
-        fi
+        # 0750, owner nftban when root makes it; no link is followed
+        nftban_make_dir "$trend_dir" || true
         # Verify creation
         if [[ ! -d "$trend_dir" ]]; then
             logger -t nftban-watchdog -p user.warning "Cannot create trend directory: $trend_dir"
             return 1
         fi
-        # Set ownership if we just created it
-        chown nftban:nftban "$trend_dir" 2>/dev/null || true
-        chmod 750 "$trend_dir" 2>/dev/null || true
     fi
 
     # Get timestamp in ISO8601 format
@@ -1265,7 +1263,8 @@ _watchdog_append_trend() {
         "$actions_count"
 
     # Append to file (atomic via printf >> which flushes on newline)
-    if ! printf '%s\n' "$json_line" >> "$trend_file" 2>/dev/null; then
+    nftban_log_line "$trend_file" "$json_line" || true
+    if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         watchdog_log "WARN" "Cannot append to trend file: $trend_file"
         return 1
     fi
@@ -1276,24 +1275,14 @@ _watchdog_append_trend() {
 
     if [[ $line_count -gt $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
         # Rotate: keep only the last N lines
-        local temp_file="${trend_file}.tmp.$$"
-
-        if tail -n "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES" "$trend_file" > "$temp_file" 2>/dev/null; then
-            if mv "$temp_file" "$trend_file" 2>/dev/null; then
-                watchdog_log "INFO" "Rotated trend file: kept last $NFTBAN_WATCHDOG_TRENDS_KEEP_LINES lines"
-            else
-                rm -f "$temp_file" 2>/dev/null
-                watchdog_log "WARN" "Failed to rotate trend file (mv failed)"
-            fi
+        nftban_log_keep "$trend_file" "$NFTBAN_WATCHDOG_TRENDS_KEEP_LINES" || true
+        line_count=$(wc -l < "$trend_file" 2>/dev/null || echo 0)
+        if [[ $line_count -le $NFTBAN_WATCHDOG_TRENDS_MAX_LINES ]]; then
+            watchdog_log "INFO" "Rotated trend file: kept last $NFTBAN_WATCHDOG_TRENDS_KEEP_LINES lines"
         else
-            rm -f "$temp_file" 2>/dev/null
-            watchdog_log "WARN" "Failed to rotate trend file (tail failed)"
+            watchdog_log "WARN" "Failed to rotate trend file"
         fi
     fi
-
-    # Set permissions (non-fatal if fails)
-    chown nftban:nftban "$trend_file" 2>/dev/null || true
-    chmod 640 "$trend_file" 2>/dev/null || true
 
     return 0
 }

@@ -599,7 +599,10 @@ nftban_health_check_connectors() {
         case "$c_type" in
             elasticsearch)
                 if [[ -n "$c_es" ]] && command -v curl >/dev/null 2>&1; then
-                    if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" "${c_es}/_cluster/health" >/dev/null 2>&1; then
+                    # the URL can hold a user and password: curl reads it on a pipe
+                    declare -F nftban_curl_opt >/dev/null 2>&1 \
+                        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" 2>/dev/null || true
+                    if curl -s --connect-timeout "${NFTBAN_TIMEOUT_FAST:-5}" -K <(nftban_curl_opt url "${c_es}/_cluster/health") >/dev/null 2>&1; then
                         connector_issues+=("  ✓ Elasticsearch: Reachable")
                     else
                         connector_issues+=("  ⚠ Elasticsearch: Not reachable")
@@ -835,6 +838,14 @@ nftban_health_check_pro() {
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
         fi
     done
+
+    # v1.242: the health report is separate and off by default; it is shown, and neither a stopped
+    # timer nor a failed send changes the health verdict (details: nftban pro status).
+    if nftban_timer_is_active "nftban-pro-health.timer"; then
+        pro_issues+=("✓ nftban-pro-health.timer: Active")
+    elif nftban_service_exists "nftban-pro-health.timer"; then
+        pro_issues+=("✓ nftban-pro-health.timer: Off (optional; from a root shell: nftban timers enable nftban-pro-health.timer)")
+    fi
 
     # Store results
     NFTBAN_HEALTH_RESULTS["pro"]=$status

@@ -123,9 +123,9 @@ ausearch -m avc -ts recent | grep -i nftban   # AVC denials (expect none)
 ```sh
 aa-status                                 # is the nftband profile loaded?
 apparmor_parser -r /etc/apparmor.d/usr.lib.nftban.bin.nftband   # (re)load profile
-# Mode helpers (if apparmor-utils installed):
+# Back to complain mode, the shipped state (if apparmor-utils installed). As of v1.242 leave it so:
+# enforce mode is not tested, and new bans can fail.
 aa-complain /etc/apparmor.d/usr.lib.nftban.bin.nftband
-aa-enforce  /etc/apparmor.d/usr.lib.nftban.bin.nftband
 # Denials (complain logs them without enforcing):
 journalctl -k | grep -i 'apparmor=.*profile="nftband"'
 dmesg | grep -i apparmor | grep nftband

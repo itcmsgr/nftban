@@ -509,7 +509,7 @@ done
 # HD-05 (external validation review): help says rows are keyed by interface name and how to keep
 # a Docker compose bridge stable (the new br-<id> does not inherit the rows).
 out=$(lib "$REPO" "$e" nftban_forward_usage 2>&1 | tr -s ' \n' '  ')
-[[ "$out" == *"Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name (driver_opts com.docker.network.bridge.name) or re-add the rows"* ]] \
+[[ "$out" == *"Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; set a name of your own (driver_opts com.docker.network.bridge.name) and allow it with a route row, or re-add the rows"* ]] \
     && ok "SC2 help: rows keyed by interface name; pin the Docker bridge name or re-add the rows" || no "SC2 help dynamic bridge" "$(grep -o 'Rows are[^.]*' <<<"$out")"
 
 echo "Results: $PASS passed, $FAIL failed"

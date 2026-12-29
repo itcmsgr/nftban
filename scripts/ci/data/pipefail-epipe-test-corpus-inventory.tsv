@@ -50,11 +50,10 @@ cli/lib/nftban/tests/cli_status_json_no_contradict_test.sh	1
 cli/lib/nftban/tests/cli_sudo_hint_v142_test.sh	1
 cli/lib/nftban/tests/cli_update_dry_run_hint_v167_test.sh	3
 cli/lib/nftban/tests/cmd_blacklist_list_test.sh	6
-cli/lib/nftban/tests/cmd_firewall_takeover_test.sh	5
 cli/lib/nftban/tests/cmd_firewall_trust_remerge_test.sh	3
 cli/lib/nftban/tests/cmd_firewall_whitelist_session_test.sh	2
 cli/lib/nftban/tests/cmd_login_stats_test.sh	2
-cli/lib/nftban/tests/cmd_status_authority_test.sh	13
+cli/lib/nftban/tests/cmd_status_authority_test.sh	10
 cli/lib/nftban/tests/cmd_update_lock_cleanup_v135_test.sh	2
 cli/lib/nftban/tests/cmd_whitelist_management_v218_10_test.sh	2
 cli/lib/nftban/tests/cmd_whitelist_static_v149_test.sh	2
@@ -82,7 +81,7 @@ cli/lib/nftban/tests/config_overlay_maintenance_family_test.sh	1
 cli/lib/nftban/tests/config_validator_truth_v1238_test.sh	2
 cli/lib/nftban/tests/connlimit_claim_matches_keying_v1231_test.sh	1
 cli/lib/nftban/tests/count_unknown_propagation_v1231_test.sh	4
-cli/lib/nftban/tests/csf_observation_purity_v1229_test.sh	2
+cli/lib/nftban/tests/csf_observation_purity_v1229_test.sh	1
 cli/lib/nftban/tests/derived_state_reconcile_v1228_8_test.sh	1
 cli/lib/nftban/tests/displaced_config_report_p12e01_v1240_test.sh	1
 cli/lib/nftban/tests/distro_subject_reachability_contract_test.sh	5
@@ -147,7 +146,6 @@ cli/lib/nftban/tests/rbl_provider_registry_slice1_test.sh	1
 cli/lib/nftban/tests/rbl_provider_registry_slice2_test.sh	12
 cli/lib/nftban/tests/rbl_provider_registry_slice3a_test.sh	2
 cli/lib/nftban/tests/rbl_provider_registry_slice3c_test.sh	3
-cli/lib/nftban/tests/rbl_shared_address_authority_v220_0_test.sh	1
 cli/lib/nftban/tests/read_ra_ifs_v156_test.sh	1
 cli/lib/nftban/tests/rebuild_atomic_rollback_v1228_10_test.sh	3
 cli/lib/nftban/tests/rebuild_nft_lock_participation_v1229_3_test.sh	2
@@ -173,7 +171,7 @@ cli/lib/nftban/tests/stats_ip_history_v170_test.sh	2
 cli/lib/nftban/tests/stats_json_top_sources_v150_test.sh	1
 cli/lib/nftban/tests/stats_manual_cache_v150_test.sh	6
 cli/lib/nftban/tests/stats_producer_reconcile_v152_test.sh	1
-cli/lib/nftban/tests/status_consistency_v153_test.sh	5
+cli/lib/nftban/tests/status_consistency_v153_test.sh	4
 cli/lib/nftban/tests/support_bundle_redaction_test.sh	12
 cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	4
 cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	2

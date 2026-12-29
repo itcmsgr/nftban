@@ -91,3 +91,29 @@ func TestSyncWhitelistNoResubmitAfterDelivery(t *testing.T) {
 		})
 	}
 }
+
+// v1.242: an unreadable ban file is not a whitelist failure; every other partial result stays one.
+func TestSyncWhitelistPartial(t *testing.T) {
+	const v4 = "   - blacklist_ipv4_source_unreadable (/etc/nftban/blacklist.d/a.conf: open: permission denied)\n"
+	const v6 = "   - blacklist_ipv6_source_unreadable (/etc/nftban/blacklist.d/a.conf: open: permission denied)\n"
+	for name, c := range map[string]struct {
+		out string
+		ok  bool
+	}{
+		"unreadable ban file": {"Sync finished PARTIALLY\n" + v4 + v6 + "  generation 7\n", true},
+		"with another reason": {v4 + v6 + "   - blacklist_ipv4_replace_failed\n", false},
+		"another reason":      {"   - feeds_skipped_memory\n", false},
+		"no reason printed":   {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := executor.NewMockExecutor()
+			m.RunResults[syncKey] = executor.Result{ExitCode: syncExitPartial, Stdout: c.out}
+			if err := SyncWhitelist(m, newTestLogger()); (err == nil) != c.ok {
+				t.Fatalf("converged = %v, want %v (%v)", err == nil, c.ok, err)
+			}
+			if n := syncCalls(m); n != 1 {
+				t.Fatalf("want exactly 1 sync call, got %d", n)
+			}
+		})
+	}
+}

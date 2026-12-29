@@ -30,6 +30,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 IFS=$'\n\t'
 umask 027
 
@@ -162,19 +164,14 @@ _trust_log() {
     local timestamp
     timestamp=$(date '+%Y-%m-%d %H:%M:%S')
 
-    mkdir -p "$(dirname "$TRUST_LOG")" || return 1
-
-    if [[ ! -f "$TRUST_LOG" ]]; then
-        touch "$TRUST_LOG"
-        if getent group nftban-auditor >/dev/null 2>&1; then
-            chown nftban:nftban-auditor "$TRUST_LOG" 2>/dev/null || chown nftban:nftban "$TRUST_LOG" 2>/dev/null || true
-        else
-            chown nftban:nftban "$TRUST_LOG" 2>/dev/null || true
-        fi
-        chmod 640 "$TRUST_LOG" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$TRUST_LOG")" || true
+    local new_log=0
+    [[ -e "$TRUST_LOG" || -L "$TRUST_LOG" ]] || new_log=1
+    nftban_log_line "$TRUST_LOG" "[${timestamp}] [${level}] ${message}" || true
+    if [[ $new_log -eq 1 && $EUID -eq 0 ]] && getent group nftban-auditor >/dev/null 2>&1; then
+        # a new log is readable for auditors; set inside the entered folder, never through a link
+        ( nftban_enter_dir "${TRUST_LOG%/*}" && chown -h nftban:nftban-auditor "./${TRUST_LOG##*/}" ) 2>/dev/null || true
     fi
-
-    echo "[${timestamp}] [${level}] ${message}" >> "$TRUST_LOG"
 
     # Also log to system if nftban_log_* available
     local log_func="nftban_log_${level,,}"
@@ -190,7 +187,6 @@ nftban_trust_banner() {
     cat <<'BANNER'
 +--------------------------------------------------------------------------+
 |  Trusted Providers Management                                            |
-|  NFTBan — Open-source Linux IPS and nftables firewall manager            |
 +--------------------------------------------------------------------------+
 BANNER
 }

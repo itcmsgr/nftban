@@ -113,5 +113,25 @@ else
     bad "unparsable spec did not FAIL (rc=$rc)"
 fi
 
+# --- STAGE 4 (v1.242): R-3 leaves out the body of SelfBoundedForensicLogs, and nothing else ---
+r3() {  # name, FAIL|PASS, text that R-3 must print, sed script or +function
+    local F="$W/r3" out r; rm -rf "$F"; fixture "$F"
+    local inv="$F/internal/logretention/inventory.go"
+    case "$4" in
+        *+f) printf '\nfunc zzFalsify() string {\n\treturn "/var/lib/nftban/zz-falsify.log"\n}\n' >> "$inv" ;;
+    esac
+    [[ "${4%+f}" == "" ]] || sed -i "${4%+f}" "$inv"
+    out="$(bash "$F/$GUARD" 2>&1 | sed -n '/=== R-3/,/=== R-4/p')"
+    r=PASS; ! grep -q '\[FAIL\]' <<< "$out" || r=FAIL
+    if [[ "$r" == "$2" ]] && grep -q -- "$3" <<< "$out"; then ok "R-3 $2: $1"; else bad "R-3 is $r, not $2 with '$3': $1"; fi
+}
+r3 "a /var/lib path in a rotation family" FAIL '/var/lib/nftban/zz-falsify.log' '0,/"\/var\/log\/nftban\/bans\.log"/s||"/var/lib/nftban/zz-falsify.log"|'
+r3 "a /var/lib path in another function of the file" FAIL '/var/lib/nftban/zz-falsify.log' '+f'
+r3 "SelfBoundedForensicLogs renamed" FAIL 'is not found once' 's/^func SelfBoundedForensicLogs()/func SelfBoundedLogsRenamed()/'
+r3 "SelfBoundedForensicLogs found twice" FAIL 'is not found once' '$a\\nfunc SelfBoundedForensicLogs() []SelfBoundedLog {\n\treturn nil\n}'
+r3 "a path of that list which is also in a rotation family" FAIL '/var/lib/nftban/zz-falsify.log' '0,/"\/var\/log\/nftban\/bans\.log"/s||"/var/lib/nftban/zz-falsify.log"|;/^func SelfBoundedForensicLogs()/a\	_ = "/var/lib/nftban/zz-falsify.log"'
+r3 "SelfBoundedForensicLogs without a clear end" FAIL 'is not found once' '/^func SelfBoundedForensicLogs()/,/^}$/s/^}$/ }/+f'
+r3 "a record that is not rotated, in SelfBoundedForensicLogs" PASS 'rotation targets resolve to class=log' '/^func SelfBoundedForensicLogs()/a\	_ = "/var/lib/nftban/zz-falsify/"'
+
 echo "=== falsifiability: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

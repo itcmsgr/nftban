@@ -94,6 +94,7 @@ func newAllAssertionsPassFixture(t *testing.T) (*assertionTestInjection, *execut
 
 	// 2. SSH port present in ip nftban tcp_ports_in (assertSSHInSet with port 22).
 	m.NftSets["ip:nftban:tcp_ports_in"] = "22"
+	m.NftSets["ip6:nftban:tcp_ports_in"] = "22"
 
 	// 3. install_state file present.
 	m.Files[fhs.StateDir+"/install_state"] = []byte("INSTALL_STATE=DEGRADED\n")
@@ -201,12 +202,15 @@ func TestAllAssertionsPassFixture_OnlyAllowlistedCommands(t *testing.T) {
 		t.Fatalf("all assertions must pass, failing: %v", validate.FailedNames(results))
 	}
 
-	// Allow-list: RunAssertionsWithOpts issues exactly one recorded Run command —
-	// the nftban input-chain probe. Everything else is a typed method (no record),
+	// Allow-list: RunAssertionsWithOpts issues only these recorded Run commands:
+	// the nftban input-chain probe and the questions for the SSH port. Everything else is a typed method (no record),
 	// the injected payload (no gather), the injected logretention validator (no
 	// os/exec, no mock command), and the empty panel-adapter slice.
 	allowed := map[string]bool{
 		"nft list chain ip nftban input": true,
+		// v1.242 ssh_in_set: the exact question for the port, for each family.
+		"nft get element ip nftban tcp_ports_in { 22 }":  true,
+		"nft get element ip6 nftban tcp_ports_in { 22 }": true,
 		// v1.240 selinux_domain: SELinux mode probe. The fixture's mock answers it
 		// as "not Enforcing", so semodule/ps are never reached here.
 		"getenforce ": true,

@@ -24,6 +24,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
+	"github.com/itcmsgr/nftban/internal/validator"
 )
 
 // loginEnableTimeout bounds `nftban login enable`. When LoginMon must change state it restarts
@@ -34,8 +35,24 @@ const loginEnableTimeout = 180 * time.Second
 
 // EnableLogin runs "nftban login enable" to activate login monitoring.
 // Non-fatal — logs warnings.
-func EnableLogin(exec executor.Executor, log *logging.Logger) {
-	log.Info("enabling login monitoring")
+//
+// v1.242 (LOGINMON-ON-AFTER-UPGRADE, owner 2026-12-24): only a fresh install (mode "install")
+// always enables it. Every other run (upgrade, --repair) leaves it off when the value that nftband
+// uses is set and is not "true": the shipped file says "true", so that value is the operator's
+// choice. A value that is not set is no choice, and LoginMon is enabled as before.
+func EnableLogin(exec executor.Executor, mode string, log *logging.Logger) {
+	val, found := validator.EffectiveLoginEnabled()
+	switch {
+	case mode == "install":
+		log.Info("login monitoring: fresh install, enabling it")
+	case found && val != "true":
+		log.Info("login monitoring: LOGIN_ENABLED=%q is set by the operator; it stays off (to turn it on: nftban login enable)", val)
+		return
+	case found:
+		log.Info("login monitoring: LOGIN_ENABLED=%q, keeping it on", val)
+	default:
+		log.Info("login monitoring: LOGIN_ENABLED is not set, enabling it (default)")
+	}
 
 	res := exec.RunTimeout(loginEnableTimeout, fhs.NftbanCLI, "login", "enable")
 	log.CmdResult("nftban login enable", res.ExitCode, res.Stderr)

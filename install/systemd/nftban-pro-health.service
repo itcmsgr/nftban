@@ -1,0 +1,97 @@
+# =============================================================================
+# NFTBan - Pro Health Report Service
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# meta:name="nftban-pro-health.service"
+# meta:type="systemd"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-24"
+# meta:description="Send one Pro health report (22 fields, no hostname) to the Pro portal"
+# meta:input="None"
+# meta:output="Systemd unit"
+# meta:depends=""
+# meta:inventory.files=""
+# meta:inventory.binaries="/usr/sbin/nftban"
+# meta:inventory.env_vars=""
+# meta:inventory.config_files="/etc/nftban/pro.token,/etc/nftban/pro.consent"
+# meta:inventory.systemd_units=""
+# meta:inventory.network="https://pro.nftban.com/api/v1/health"
+# meta:inventory.privileges="nftban"
+# =============================================================================
+
+[Unit]
+# v1.235 R-DEC: kernel parameter nftban=disabled = per-boot emergency bypass of NFTBan.
+# systemd enforces this on every start path (socket, Requires=, timer, installer, self-heal).
+ConditionKernelCommandLine=!nftban=disabled
+# v1.235 D10: while a commit-confirm rollback has FAILED, nothing may apply another state.
+ConditionPathExists=!/var/lib/nftban/state/commit-confirm.rollback-failed
+Description=NFTBan Pro Health Report
+Documentation=man:nftban(8)
+# The firewall is read by nftban-firewall-validate.service (root, read-only). It runs before every
+# report and leaves its result for the nftban group. Wants=, not Requires=: when it fails, the
+# report still runs, records "not built" and sends nothing.
+After=network-online.target nftban-firewall-validate.service
+Wants=network-online.target nftban-firewall-validate.service
+ConditionPathExists=/etc/nftban/pro.token
+# The command checks the content and the owner of the consent record; this only skips early.
+ConditionPathExists=/etc/nftban/pro.consent
+
+[Service]
+Type=oneshot
+
+# Not root: token, server id and consent are readable by group nftban, and the result is written
+# to the account's own directory. No capabilities: this unit cannot read or change the firewall.
+User=nftban
+Group=nftban
+UMask=0027
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Skipped (not failed) without firewall authority: master switch off, disabled, uninstalled.
+ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
+ExecStart=/usr/sbin/nftban pro health run
+
+# Exit codes: 0=OK, 1=not delivered (non-fatal: shown in 'nftban pro status')
+SuccessExitStatus=0 1
+
+# =============================================================================
+# SECURITY HARDENING
+# =============================================================================
+
+# Core hardening
+NoNewPrivileges=true
+PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch files of the report (nftban_mktemp)
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+
+# Filesystem access: the last result, and the scratch directory of the nftban account
+ReadWritePaths=/var/lib/nftban/pro/license /run/nftban
+ReadOnlyPaths=/etc/nftban
+
+# Network: HTTPS to the portal only; no AF_NETLINK
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# Resource limits
+MemoryHigh=192M
+MemoryMax=256M
+TasksMax=64
+# At most 3 attempts of 20 s and two pauses of 90 s
+TimeoutStartSec=330
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nftban-pro-health
+
+[Install]
+WantedBy=multi-user.target

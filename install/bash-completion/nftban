@@ -24,7 +24,7 @@ _nftban() {
     # v1.228.1: 'service' (singular) is a legacy alias for 'services' (cli/sbin/nftban
     # dispatch); listed here and marked `aliases: ["service"]` in commands.registry.yml.
     # Both surfaces are required together — check-cli-surface-parity.sh fails a half-fix.
-    local commands="status health validate config sync version help enable disable restart firewall firewall-logs logs ban unban protect unprotect cleanup list check search forensic blacklist whitelist whitelist-system profile panel permissions polkit ddos portscan botscan botguard login feeds trust country cloudflare geoban geoip metrics stats report queue fhs module services service timers mail rbl debug smoke selftest emulate setup menu nftables port system test wizard watchdog flush update support suricata pro connector modes snapshot zabbix preflight export tunnel benchmark rollback scale"
+    local commands="status health validate config sync version help enable disable restart firewall firewall-logs logs ban unban protect unprotect cleanup list check search forensic blacklist whitelist whitelist-system profile panel permissions polkit ddos portscan botscan botguard login feeds trust country cloudflare geoban geoip metrics stats report queue fhs module services service timers mail rbl debug smoke selftest emulate setup menu nftables port egress system test wizard watchdog flush update support suricata pro connector modes snapshot zabbix preflight export tunnel benchmark rollback scale"
 
     # ==========================================================================
     # SUBCOMMANDS FOR EACH MAIN COMMAND
@@ -106,7 +106,7 @@ _nftban() {
     local tunnel_cmds="status enable disable scan top explain config --json help"
     local benchmark_cmds="all ipc nft sets --iterations --json help"
     local polkit_cmds="validate static runtime status groups rules test help"
-    local pro_cmds="status enroll disable token inventory license-check community help"
+    local pro_cmds="status enroll disable token inventory health license-check community help"
     local queue_cmds="status list process dlq metrics help"
     local rbl_cmds="check server status list enable disable cache alert critical watchlist config stats test providers help"
     local support_cmds="--quick --network --email --output help"
@@ -511,7 +511,7 @@ _nftban() {
                         token)
                             COMPREPLY=($(compgen -W "check rotate revoke" -- "${cur}"))
                             ;;
-                        inventory)
+                        inventory|health)
                             COMPREPLY=($(compgen -W "show run submit" -- "${cur}"))
                             ;;
                         community)

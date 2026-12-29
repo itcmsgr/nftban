@@ -84,6 +84,10 @@ echo "=== 4. the version text still shows Build Date ==="
 out="$(run 'NFTBAN_NO_BANNER=1 nftban_version_info 2>/dev/null')" || true
 [[ "$out" == *"Build Date:     $EXP"* ]] && ok "Build Date line rendered" || no "Build Date line" "$out"
 
+echo "=== 5. the exported version text works in a child shell (v1.242, capture mode of the CLI) ==="
+out="$(run 'export -f rpm; export CALLS EPOCH; NFTBAN_NO_BANNER=1 bash -c nftban_version_info 2>&1')" || true
+[[ "$out" == *"Build Date:     $EXP"* && "$out" != *"command not found"* ]] && ok "Build Date line rendered, no missing function" || no "child shell" "$out"
+
 echo ""
 echo "version_build_date_lazy_v1240: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]

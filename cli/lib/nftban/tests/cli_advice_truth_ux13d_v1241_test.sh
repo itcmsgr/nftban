@@ -60,10 +60,10 @@ else
 fi
 absent "F1g no 'nftban setup suricata' advice" "nftban setup suricata" "$L/cli/cmd_system.sh" "$L/core/nftban_portscan.sh"
 absent "F1h no 'nftban firewall repair-conflicts' advice" "firewall repair-conflicts" "$L/core/nftban_firewall_conflicts.sh"
-if code "$L/core/nftban_firewall_conflicts.sh" | grep -F "nftban health conflicts --fix (also disables the conflicting firewalls it lists" >/dev/null; then
-    ok "F1i ghost-table advice names 'health conflicts --fix' AND its consequence"
+if code "$L/core/nftban_firewall_conflicts.sh" | grep -F "to remove: nftban health conflicts --fix" >/dev/null; then
+    ok "F1i ghost-table advice names 'health conflicts --fix'"
 else
-    no "F1i ghost-table advice lacks the command or its consequence"
+    no "F1i ghost-table advice lacks the command"
 fi
 
 echo "--- F2. privilege: polkit operator vs root, never sudo ---"
@@ -173,6 +173,23 @@ if grep -E '^[[:space:]]+([a-z|-]*\|)?download(\||\))' "$L/cli/cmd_geoip.sh" >/d
     no "F7i contract: nftban geoip gained 'download' — re-check F7g"
 else
     ok "F7i contract: nftban geoip still has no 'download' verb"
+fi
+
+echo "--- F12. the last old texts that named install.sh, sudo or a missing verb (v1.242 OLD-ADVICE-TEXTS) ---"
+absent "F12a missing-binary error does not send to install.sh" "./install.sh" "$L/lib/cmd_common.sh"
+absent "F12b missing-timer log line does not send to install.sh" "install.sh" "$L/helpers/autoheal.sh"
+absent "F12c exporter lock error does not advise sudo" "sudo " "$L/exporters/nftban_unified_exporter_helpers.sh"
+absent "F12d GeoIP help does not name 'nftban geoip download'" "nftban geoip download" "$L/core/nftban_geoip_download.sh"
+MISSING_BIN="$(NFTBAN_LIB_DIR="$L" bash -c 'source "$1/lib/cmd_common.sh"; cmd_require_binary /nonexistent/nftban-core nftban-core false' _ "$L" 2>&1 || true)"
+if [[ "$MISSING_BIN" == *"dnf reinstall nftban-core"* && "$MISSING_BIN" == *"apt install --reinstall nftban-core"* ]]; then
+    ok "F12e the printed error names the package reinstall for both families"
+else
+    no "F12e the printed error lacks the package reinstall" "$MISSING_BIN"
+fi
+if grep -E '^(Name|Package):[[:space:]]+(nftban-core|%\{name\})' "$ROOT/packaging/build_nftban.sh" >/dev/null || grep -F 'nftban-core_${PKG_VERSION}' "$ROOT/packaging/build_nftban.sh" >/dev/null; then
+    ok "F12f contract: the package is named nftban-core"
+else
+    no "F12f the package name changed: re-check F12e"
 fi
 
 echo "--- F8. the last screen of 'nftban setup' (the real function, 'nftban' stubbed) ---"

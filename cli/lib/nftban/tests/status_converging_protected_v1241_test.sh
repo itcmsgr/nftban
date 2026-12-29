@@ -49,6 +49,7 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/status_conv.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/cache/health" "$T/state" "$T/empty"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$T/state/install_state"   # a host where NFTBan may write rules
 printf 'PROTECTED\n' > "$T/cache/health/health_status.cache"
 printf '#!/bin/sh\nexit 0\n' > "$T/validator"; chmod +x "$T/validator"
 BASH_BIN="$(command -v bash)"
@@ -103,10 +104,18 @@ out=$(env -i PATH="/usr/bin:/bin" NFTBAN_LIB_DIR="$LIB" "$BASH_BIN" -c '
     source "$1/core/nftban_output.sh" >/dev/null 2>&1
     nftban_render_operator_readiness "{\"status\":\"converging\",\"findings\":[]}" "" 0' _ "$LIB" 2>&1)
 grep -qE 'Operational:[[:space:]]+YES$' <<<"$out" && ok "R1 readiness: converging -> Operational YES (was NO)" || bad "R1: $out"
-grep -qE 'protected\|idle\|converging\) health_icon="🟢"' "$LIB/core/nftban_output.sh" \
-    && ok "R2 banner icon: converging is green like idle" || bad "R2 banner icon mapping"
-grep -qE 'degraded\|emergency\) health_icon="🟠"' "$LIB/core/nftban_output.sh" \
-    && ok "R2b banner icon: emergency (validator exit 1) is orange like degraded" || bad "R2b banner emergency mapping"
+# v1.242: the real banner with a recorded validator result (up to v1.241.1 a grep of its source).
+BVD="$(mktemp -d)"
+ban() { # <validator status>: the protection line of the banner
+    printf '{"status":"%s"}\n' "$1" > "$BVD/last.json"
+    env -i PATH="/usr/bin:/bin" NFTBAN_LIB_DIR="$LIB" NFTBAN_VALIDATE_DIR="$BVD" NFTBAN_TTY=true NFTBAN_COLOR=false TERM=dumb "$BASH_BIN" -c '
+        source "$1/core/nftban_output.sh" >/dev/null 2>&1; nftban_banner' _ "$LIB" 2>/dev/null | grep 'Protection:' || true
+}
+out="$(ban converging)"
+[[ "$out" == *"🟢 PROTECTED, converging"* ]] && ok "R2 banner: converging is green like idle" || bad "R2 banner: '$out'"
+out="$(ban emergency)"
+[[ "$out" == *"🟠 EMERGENCY rules only"* ]] && ok "R2b banner: emergency (validator exit 1) is orange like degraded" || bad "R2b banner: '$out'"
+rm -rf "$BVD"
 grep -q 'PROTECTED:converging) echo "  Protection:  PROTECTED (converging)"' "$DISP" \
     && ok "R3 dashboard: PROTECTED (converging), not the UNPROTECTED fall-through" || bad "R3 dashboard mapping"
 

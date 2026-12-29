@@ -31,7 +31,9 @@ TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 OUT_DIR="/var/log/nftban/soak"
 OUT_FILE="${OUT_DIR}/soak-${TS}.json"
 
-mkdir -p "$OUT_DIR"
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_writers.sh"
+nftban_make_dir "$OUT_DIR" || { echo "[$TS] [$HOST] ERROR: $OUT_DIR is not a real folder or cannot be made" >&2; exit 1; }
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -243,7 +245,7 @@ for i in "${!RESULTS[@]}"; do
 done
 RESULTS_JSON+="]"
 
-cat > "$OUT_FILE" <<EOF
+RESULT_JSON="$(cat <<EOF
 {
   "timestamp": "$TS",
   "host": "$HOST",
@@ -255,6 +257,8 @@ cat > "$OUT_FILE" <<EOF
   "checks": $RESULTS_JSON
 }
 EOF
+)"
+nftban_put_line "$OUT_FILE" "$RESULT_JSON" || { echo "[$TS] [$HOST] ERROR: result not written: $OUT_FILE" >&2; exit 1; }
 
 echo "[$TS] [$HOST] === Soak Check End: $VERDICT (pass=$PASS_COUNT fail=$FAIL_COUNT warn=$WARN_COUNT) ==="
 echo "[$TS] [$HOST] Result: $OUT_FILE"

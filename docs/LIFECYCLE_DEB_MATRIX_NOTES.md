@@ -111,14 +111,12 @@ only the critical one drives DEGRADED.
 | Terminal state | Code path | Controlled, reversible induction | Status |
 |---|---|---|---|
 | `FAILED_NO_FIREWALL` | `switchop.EnableNftables` returns an error when `systemctl start nftables` fails or the unit is not active afterwards (`internal/installer/switchop/enable.go:41-46`) → `cmd/nftban-installer/phases.go:476 Transition(StateFailedNoFirewall)` | `systemctl mask nftables.service` before the transaction; `systemctl unmask` after | Path MEASURED; that masking makes `ServiceStart` fail is **INFERRED** |
-| `FAILED_AUTHORITY_ABORT` | `extfw.Detect` records a UFW conflict iff `ufw.service` is active (`internal/installer/extfw/detect.go:178-184`) → `authority.Classify` returns `Abort` with no takeover approval (`internal/installer/authority/classify.go:157-164`) → `phases.go:245 Transition(StateFailedAbort)`, installer exit 3 (`machine.go:390`) | `systemctl start ufw.service` **without** `ufw enable` (unit becomes active, no rules applied); stop it afterwards | Path MEASURED; that `systemctl start ufw` yields `is-active=active` with the firewall disabled is **INFERRED** — the harness measures `is-active` and SKIPs the sub-case if it is not `active` |
+| Another firewall (v1.242) | `cmd/nftban-installer/exclusive_firewall.go`: a new installation beside another firewall ends `COMMITTED`, installer exit 0, `AUTHORITY=ABORT`, `NFTBAN_ENABLED=false`. Up to v1.241.1 this was `FAILED_AUTHORITY_ABORT`, exit 3 | start `ufw.service`, then `ENABLED=yes` in `/etc/ufw/ufw.conf` (ufw loads no rules); put the file back and stop the unit afterwards | See the result of sub-case 6b |
 | `DEGRADED` | critical-timer assertion fails in VALIDATE_1, permissions-enforce retry does not fix a mask, VALIDATE_2 still fails → `phases.go:736 Transition(StateDegraded)`, installer exit 1 | `systemctl mask nftban-maintenance.timer` on an already-installed host, then reinstall; unmask after | Path MEASURED; that a masked unit reports `is-enabled != enabled` / `is-active != active` is **INFERRED** |
 
-Note on the ABORT induction: stock Ubuntu ships `ufw` and `ufw.service` may be active on
-a fresh image. If it is, **every** install on that host would classify as ABORT. The
-harness therefore stops+disables `ufw.service` in its baseline (and prints the pre-existing
-value), so the happy-path cases are not silently pre-aborted, and re-enables it only for
-the 6b sub-case. This is recorded in the run output, not hidden.
+Note: ufw counts only when its own switch (`ENABLED=yes`) is on, not when `ufw.service` is
+active alone. The harness still stops and disables `ufw.service` in its baseline and prints the
+value it found, so that no other case runs beside another firewall.
 
 ### 1.6 Existing test/injection hooks — searched for, and what was found
 
@@ -276,13 +274,9 @@ All **NOT_YET_VERIFIED** until the first VM run:
    unit-files-removed**, and the harness asserts that, not a `disabled` string.
    Status: **MEASURED** (policy), **INFERRED** (that file removal is what makes it moot).
 
-5. **UFW on a stock Ubuntu image can pre-abort every install.** `extfw.Detect` treats
-   `ufw.service` being active as a conflict signal regardless of whether the ufw firewall
-   is enabled (`internal/installer/extfw/detect.go:178-184`). Any lab image where
-   `ufw.service` is active would classify every fresh install as `FAILED_AUTHORITY_ABORT`.
-   The harness prints the baseline value and neutralises it explicitly rather than
-   inheriting it silently.
-   Status: **MEASURED** (detector), image behaviour **NOT_YET_VERIFIED**.
+5. **ufw that is switched on keeps NFTBan inactive (v1.242).** On such an image every fresh
+   install ends with exit 0 and NFTBan switched off. The harness prints the baseline value and
+   switches ufw off explicitly.
 
 ---
 

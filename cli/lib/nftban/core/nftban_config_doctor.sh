@@ -565,21 +565,32 @@ _doctor_override_analysis() {
             local is_sec=false
             _doctor_is_security_key "$key" && is_sec=true
 
-            if [[ "$default_val" == "__MISSING__" ]]; then
+            # A password, key, token or secret: the class is reported, never the value. The other
+            # values go to jq on standard input too (arguments are visible to local users).
+            local class="active" sens=0
+            [[ "$local_val" == "$default_val" ]] && class="stale"
+            [[ "$default_val" == "__MISSING__" ]] && class="dead"
+            nftban_config_key_is_sensitive "$key" || sens=$?
+            if [[ $sens -ne 1 ]]; then
+                [[ -z "$local_val" ]] || local_val="[REDACTED]"
+                [[ -z "$default_val" || "$default_val" == "__MISSING__" ]] || default_val="[REDACTED]"
+            fi
+
+            if [[ "$class" == "dead" ]]; then
                 # Dead: key not in base config
-                _DOCTOR_OVR_DEAD+=("$(jq -nc --arg k "$key" --arg f "$local_file" --arg v "$local_val" \
-                    '{key: $k, file: $f, value: $v, source: "config.local"}')")
+                _DOCTOR_OVR_DEAD+=("$(printf '%s' "$local_val" | jq -Rsc --arg k "$key" --arg f "$local_file" \
+                    '. as $v | {key: $k, file: $f, value: $v, source: "config.local"}')")
                 _doctor_finding "$_SEV_WARN" "override_dead" "Dead override: $key (not in schema)" "config.local"
-            elif [[ "$local_val" == "$default_val" ]]; then
+            elif [[ "$class" == "stale" ]]; then
                 # Stale: override = default (redundant)
-                _DOCTOR_OVR_STALE+=("$(jq -nc --arg k "$key" --arg f "$local_file" --arg v "$local_val" \
-                    '{key: $k, file: $f, value: $v, source: "config.local"}')")
+                _DOCTOR_OVR_STALE+=("$(printf '%s' "$local_val" | jq -Rsc --arg k "$key" --arg f "$local_file" \
+                    '. as $v | {key: $k, file: $f, value: $v, source: "config.local"}')")
                 _doctor_finding "$_SEV_INFO" "override_stale" "Stale override: $key=$local_val (same as default)" "config.local"
             else
                 # Active override
-                _DOCTOR_OVR_ACTIVE+=("$(jq -nc --arg k "$key" --arg f "$local_file" \
-                    --arg d "$default_val" --arg o "$local_val" --argjson sec "$is_sec" \
-                    '{key: $k, file: $f, default: $d, override: $o, source: "config.local", security_sensitive: $sec}')")
+                _DOCTOR_OVR_ACTIVE+=("$(printf '%s\n%s' "$default_val" "$local_val" | jq -Rsc --arg k "$key" \
+                    --arg f "$local_file" --argjson sec "$is_sec" \
+                    'split("\n") as [$d, $o] | {key: $k, file: $f, default: $d, override: $o, source: "config.local", security_sensitive: $sec}')")
                 if [[ "$is_sec" == "true" ]]; then
                     _doctor_finding "$_SEV_INFO" "override_security" "Security-sensitive override: $key=$local_val (default: $default_val)" "config.local"
                 fi

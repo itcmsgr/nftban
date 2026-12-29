@@ -410,7 +410,8 @@ func (m *Module) Status() module.Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	m.status.UpdateUptime()
+	status := m.status // a copy: only the read lock is held, and several callers can ask at once
+	status.UpdateUptime()
 	extra := BotGuardStatusExtra{
 		LoopInterval:          m.config.LoopInterval.String(),
 		PressureMode:          m.stats.PressureMode,
@@ -438,9 +439,9 @@ func (m *Module) Status() module.Status {
 		BatchHandoffErrors:           m.stats.BatchHandoffErrors,
 		BatchStaleConsumingRecovered: m.stats.BatchStaleConsumingRecovered,
 	}
-	m.status.Extra = extra.ToExtraInfo()
+	status.Extra = extra.ToExtraInfo()
 
-	return m.status
+	return status
 }
 
 // runClassificationLoop is the main Clock 2 loop.

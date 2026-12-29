@@ -213,6 +213,27 @@ m_dereference_only() {
 expect_pass "an operator message that DEREFERENCES the variable beside a /var/lib path" m_dereference_only
 
 # ---------------------------------------------------------------------------
+# v1.242: R-1 leaves out the body of SelfBoundedForensicLogs, and nothing else
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- STAGE 3b: R-1 (rotation targets of the generator) ---"
+INV=internal/logretention/inventory.go
+m_family()  { backup "$INV"; sed -i '0,/"\/var\/log\/nftban\/bans\.log"/s||"/var/lib/nftban/zz-falsify.log"|' "$INV"; }
+expect_fail "a /var/lib path in a rotation family" '/var/lib/nftban/zz-falsify\.log' m_family
+m_other()   { backup "$INV"; printf '\nfunc zzFalsify() string {\n\treturn "/var/lib/nftban/zz-falsify.log"\n}\n' >> "$INV"; }
+expect_fail "a /var/lib path in another function of the file" '/var/lib/nftban/zz-falsify\.log' m_other
+m_renamed() { backup "$INV"; sed -i 's/^func SelfBoundedForensicLogs()/func SelfBoundedLogsRenamed()/' "$INV"; }
+expect_fail "SelfBoundedForensicLogs renamed" 'SelfBoundedForensicLogs is not found once' m_renamed
+m_twice()   { backup "$INV"; printf '\nfunc SelfBoundedForensicLogs() []SelfBoundedLog {\n\treturn nil\n}\n' >> "$INV"; }
+expect_fail "SelfBoundedForensicLogs found twice" 'SelfBoundedForensicLogs is not found once' m_twice
+m_both()    { m_family; sed -i '/^func SelfBoundedForensicLogs()/a\	_ = "/var/lib/nftban/zz-falsify.log"' "$INV"; }
+expect_fail "a path of that list which is also in a rotation family" '/var/lib/nftban/zz-falsify\.log' m_both
+m_no_end()  { backup "$INV"; sed -i '/^func SelfBoundedForensicLogs()/,/^}$/s/^}$/ }/' "$INV"; printf '\nfunc zzFalsify() string {\n\treturn "/var/lib/nftban/zz-falsify.log"\n}\n' >> "$INV"; }
+expect_fail "SelfBoundedForensicLogs without a clear end" 'SelfBoundedForensicLogs is not found once' m_no_end
+m_inside()  { backup "$INV"; sed -i '/^func SelfBoundedForensicLogs()/a\	_ = "/var/lib/nftban/zz-falsify/"' "$INV"; }
+expect_pass "a /var/lib path of a record that is not rotated, in SelfBoundedForensicLogs" m_inside
+
+# ---------------------------------------------------------------------------
 # STAGE 4 — RESTORATION PROOF. Every mutation must be gone.
 # ---------------------------------------------------------------------------
 echo ""

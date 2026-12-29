@@ -26,12 +26,28 @@ func withSSHFloor(t *testing.T, ports ...int) {
 	t.Helper()
 	saved := sshFloorPorts
 	t.Cleanup(func() { sshFloorPorts = saved })
-	sshFloorPorts = func() map[int]string {
+	sshFloorPorts = func() (map[int]string, bool) {
 		m := map[int]string{}
 		for _, p := range ports {
 			m[p] = "test"
 		}
-		return m
+		return m, true
+	}
+}
+
+// v1.242: listeners that cannot be read at all are not "no SSH port".
+func TestGuardDeleteElement_UnreadableListenersRefuse(t *testing.T) {
+	saved := sshFloorPorts
+	t.Cleanup(func() { sshFloorPorts = saved })
+	sshFloorPorts = func() (map[int]string, bool) { return map[int]string{}, false }
+	if msg := guardDeleteElement("ssh_ports", "2222"); !strings.Contains(msg, "could not be read") {
+		t.Errorf("delete with unreadable listeners: %q, want a refusal that says so", msg)
+	}
+	if msg := guardDeletePortElements([]string{"tcp_ports_in"}, []int{2222}); msg == "" {
+		t.Error("delete_port_element with unreadable listeners is not refused")
+	}
+	if msg := guardDeleteElement("udp_ports_in", "2222"); msg != "" {
+		t.Errorf("a set without SSH is refused: %q", msg)
 	}
 }
 

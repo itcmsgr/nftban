@@ -479,6 +479,12 @@ nftban_geoip_cmd_config() {
     local config_cmd="${1:-show}"
     shift 2>/dev/null || true
 
+    # nftban_kv_quote/unquote, nftban_config_kv_set, nftban_secret_read (load-mark rule in the files)
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" || return 1
+
     case "$config_cmd" in
         show)
             echo ""
@@ -501,7 +507,7 @@ nftban_geoip_cmd_config() {
                 while IFS= read -r _line || [[ -n "$_line" ]]; do
                     _line="${_line#"${_line%%[![:space:]]*}"}"
                     [[ -z "$_line" || "$_line" == \#* || "$_line" != *=* ]] && continue
-                    _k="${_line%%=*}"; _v="${_line#*=}"; _v="${_v%\"}"; _v="${_v#\"}"; _v="${_v%\'}"; _v="${_v#\'}"
+                    _k="${_line%%=*}"; _v=$(nftban_kv_unquote "${_line#*=}")
                     case "$_k" in
                         GEOIP_DB_SOURCE) _fs="$_v" ;;           GEOIP_PROVIDER) _fsa="$_v" ;;
                         GEOIP_MAXMIND_LICENSE_KEY) _fk="$_v" ;; GEOIP_MAXMIND_KEY) _fka="$_v" ;;
@@ -531,7 +537,7 @@ nftban_geoip_cmd_config() {
                 echo "To get a FREE MaxMind license key:"
                 echo "  1. Sign up: https://www.maxmind.com/en/geolite2/signup"
                 echo "  2. Generate license key in account dashboard"
-                echo "  3. Set key: nftban geoip config set-key YOUR_KEY"
+                echo "  3. Set key: nftban geoip config set-key   (asks for the key, input hidden)"
             else
                 echo "DB-IP Lite Settings (DEFAULT):"
                 echo "  URL: https://download.db-ip.com/free/"
@@ -589,34 +595,48 @@ nftban_geoip_cmd_config() {
                 echo ""
                 echo "Next steps:"
                 echo "  1. Get FREE license key: https://www.maxmind.com/en/geolite2/signup"
-                echo "  2. Set key: nftban geoip config set-key YOUR_KEY"
+                echo "  2. Set key: nftban geoip config set-key   (asks for the key, input hidden)"
                 echo "  3. Test download: nftban geoip config test-download"
                 echo "  4. Update database: nftban geoip update"
             fi
             ;;
 
         set-key)
-            local key="${1:-}"
+            local key="" key_src=""
+            case "${1:-}" in
+                --key-file)   key_src="${2:-}"; [[ -n "$key_src" ]] || { echo "ERROR: --key-file needs a file" >&2; return 1; } ;;
+                --key-file=*) key_src="${1#*=}" ;;
+                "")           if [[ -t 0 ]]; then key_src="-"; fi ;;
+                -)            key_src="-" ;;
+                -*)           echo "ERROR: unknown option for set-key" >&2; return 1 ;;
+                *)            key="$1"
+                              nftban_secret_argv_warn "set-key KEY" "nftban geoip config set-key (hidden prompt), or set-key --key-file FILE" ;;
+            esac
+            if [[ -n "$key_src" ]]; then
+                nftban_secret_read key "$key_src" "MaxMind license key" || return 1
+            fi
             if [[ -z "$key" ]]; then
                 echo "ERROR: License key required" >&2
-                echo "Usage: nftban geoip config set-key YOUR_KEY" >&2
+                echo "Usage: nftban geoip config set-key                    (asks for the key, input hidden)" >&2
+                echo "       nftban geoip config set-key --key-file FILE    (FILE holds the key alone)" >&2
+                echo "       nftban geoip config set-key - < FILE           (standard input)" >&2
                 return 1
             fi
+
+            nftban_kv_value_ok GEOIP_MAXMIND_LICENSE_KEY "$key" literal || return 1
 
             local config_local="${NFTBAN_CONFIG_DIR}/conf.d/geoip/main.conf.local"
 
             # Ensure directory exists
             mkdir -p "$(dirname "$config_local")" || return 1
 
-            # Update or add setting
-            if [[ -f "$config_local" ]] && grep -q "^GEOIP_MAXMIND_LICENSE_KEY=" "$config_local"; then
-                sed -i "s/^GEOIP_MAXMIND_LICENSE_KEY=.*/GEOIP_MAXMIND_LICENSE_KEY=\"$key\"/" "$config_local"
-            else
-                echo "GEOIP_MAXMIND_LICENSE_KEY=\"$key\"" >> "$config_local"
+            # Mode 600 before the key is written; the owner of an existing file stays.
+            [[ -e "$config_local" ]] || ( umask 077; : > "$config_local" ) || return 1
+            chmod 600 "$config_local" || return 1
+            if ! nftban_config_kv_set "$config_local" GEOIP_MAXMIND_LICENSE_KEY "$key" literal; then
+                echo "ERROR: MaxMind license key NOT saved" >&2
+                return 1
             fi
-
-            # Set restrictive permissions
-            chmod 600 "$config_local"
 
             echo "✓ MaxMind license key saved to $config_local"
             echo "  Permissions: 600 (root only)"
@@ -641,11 +661,11 @@ nftban_geoip_cmd_config() {
             if [[ "${GEOIP_DB_SOURCE:-dbip}" == "maxmind" ]]; then
                 if [[ -z "${GEOIP_MAXMIND_LICENSE_KEY:-}" ]]; then
                     echo "ERROR: MaxMind license key not set" >&2
-                    echo "Set key: nftban geoip config set-key YOUR_KEY" >&2
+                    echo "Set key: nftban geoip config set-key   (asks for the key, input hidden)" >&2
                     return 1
                 fi
                 # v1.19.0: Use curl config file to avoid key exposure in process args (R04)
-                test_url="https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${GEOIP_MAXMIND_LICENSE_KEY}&suffix=tar.gz"
+                test_url="https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=$(nftban_urlencode "$GEOIP_MAXMIND_LICENSE_KEY")&suffix=tar.gz"
                 echo "Testing MaxMind download..."
             else
                 test_url="https://download.db-ip.com/free/dbip-country-lite-${current_month}.mmdb.gz"
@@ -659,7 +679,7 @@ nftban_geoip_cmd_config() {
             if [[ "$test_url" == *"license_key="* ]]; then
                 # 0600 from mktemp; no chmod afterwards (fsetid in the setgid boundary dir).
                 _curl_cfg=$(nftban_mktemp nftban-geoip-test)
-                echo "url = \"${test_url}\"" > "$_curl_cfg"
+                nftban_curl_opt url "$test_url" > "$_curl_cfg"
             fi
 
             local _test_ok=false
@@ -723,7 +743,9 @@ GEOIP LOOKUP COMMANDS:
     config <cmd>            Configure database source and settings
                             show - Show current configuration
                             set-source <dbip|maxmind> - Set database source
-                            set-key <KEY> - Set MaxMind license key
+                            set-key - Set the MaxMind license key (asks for it,
+                              input hidden; or: set-key --key-file <FILE>,
+                              set-key - to read standard input)
                             test-download - Test database download
 
 GEOBAN COUNTRY BLOCKING COMMANDS:
@@ -796,7 +818,8 @@ DATABASE CONFIGURATION:
 
     # Use MaxMind GeoLite2 (FREE, requires license key)
     nftban geoip config set-source maxmind
-    nftban geoip config set-key YOUR_LICENSE_KEY
+    nftban geoip config set-key
+    nftban geoip config set-key --key-file /root/maxmind.key
 
     # Test database download
     nftban geoip config test-download
@@ -837,8 +860,6 @@ FILES AND LOCATIONS:
 
 ATTRIBUTION:
     IP Geolocation by DB-IP (https://db-ip.com)
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 

@@ -93,7 +93,7 @@ _LBM_MAX_MUTATION_BATCH=32
 _LBM_CACHE_SCHEMA="legacy-backup-migration-v1"
 # ⛔ Bump on ANY change to _lbm_classify / _lbm_is_exact_namespace: a cached
 #    observation made by a different classifier must never be a hit.
-_LBM_CLASSIFIER_VERSION="1"
+_LBM_CLASSIFIER_VERSION="2"
 # Liveness backstop: force one lock-free full scan at least this often. A constant,
 # deliberately not configurable (owner ruling 2026-09-23).
 _LBM_CACHE_TTL_S=604800
@@ -107,11 +107,10 @@ _lbm_backup_dir() { echo "${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup"; }
 # {white,black}list_ipv*.txt artifacts, the undeclared backups/ tree, and any
 # similarly-named path. No broad sweep of /var/lib/nftban is performed anywhere.
 _lbm_is_exact_namespace() {
-    local _path="$1" _base
+    local _path="$1"
     [[ -n "$_path" && -d "$_path" ]] || return 1
-    _base=$(basename -- "$_path")
-    [[ "$_base" =~ ^rebuild_[0-9]{8}_[0-9]{6}$ ]] || return 1
-    [[ "$(dirname -- "$_path")" == "$(_lbm_backup_dir)" ]] || return 1
+    [[ "${_path##*/}" =~ ^rebuild_[0-9]{8}_[0-9]{6}$ ]] || return 1
+    [[ "${_path%/*}" == "${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup" ]] || return 1
     return 0
 }
 
@@ -127,15 +126,22 @@ _lbm_is_exact_namespace() {
 #               half-created directory, so it is kept rather than guessed at.
 #
 #       ABSENT TERMINAL RECORD  !=  SAFE TO MARK TERMINAL
-_lbm_classify() {
+#
+# v1.242: the verdict is left in _LBM_CLASS and no process is started. The scan asks once per
+# directory, and the forks before (basename, dirname, grep, sed, subshells) made it take 14 minutes
+# for 39,898 directories after every rebuild.
+_lbm_classify_into() {
     local _dir="$1"
     # NOTE: split deliberately. `local a="$1" b="$a/x"` expands the whole command's
     # words before any assignment takes effect, so $a is unbound under `set -u`.
-    local _state="$_dir/snapshot_state"
-    _lbm_is_exact_namespace "$_dir" || { echo "UNKNOWN"; return 0; }
-    if [[ -e "$_state" && ! -r "$_state" ]]; then echo "UNKNOWN"; return 0; fi
-    if [[ ! -e "$_state" ]]; then echo "UNKNOWN"; return 0; fi
-    if grep -q '^tx_state=' "$_state" 2>/dev/null; then echo "NEW_FORMAT"; return 0; fi
+    local _state="$_dir/snapshot_state" _txt="" _st
+    _LBM_CLASS=UNKNOWN
+    _lbm_is_exact_namespace "$_dir" || return 0
+    if [[ ! -f "$_state" || ! -r "$_state" ]]; then return 0; fi
+    # rc 0 = a NUL byte was found: not a file our producer wrote, kept as UNKNOWN.
+    if { IFS= read -r -d '' _txt < "$_state"; } 2>/dev/null; then return 0; fi
+    _txt=$'\n'"$_txt"
+    if [[ "$_txt" == *$'\n'tx_state=* ]]; then _LBM_CLASS=NEW_FORMAT; return 0; fi
 
     # POSITIVE recognition of the pre-0B schema. The absence of the new field is
     # NOT evidence that this is a valid legacy object:
@@ -148,16 +154,18 @@ _lbm_classify() {
     # nftban_table / list_rc / json_rc / captured_at together in one block, with
     # state constrained to the A2 closed set. Two anchors from that block are
     # required; anything else is ambiguous and kept.
-    local _st
-    _st=$(sed -n 's/^state=//p' "$_state" 2>/dev/null | head -1) || { echo "UNKNOWN"; return 0; }
-    case "$_st" in
+    [[ "$_txt" == *$'\n'state=* ]] || return 0
+    _st="${_txt#*$'\n'state=}"
+    case "${_st%%$'\n'*}" in
         VALID|EMPTY_VERIFIED|FAILED) : ;;
-        *) echo "UNKNOWN"; return 0 ;;
+        *) return 0 ;;
     esac
-    grep -q '^captured_at=' "$_state" 2>/dev/null || { echo "UNKNOWN"; return 0; }
+    [[ "$_txt" == *$'\n'captured_at=* ]] || return 0
 
-    echo "LEGACY"
+    _LBM_CLASS=LEGACY
 }
+
+_lbm_classify() { _lbm_classify_into "$1"; echo "$_LBM_CLASS"; }
 
 # _lbm_ms_into VAR — wall clock in ms, via the EPOCHREALTIME builtin (no fork).
 _lbm_ms_into() {
@@ -192,7 +200,7 @@ _lbm_fingerprint() {
 # Returns non-zero on ANY observation failure -- an unreadable backup directory must
 # never be mistaken for an empty population.
 _lbm_scan() {
-    local _bk _list _d _cls
+    local _bk _list _d _LBM_CLASS
     _bk=$(_lbm_backup_dir)
     _LBM_S_POP=0; _LBM_S_NEW=0; _LBM_S_UNK_NS=0; _LBM_S_UNK_UNREAD=0
     _LBM_S_UNK_MISSING=0; _LBM_S_UNK_GRAMMAR=0; _LBM_S_LEGACY=()
@@ -204,8 +212,8 @@ _lbm_scan() {
     while IFS= read -r _d; do
         [[ -n "$_d" ]] || continue
         _LBM_S_POP=$((_LBM_S_POP + 1))
-        _cls=$(_lbm_classify "$_d")
-        case "$_cls" in
+        _lbm_classify_into "$_d"
+        case "$_LBM_CLASS" in
             LEGACY)     _LBM_S_LEGACY+=("$_d") ;;
             NEW_FORMAT) _LBM_S_NEW=$((_LBM_S_NEW + 1)) ;;
             UNKNOWN)

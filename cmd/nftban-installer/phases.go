@@ -86,10 +86,9 @@ type phaseData struct {
 	// as zero-value and never reach the gated code.
 	source    bool
 	sourceDir string
-	// v1.100 PR-22B: panel auto-takeover opt-in. Propagated from
-	// cfg.panelAutoTakeover in main() before phases run. Default false —
-	// panel detection alone no longer auto-approves takeover.
-	panelAutoApprove bool
+	// v1.242: --takeover or --panel-auto-takeover was given. They have no effect on an
+	// installation any more; the refusal says so.
+	takeoverAsked bool
 	// v1.100 PR26.2: PANEL-SURVIVAL-001 opt-out. Propagated from
 	// cfg.noPanel in main(). When true, the panel-survival assertion
 	// returns Fatal=false even on adapter failure (operator has
@@ -144,14 +143,23 @@ type phaseData struct {
 	containerPrepared bool
 
 	// v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): installed-but-inactive ufw /
-	// firewalld (not conflicts: they enforce nothing) and what phaseSwitch did with them.
-	dormant       []extfw.Dormant
-	dormantResult switchop.DormantResult
+	// firewalld (not conflicts: they enforce nothing). Only reported.
+	dormant []extfw.Dormant
 
-	// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW): the takeover gate's operator lines
-	// (printed in the FAILED_AUTHORITY_ABORT block) and the confirmed plan id.
-	takeoverReport []string
-	takeoverPlanID string
+	// v1.242 (owner 2026-12-29): the other firewalls and Fail2ban on this host, running or set to
+	// start at boot. conflictInactive: this run installs INACTIVE because of them (same way as
+	// containerPrepared). guide: the text for the administrator, with the result of the backup.
+	others           []string
+	conflictInactive bool
+	guide            []string
+	// gaveBack: --mode=restore of an earlier version started another firewall and took NFTBan out
+	// of service (gaveFirewallBack). Such a host is not activated by an update.
+	gaveBack bool
+	// checkFailed: the shell check for other programs could not run (shellLook).
+	checkFailed bool
+	// rulesWereLoaded: --repair of an installation that had come as far as its rules. Beside
+	// another firewall it is refused; the stored choice of the administrator is not changed.
+	rulesWereLoaded bool
 }
 
 // nftbanLibDir is the installed library tree (the staged copy phaseSwitch runs after).
@@ -159,11 +167,11 @@ const nftbanLibDir = "/usr/lib/nftban"
 
 // recordContainerPrepared writes NFTBAN_ENABLED=false through the ONE existing writer of the
 // stored choice (_nftban_set_config: conf.d/services.conf.local; `nftban enable` sets it back
-// to true). v1.241 C1 option A: no new state.
+// to true). v1.241 C1 option A: no new state. v1.242: also for an installation beside another firewall.
 func recordContainerPrepared(exec executor.Executor) error {
 	r := exec.Run("bash", "-c", `source "$1/lib/service_control.sh" && _nftban_set_config NFTBAN_ENABLED false`, "_", nftbanLibDir)
 	if r.ExitCode != 0 {
-		return fmt.Errorf("container runtime detected but the inactive install could not be recorded (NFTBAN_ENABLED=false): %s", strings.TrimSpace(r.Stderr))
+		return fmt.Errorf("the inactive install could not be recorded (NFTBAN_ENABLED=false): %s", strings.TrimSpace(r.Stderr))
 	}
 	return nil
 }
@@ -174,6 +182,14 @@ func (pd *phaseData) enforcementSkipped() bool {
 	return pd.bypassActive || pd.nftbanDisabled || pd.switchInvalid
 }
 
+// allSSHPorts are the SSH ports of this run: all that were detected, else the primary one.
+func (pd *phaseData) allSSHPorts() []int {
+	if len(pd.sshPorts) == 0 && pd.sshPort > 0 {
+		return []int{pd.sshPort}
+	}
+	return pd.sshPorts
+}
+
 // skipReason is the operator-facing terminal reason for a run that skipped
 // enforcement. Empty when enforcement was not skipped.
 func (pd *phaseData) skipReason() string {
@@ -182,6 +198,12 @@ func (pd *phaseData) skipReason() string {
 		return "EMERGENCY BYPASS ACTIVE (kernel nftban=disabled): files updated, no rules loaded, no units started; reboot without the parameter"
 	case pd.switchInvalid:
 		return "NFTBan master switch is " + pd.switchInvalidWhat + ": nothing switch-dependent was changed (no rules loaded or removed, no units changed, boot projection not published)"
+	case pd.checkFailed:
+		return "the check for other firewalls could not run: NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false)"
+	case pd.conflictInactive && len(pd.others) == 0:
+		return "an earlier restore gave the firewall back to another program: NFTBan stays INACTIVE (stored choice NFTBAN_ENABLED=false)"
+	case pd.conflictInactive:
+		return "also on this server: " + strings.Join(pd.others, ", ") + ": NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.containerPrepared:
 		return "container runtime detected (" + strings.Join(pd.coexistence, ", ") + "): NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false). Review: nftban firewall forward status — then activate: nftban enable (commit-confirm; rolled back unless confirmed)"
 	case pd.nftbanDisabled:
@@ -343,8 +365,10 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		log.Detect("distro", "nft_conf", distro.NftConfPath)
 	}
 
-	// 4. Detect conflicts
+	// 4. Detect conflicts. The record names what is there now, not what an earlier run found.
+	sf.Conflicts = ""
 	pd.conflicts, pd.coexistence = detect.DetectConflictsAndCoexistence(exec, log)
+	pd.conflicts = activeConflicts(pd.conflicts)
 	if len(pd.coexistence) > 0 {
 		log.Detect("coexistence", "container_runtimes", strings.Join(pd.coexistence, ","))
 	}
@@ -355,24 +379,11 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 4a. v1.240: competing firewalls installed but not active. They are not a conflict (no
-	// abort); phaseSwitch disables and masks them after a backup (owner: NFTBan is the sole
-	// firewall authority).
+	// abort) and NFTBan does not change them: the summary names them.
 	pd.dormant = extfw.DetectDormant(exec)
 	for _, d := range pd.dormant {
 		log.Detect("dormant_firewall", string(d.Name), d.Unit+" ("+d.Detail+")")
 	}
-
-	// 4b. CVE-2025-NFTBAN-001 inet-filter guard (v1.161 INST-CVE-PARITY / A-11).
-	// Source-path twin of the DEB postinst / RPM %post classify-then-act guard
-	// (both v1.146 Phase-D). A pre-existing `inet filter` table is classified:
-	// an empty/default distro skeleton is removed here (it would shadow nftban
-	// blocking); a populated, operator-owned table is NEVER auto-deleted (warned
-	// only, unless NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set). Non-fatal and
-	// idempotent — running after the package scriptlet already cleaned the
-	// skeleton observes NONE and is a clean no-op. Placed before phaseSwitch's
-	// CleanGhostTables so the documented removal + operator messaging happen in
-	// the detect phase, matching the scriptlet timing (pre-activation).
-	detect.CheckCVEInetFilter(exec, log)
 
 	// 5. Detect CT limits (for nftables rendering)
 	pd.ctLimits = detect.ReadCTLimits(exec, log)
@@ -391,32 +402,38 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 6. Authority classification
-	// Read takeover flag from environment or config
-	// v1.240: "apply" (with NFTBAN_TAKEOVER_CONFIRM) is the second, explicit confirmation of a
-	// UFW takeover plan; "1" asks for the plan (UFW-only) or the takeover (other firewalls).
-	forceApprove := takeoverApproved(exec)
 	// v1.235: the decision this host's PREVIOUS transaction recorded (sf.Authority, before it
 	// is overwritten below) — only an authorized one lets orphan artifacts beside a conflict
 	// be repaired; a refused (ABORT) or absent record never does.
+	pd.gaveBack = gaveFirewallBack(sf.State)
 	priorGrant := false
 	switch authority.Decision(sf.Authority) {
 	case authority.Fresh, authority.Takeover, authority.Update, authority.Ambiguous:
-		priorGrant = true
+		priorGrant = !pd.gaveBack
 	}
-	pd.decision = authority.ClassifyWithPriorGrant(exec, pd.conflicts, pd.panel, forceApprove, pd.panelAutoApprove, priorGrant, log)
+	pd.decision = authority.ClassifyWithPriorGrant(exec, pd.conflicts, pd.panel, priorGrant, log)
+	decideBesideOthers(exec, pd, sf, log)
 	sf.Authority = string(pd.decision)
 	log.Detect("authority", "decision", string(pd.decision))
 	log.StateChange(string(sf.State), string(state.StateDetectComplete), "authority="+string(pd.decision))
 
 	// v1.235 row 486: while NFTBan is disabled or bypassed this run takes over nothing
-	// (no conflict is disabled, no rule is loaded), so an unapproved takeover is not a
+	// (no conflict is touched, no rule is loaded), so another firewall is not a
 	// reason to abort a file update.
 	if pd.decision == authority.Abort && pd.enforcementSkipped() {
-		log.Info("authority=abort ignored for this run: NFTBan is disabled/bypassed, nothing will be taken over")
+		log.Info("authority=abort ignored for this run: NFTBan is disabled/bypassed, no rule is loaded")
 	}
 	if pd.decision == authority.Abort && !pd.enforcementSkipped() {
-		return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
-			"conflicts detected, takeover not approved: "+sf.Conflicts)
+		if pd.rulesWereLoaded {
+			pd.guide = conflictGuide(exec, pd.others, true, log)
+			return sf.Transition(state.StateFailedAbort, state.PhaseDetect,
+				"another firewall is active or starts at boot: "+sf.Conflicts)
+		}
+		// v1.242 (owner 2026-12-29): a conflict stops the activation, not the installation. The
+		// stored choice is written at the start of phaseSwitch, once the files are staged.
+		pd.nftbanDisabled = true
+		pd.conflictInactive = true
+		log.Info("%s", pd.skipReason())
 	}
 
 	// v1.241 C1 (owner GO 2026-12-16, option A): a container host where NFTBan does not
@@ -434,15 +451,17 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		log.Info("%s", pd.skipReason())
 	}
 
-	// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW, owner 2026-12-07): before anything
-	// changes, an approved takeover stops on a container host (forwarding would break containers)
-	// and, on a UFW-only host, prints a backup + access-change preview + plan id until the plan is
-	// confirmed (NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id>).
-	if pd.decision == authority.Takeover && !pd.enforcementSkipped() {
-		if stop, reason, rep := takeoverGate(exec, pd, log); stop {
-			pd.takeoverReport = rep
-			return sf.Transition(state.StateFailedAbort, state.PhaseDetect, reason)
-		}
+	// 7. CVE-2025-NFTBAN-001 inet-filter guard (v1.161 INST-CVE-PARITY / A-11). An empty/default
+	// distro skeleton `inet filter` is removed (it would shadow nftban blocking); a populated,
+	// operator-owned table is never auto-deleted (warned only, unless
+	// NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set). Non-fatal and idempotent.
+	// v1.242 (owner 2026-12-29): decided AFTER the conflicts. Beside another program, and in a run
+	// that loads no NFTBan rules, no table is deleted, also not an empty one.
+	if !pd.source {
+		shellLook(exec, pd, sf, log)
+	}
+	if len(pd.others) == 0 && !pd.enforcementSkipped() {
+		detect.CheckCVEInetFilter(exec, log)
 	}
 
 	// V125 R-5: disk-space preflight at the END of phaseDetect, before any
@@ -576,6 +595,7 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 				"source payload staging failed: "+err.Error())
 		}
 		relabelStagedPayload(exec, log)
+		shellLook(exec, pd, sf, log)
 	}
 
 	// 3. Set FHS permissions
@@ -660,7 +680,12 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 	}
 
 	// 7. Integrate NFTBan include into system nftables.conf
-	if pd.distro != nil && pd.distro.NftConfPath != "" {
+	if len(pd.others) > 0 && pd.enforcementSkipped() {
+		// v1.242 (owner 2026-12-29): inactive beside another firewall. The file belongs to the
+		// administrator and the integration also takes out its "flush ruleset" and its empty
+		// table; the run of 'nftban enable' after the conflict does it.
+		log.Info("system nftables.conf not changed: %s", pd.skipReason())
+	} else if pd.distro != nil && pd.distro.NftConfPath != "" {
 		// v1.229.13 Lane 3D.4 — THE GATE IS NOW ARMED IN PRODUCTION.
 		// The include target became the generated boot projection, so the include now
 		// DEPENDS on that projection having been established in this run. Changed
@@ -719,11 +744,14 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// v1.241 C1 option A: record the inactive container-host install in the stored choice.
-	if pd.containerPrepared {
+	if pd.containerPrepared || pd.conflictInactive {
 		if err := recordContainerPrepared(exec); err != nil {
 			log.Error("%v", err)
 			return sf.Transition(state.StateFailedAbort, state.PhaseSwitch, err.Error())
 		}
+	}
+	if pd.conflictInactive {
+		pd.guide = conflictGuide(exec, pd.others, len(pd.others) > 0, log)
 	}
 
 	// v1.235 row 486 (owner U1 / R-DEC / D4): disabled or bypassed = NO kernel or
@@ -747,7 +775,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		return sf.Transition(state.StateSwitchComplete, state.PhaseSwitch, "")
 	}
 
-	// 1. TAKEOVER / FRESH / AMBIGUOUS: inject emergency SSH table BEFORE any destructive action.
+	// 1. FRESH / AMBIGUOUS: inject emergency SSH table BEFORE any destructive action.
 	// On UPDATE, nftban tables already exist with SSH in sets — no emergency needed.
 	//
 	// PR-22B audit fix: AMBIGUOUS (orphan table, daemon-down, etc.) is
@@ -756,7 +784,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	// injection must run before rebuild. Omitting Ambiguous here would
 	// silently continue with whatever stale kernel state the prior run
 	// left — the exact regression class the audit flagged.
-	if pd.decision == authority.Takeover || pd.decision == authority.Fresh || pd.decision == authority.Ambiguous {
+	if pd.decision == authority.Fresh || pd.decision == authority.Ambiguous {
 		if err := switchop.InjectEmergencySSH(exec, pd.sshPort, log); err != nil {
 			log.Error("cannot inject emergency SSH table: %v", err)
 			return sf.Transition(state.StateFailedNoFirewall, state.PhaseSwitch,
@@ -765,24 +793,9 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		emergencyInjected = true
 	}
 
-	// 2. TAKEOVER: disable conflicting firewalls (emergency table protects SSH).
-	// Ambiguous intentionally does NOT disable conflicts — the audit logic says
-	// we can't prove who owns the firewall, so a conflict-disable could
-	// strip the host of its actual active authority.
-	if pd.decision == authority.Takeover {
-		if err := switchop.DisableConflicts(exec, pd.conflicts, pd.panel, log); err != nil {
-			// Emergency table LEFT IN PLACE — SSH still safe
-			return sf.Transition(state.StateFailedTakeover, state.PhaseSwitch, err.Error())
-		}
-		log.StateChange(string(sf.State), "takeover_complete", "conflicts disabled")
-	}
+	// 2. v1.242 (owner 2026-12-28): no other firewall is stopped, disabled or changed here.
 
-	// 2b. v1.240 (BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW): competing firewalls that are
-	// installed but not active are backed up, then disabled and masked so they cannot start at
-	// boot. Reported in the install summary; a failure leaves them unchanged and is a warning.
-	pd.dormantResult = switchop.DisableDormant(exec, pd.dormant, time.Now(), log)
-
-	// V125 R-3: ctx check after DisableConflicts and BEFORE the
+	// V125 R-3: ctx check BEFORE the
 	// CleanGhostTables → EnableNftables → Rebuild atomic chain begins.
 	// Safe boundary: if emergency injection succeeded earlier, the
 	// emergency table is protecting SSH right now. Aborting here leaves
@@ -796,9 +809,12 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 		return sf.Transition(state.StateFailedRebuild, state.PhaseSwitch, "context cancelled: "+err.Error())
 	}
 
-	// 3. Clean ghost tables (all paths). Emergency table is NOT cleaned here —
-	// its lifecycle is managed explicitly below.
-	switchop.CleanGhostTables(exec, log)
+	// 3. Clean ghost tables. Emergency table is NOT cleaned here — its lifecycle is managed
+	// explicitly below. v1.242 (owner 2026-12-29): beside another program no table is deleted,
+	// also not an empty one: it can belong to that program.
+	if len(pd.others) == 0 {
+		switchop.CleanGhostTables(exec, log)
+	}
 
 	// 4. Enable nftables service
 	if err := switchop.EnableNftables(exec, pd.distro, log); err != nil {
@@ -807,7 +823,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 5. Assert SSH port is in live nft sets (NOW nftban tables exist)
-	switchop.AssertSSHInLiveSet(exec, pd.sshPort, log)
+	switchop.AssertSSHInLiveSet(exec, pd.allSSHPorts(), log)
 
 	// 6. daemon-reload (pick up any new unit files)
 	if err := exec.DaemonReload(); err != nil {
@@ -859,7 +875,8 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 			"a feed refresh ("+services.FeedsRefreshUnit+") was still running; the switch was not started")
 	}
 	// v1.236 upgrade handover: a pre-upgrade daemon cannot take the write boundary.
-	services.QuiesceReplacedDaemon(exec, log)
+	_, restoreUnits := services.QuiesceReplacedDaemon(exec, log)
+	defer restoreUnits() // on every way out of this phase, also a failed rebuild
 	// v1.236 feed authority (design §7): a fresh install records CONSISTENT before the first
 	// rebuild renders feed content, so leftover feed files never enable feeds on a new host.
 	// An upgrade leaves the state absent: the migration rule applies at the first evaluation.
@@ -949,7 +966,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	}
 
 	// 8. Post-rebuild: re-assert SSH in live sets (belt-and-suspenders)
-	switchop.AssertSSHInLiveSet(exec, pd.sshPort, log)
+	switchop.AssertSSHInLiveSet(exec, pd.allSSHPorts(), log)
 
 	// 9. Hand SSH protection off from the emergency table to NFTBan's own rules.
 	//
@@ -963,10 +980,7 @@ func phaseSwitch(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	// Unproven => the table is KEPT (and assertNoEmergencyTable reports DEGRADED):
 	// the failure-path protection is preserved, never traded for a clean verdict.
 	if emergencyInjected || switchop.EmergencyTablePresent(exec) {
-		ports := pd.sshPorts
-		if len(ports) == 0 && pd.sshPort > 0 {
-			ports = []int{pd.sshPort}
-		}
+		ports := pd.allSSHPorts()
 		if len(ports) == 0 && sf.SSHPort > 0 {
 			ports = []int{sf.SSHPort}
 		}
@@ -1032,6 +1046,9 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 		// Disabled or bypassed: no NFTBan unit is started or enabled (owner D5: the
 		// operator's per-unit choices are restored only by `nftban enable`).
 		log.Info("daemon/timers/panel/login NOT started or enabled: %s", pd.skipReason())
+		if pd.gaveBack && pd.nftbanDisabled && !pd.bypassActive {
+			settleOwnUnits(exec, log)
+		}
 	} else {
 		// 1. Start daemon (socket + service)
 		services.StartDaemon(exec, log)
@@ -1042,8 +1059,8 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 		// 3. Enable panel integration
 		services.EnablePanel(exec, pd.panel, log)
 
-		// 4. Enable login monitoring
-		services.EnableLogin(exec, log)
+		// 4. Enable login monitoring (an operator who turned it off keeps it off on an upgrade)
+		services.EnableLogin(exec, sf.Mode, log)
 	}
 
 	// v1.98.x PR-14-pre (G-14-H): Safety whitelist seed for source install.
@@ -1061,9 +1078,9 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 	// v1.120 (D-UPDATE-OPERATOR-SELF-BAN-GAP-001): operator-session whitelist
 	// auto-seed. UNGATED (runs for both --source AND package installs/upgrades)
 	// to close the gap proven by the 2026-05-18 lab2 self-ban incident. If
-	// SSH_CLIENT is empty (non-SSH invocation: cron, systemd timer, RPM/DEB
-	// scriptlet without inherited env), CaptureSSHPeerIP returns "" and we
-	// skip without seeding. TTL is bounded so stale entries auto-expire even
+	// the connection of this session cannot be identified (cron, systemd timer,
+	// console, tmux), CaptureSSHPeerIP returns "" and we skip without seeding.
+	// v1.242: through sudo it is read from the sshd process of the login. TTL is bounded so stale entries auto-expire even
 	// if cleanup never runs. Non-fatal: failure to seed does NOT block the
 	// install/upgrade — the operator can still recover via the V119 runbook
 	// (manual whitelist edit + reload via OOB console).
@@ -1080,7 +1097,7 @@ func phaseConfigure(ctx context.Context, exec executor.Executor, sf *state.State
 			pd.sessionWhitelistedIP = peerIP
 		}
 	} else {
-		log.Debug("session whitelist seed skipped: SSH_CLIENT empty (non-SSH invocation)")
+		log.Info("no SSH address was kept: the connection of this session is not known (to keep yours: nftban whitelist add --static <IP>)")
 	}
 
 	// 5. Whitelist sync (loads whitelists and feeds)
@@ -1182,6 +1199,7 @@ func phaseValidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 	opts := validate.AssertionOpts{}.WithPanelPolicy(policy)
 	// v1.223.0 verdict-truth: systemd-payload assertion inputs come from the real
 	// host by default (nil), or from a DATA test-injection carrier (nil-safe).
+	opts.SSHPorts = pd.allSSHPorts()
 	opts.SystemdPayloadInputs = pd.inject.payload()
 	opts.LogRetentionValidator = pd.inject.logValidator()
 	// v1.222.1 Lane 4: capture the FATAL failed-unit set and propagate the

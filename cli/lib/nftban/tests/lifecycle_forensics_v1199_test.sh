@@ -60,7 +60,7 @@ cat > "$WORK/bin/systemctl" <<'STUB'
 case "$1" in
   is-active) case "$*" in *watchdog*) echo active;; *maintenance*) echo active;; *) echo inactive;; esac ;;
   show) for a in "$@"; do case "$a" in NextElapseUSecRealtime) echo "Sat 2026-06-23 12:00:00";; Result) echo exit-code;; ExecMainStatus) echo 203;; ExecMainExitTimestamp) echo "Mon 2026-06-22 20:23:24 UTC";; InactiveEnterTimestamp) echo "Mon 2026-06-22 20:23:24 UTC";; esac; done ;;
-  --failed) echo "● nftban-watchdog.service loaded failed failed NFTBan Watchdog" ;;
+  list-units) echo "nftban-watchdog.service loaded failed failed NFTBan Watchdog" ;;   # --plain: no mark
 esac
 STUB
 cat > "$WORK/bin/lsattr" <<'STUB'
@@ -106,7 +106,7 @@ export NFTBAN_RUN_ID="20260623T120000Z-testpin"
 echo "== B: begin creates per-run dir + JSONL/human; run_start logged =="
 RID=$(_forensic_run_id)
 _forensic_begin "$RID" update 1.198.2 1.198.3
-D="$NFTBAN_LOG_DIR/update-runs/$RID"
+D="$NFTBAN_DATA_DIR/update-runs/$RID"
 [ -d "$D" ] && ok "B per-run dir created ($D)" || no "B dir missing"
 [ -f "$D/run.jsonl" ] && [ -f "$D/human.log" ] && ok "B run.jsonl + human.log created" || no "B files missing"
 grep -q '"event":"run_start"' "$D/run.jsonl" && ok "B run_start event present" || no "B no run_start"
@@ -131,19 +131,19 @@ export SECRET_TOKEN="hunter2supersecret"; export AWS_SECRET_ACCESS_KEY="leakme12
 RID2="20260623T120001Z-secrettest"; _forensic_begin "$RID2" update 1 2
 _forensic_event "$RID2" note "password=hunter2 token=abc123 detail=ok"
 _forensic_snapshot "$RID2" pre-swap; _forensic_end "$RID2" COMMITTED 0
-D2="$NFTBAN_LOG_DIR/update-runs/$RID2"
+D2="$NFTBAN_DATA_DIR/update-runs/$RID2"
 grep -qi 'hunter2supersecret\|leakme123\|AWS_SECRET\|SECRET_TOKEN' "$D2/run.jsonl" && no "D env secret leaked into record" || ok "D no env secret in record (allowlist only)"
 grep -qi 'hunter2\b\|abc123' "$D2/run.jsonl" && no "D inline secret not redacted" "$(grep -i hunter2 "$D2/run.jsonl"|head -1)" || ok "D inline secret values redacted"
 grep -q '<redacted>' "$D2/run.jsonl" && ok "D redaction marker present" || no "D no redaction applied"
 
 echo "== E: retention keeps newest N, prunes the rest =="
 export NFTBAN_FORENSIC_RETAIN=3
-RDIR="$NFTBAN_LOG_DIR/update-runs"; rm -rf "$RDIR"; mkdir -p "$RDIR"
-for i in 1 2 3 4 5 6; do mkdir -p "$RDIR/run-$i"; touch -d "2026-06-0${i} 00:00:00" "$RDIR/run-$i" 2>/dev/null || touch "$RDIR/run-$i"; sleep 0.02; done
+RDIR="$NFTBAN_DATA_DIR/update-runs"; rm -rf "$RDIR"; mkdir -p "$RDIR"
+for i in 1 2 3 4 5 6; do mkdir -p "$RDIR/2026060${i}T000000Z-$i"; touch -d "2026-06-0${i} 00:00:00" "$RDIR/2026060${i}T000000Z-$i" 2>/dev/null || touch "$RDIR/2026060${i}T000000Z-$i"; sleep 0.02; done
 _forensic_prune
 cnt=$(find "$RDIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
 [ "$cnt" -le 3 ] && ok "E retention pruned to N=3 (now $cnt)" || no "E not pruned" "count=$cnt"
-[ -d "$RDIR/run-6" ] && [ ! -d "$RDIR/run-1" ] && ok "E newest kept (run-6), oldest pruned (run-1)" || no "E wrong dirs kept"
+[ -d "$RDIR/20260606T000000Z-6" ] && [ ! -d "$RDIR/20260601T000000Z-1" ] && ok "E newest kept (6), oldest pruned (1)" || no "E wrong dirs kept"
 
 echo "== F: run_id correlation wiring in cmd_update.sh (installer.log + update.log) =="
 CMDUPD="$REPO_ROOT/cli/lib/nftban/cli/cmd_update.sh"

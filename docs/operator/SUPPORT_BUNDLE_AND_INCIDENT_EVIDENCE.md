@@ -121,7 +121,7 @@ suppressed stderr, and their warnings went to the rebuild's own stdout, which th
 installer never captured. The mechanism was reproducible; the trigger was not.
 
 `module_reapply.txt` carries the newest three records from
-`${NFTBAN_LOG_DIR}/rebuild-modules/`, each with `step`, `command`, `start`, `end`,
+`/var/lib/nftban/rebuild-modules/` (up to v1.241 `/var/log/nftban/rebuild-modules/`), each with `step`, `command`, `start`, `end`,
 `exit` and `result`, plus bounded stdout/stderr excerpts.
 
 Content is redacted **at write time** by `_rebuild_redact_stream`

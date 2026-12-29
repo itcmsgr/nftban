@@ -88,6 +88,10 @@ cat > "$STUB/systemctl" <<'EOF'
 echo "systemctl $*" >> "$SBX/calls.log"
 exit 0
 EOF
+cat > "$STUB/systemd-detect-virt" <<'EOF'
+#!/usr/bin/env bash
+[[ -e "$SBX/container" ]]
+EOF
 cat > "$STUB/logger" <<'EOF'
 #!/usr/bin/env bash
 echo "logger $*" >> "$SBX/calls.log"
@@ -143,12 +147,22 @@ nothing_applied(){  # no nft write, config still the candidate's, no hold
 # ---- R0 (v1.239.1): the retries are armed WITH the apply, for the SAME apply ID, attempt k at
 # grace + k x 120 s (the v1.239.0 chain armed them from the failed attempt, inside the confined
 # rollback unit, which EL9 refuses: "Failed to start transient timer unit: Access denied").
+# v1.242: seconds from now to the --on-boot time of a unit, on the clock of the engine (_cc_timer_in).
+due_in(){  # unit
+    local b now
+    b=$(sed -n "s/^systemd-run .*--unit=$1 .*--on-boot=\([0-9]*\)s .*/\1/p" "$SB/calls.log" | tail -n 1)
+    now=$(awk '/^now at [0-9]+ nsecs/ { printf "%d", $3 / 1000000000; exit }' /proc/timer_list 2>/dev/null) || now=""
+    [[ -n "$now" ]] || now=$(awk '{ printf "%d", $1; exit }' /proc/uptime)
+    [[ -n "$b" ]] && echo $(( b - now )) || echo none
+}
+about(){ [[ "$1" =~ ^[0-9]+$ ]] && (( $1 <= $2 + 1 && $1 >= $2 - 15 )); }  # value expected (the test is read some seconds later)
 fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; echo 'A=2' > "$SB/etc/conf.d/a.conf"; : > "$SB/calls.log"
 rc=0; cc 'cc_apply_begin 120' || rc=$?; ID=$(get apply_id); r0=y
 for k in 1 2 3 4 5; do
-    awk -v u="--unit=nftban-commit-rollback-${ID}-retry${k} " -v a="--on-active=$(( 120 + k * 120 ))s" \
+    about "$(due_in "nftban-commit-rollback-${ID}-retry${k}")" $(( 120 + k * 120 )) || r0=n
+    awk -v u="--unit=nftban-commit-rollback-${ID}-retry${k} " \
         -v e="--setenv=_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" -v r="firewall rollback $ID --auto" \
-        'index($0, u) && index($0, a) && index($0, e) && index($0, r) { f = 1 } END { exit !f }' "$SB/calls.log" || r0=n
+        'index($0, u) && !index($0, "--on-active") && index($0, e) && index($0, r) { f = 1 } END { exit !f }' "$SB/calls.log" || r0=n
 done
 if [[ $rc -eq 0 && $r0 == y && "$(get status)" == "pending" ]] && ! has "$SB/calls.log" "nft -f"; then
     ok "R0 apply arms the deadline rollback AND retries 1..5 for the same apply ID (grace + k x 120 s), before any change"

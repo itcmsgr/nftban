@@ -20,6 +20,10 @@ set -Eeuo pipefail
 [[ -n "${_UNIFIED_EXPORTER_HELPERS_LOADED:-}" ]] && return 0
 _UNIFIED_EXPORTER_HELPERS_LOADED="true"
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # Source canonical logging module (eliminates duplicate log_* functions)
 _NFTBAN_LIB_DIR="${_NFTBAN_LIB_DIR:-/usr/lib/nftban}"
 # shellcheck source=/dev/null
@@ -29,6 +33,20 @@ source "${_NFTBAN_LIB_DIR}/helpers/nftban_logger.sh" 2>/dev/null || true
 # CLEANUP TRAP - Prevent orphaned temp files on interruption
 # =============================================================================
 # This ensures .tmp files are cleaned up if script is killed mid-write
+
+# nftban_mktemp files of the export functions. Each is added right after it is created and before
+# anything is written to it, so a stopped run leaves no payload or credential behind (v1.242).
+EXPORTER_SCRATCH_FILES=()
+
+# stop_on_signal RC — handler for INT/TERM/HUP: ends the run, the EXIT trap cleans up.
+# Only the run itself reports it; the process that waits for flock stays quiet.
+stop_on_signal() {
+    trap '' INT TERM HUP
+    [[ -z "${NFTBAN_EXPORTER_LOCK_HELD:-}" ]] || \
+        printf 'INFO: nftban-unified-exporter interrupted by signal (rc=%s); next scheduled run will collect\n' "$1" >&2
+    exit "$1"
+}
+
 cleanup_temp_files() {
     local textfile_dir="${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}"
     local prom_file="${textfile_dir}/${NFTBAN_PROMETHEUS_OUTPUT_FILE:-nftban.prom}"
@@ -42,6 +60,9 @@ cleanup_temp_files() {
     rm -f "${gui_cache_dir}/combined.json.tmp" 2>/dev/null || true
     rm -f "${BANDWIDTH_STATE}.tmp" 2>/dev/null || true
     rm -f "${METRICS_CACHE}.tmp" 2>/dev/null || true
+    rm -f "${BANDWIDTH_PEAKS}.tmp" "${RUN_COUNT_FILE}.tmp" "${NFTBAN_RUN_DIR}/softnet_state.dat.tmp" 2>/dev/null || true
+    # Scratch files of the exports (some hold credentials): see EXPORTER_SCRATCH_FILES
+    [[ ${#EXPORTER_SCRATCH_FILES[@]} -eq 0 ]] || rm -f -- "${EXPORTER_SCRATCH_FILES[@]}" 2>/dev/null || true
 
     # Clean up GUI cache temp files
     rm -f "${gui_cache_dir}/traffic_history.json.tmp" 2>/dev/null || true
@@ -68,7 +89,8 @@ get_run_count() {
     if [[ -f "$RUN_COUNT_FILE" ]]; then
         local count
         count=$(cat "$RUN_COUNT_FILE" 2>/dev/null || echo "0")
-        echo "${count:-0}"
+        nftban_uint_vars count
+        echo "$count"
     else
         mkdir -p "$(dirname "$RUN_COUNT_FILE")" || return 1
         echo "0" > "${RUN_COUNT_FILE}.tmp" && mv -f "${RUN_COUNT_FILE}.tmp" "$RUN_COUNT_FILE"
@@ -157,7 +179,7 @@ run_under_exporter_lock() {
     if ! touch "$METRICS_LOCK" 2>/dev/null; then
         rm -f "$METRICS_LOCK" 2>/dev/null || {
             log_error "Cannot remove stale lock file: $METRICS_LOCK (permission denied)"
-            log_error "Fix: sudo rm -f \"$METRICS_LOCK\" && sudo chown nftban:nftban \"$(dirname "$METRICS_LOCK")\""
+            log_error "Fix, from a root shell: rm -f \"$METRICS_LOCK\" && chown nftban:nftban \"$(dirname "$METRICS_LOCK")\""
             exit 1
         }
         touch "$METRICS_LOCK" 2>/dev/null || {
@@ -170,6 +192,9 @@ run_under_exporter_lock() {
     prev_pid="$(cat "$METRICS_LOCK" 2>/dev/null || true)"
     [[ -z "$prev_pid" ]] && prev_pid="unknown"
 
+    # From here on this process owns no temp file, so its EXIT cleanup must not run, also not
+    # after a stop signal or a lock timeout: it would delete the .tmp files of the lock holder.
+    trap - EXIT
     NFTBAN_EXPORTER_LOCK_HELD=1 flock -o -E "$NFTBAN_EXPORTER_LOCK_BUSY_RC" -w "$lock_timeout" \
         "$METRICS_LOCK" "${BASH:-/bin/bash}" "$self" "$@" || rc=$?
     if [[ $rc -ne $NFTBAN_EXPORTER_LOCK_BUSY_RC ]]; then
@@ -364,6 +389,8 @@ update_bandwidth_peaks() {
     local peak_data peak_rx peak_tx peak_ts
     peak_data=$(cat "$BANDWIDTH_PEAKS" 2>/dev/null || echo "0 0 0")
     IFS=$' \t\n' read -r peak_rx peak_tx peak_ts <<< "$peak_data"
+    nftban_uint_vars peak_ts
+    nftban_dec_vars peak_rx peak_tx
     if [[ $(( current_ts - peak_ts )) -gt $PEAK_WINDOW ]]; then
         peak_rx=$rx_mbps; peak_tx=$tx_mbps; peak_ts=$current_ts
     else

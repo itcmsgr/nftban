@@ -23,6 +23,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -305,6 +306,20 @@ func lookupCountry(ip string) string {
 	return country
 }
 
+// timeoutParam reads the lifetime of a ban in seconds; absent or 0 = permanent. v1.242: a value that
+// is not a whole number of seconds is an error, it was taken as permanent.
+func timeoutParam(params map[string]any) (int, error) {
+	v, given := params["timeout"]
+	if !given {
+		return 0, nil
+	}
+	t, ok := v.(float64)
+	if !ok || t < 0 || t > math.MaxInt32 || t != math.Trunc(t) {
+		return 0, fmt.Errorf("invalid timeout %v: want a whole number of seconds; nothing added", v)
+	}
+	return int(t), nil
+}
+
 // handleBanRequest bans an IP
 func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	ip, ok := params["ip"].(string)
@@ -330,9 +345,9 @@ func (d *Daemon) handleBanRequest(params map[string]any) SocketResponse {
 	}
 
 	// Parse optional parameters
-	timeout := 0
-	if t, ok := params["timeout"].(float64); ok {
-		timeout = int(t)
+	timeout, err := timeoutParam(params)
+	if err != nil {
+		return SocketResponse{Success: false, Error: err.Error()}
 	}
 	reason := ""
 	if r, ok := params["reason"].(string); ok {
@@ -738,4 +753,16 @@ func unbanStatus(removed bool) string {
 		return "unbanned"
 	}
 	return "not_banned"
+}
+
+// reportBanNotApplied tells the module that asked for ban e that it is not in the firewall, so that
+// the module asks again at the next detection (v1.242). Nothing is sent when err is nil.
+func (d *Daemon) reportBanNotApplied(e eventbus.Event, err error) {
+	if err == nil {
+		return
+	}
+	d.bus.Publish(eventbus.NewEvent(eventbus.EventBanFailed, e.Source).
+		WithIP(e.IP).
+		WithSeverity(eventbus.SeverityWarning).
+		WithMessage("ban not applied, the next detection asks for it again: " + err.Error()))
 }

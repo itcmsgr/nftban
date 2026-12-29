@@ -42,7 +42,16 @@ GEN="internal/logretention/inventory.go"
 if [[ ! -r "$GEN" ]]; then
     fail "cannot read $GEN"
 else
-    g="$(sed -e 's://.*$::' "$GEN" \
+    # v1.242: SelfBoundedForensicLogs lists records that logrotate does NOT get (TestSelfBoundedLogsNeverReachLogrotate).
+    # Exactly its body is left out; when it is renamed, missing or without an end, this is a FAIL.
+    g_src="$(sed -e 's://.*$::' "$GEN" | awk '
+        /^func / && skip { bad=1 }
+        /^func SelfBoundedForensicLogs\(\) \[\]SelfBoundedLog \{$/ { n++; skip=1 }
+        skip { left++ }
+        !skip
+        /^}$/ { skip=0 }
+        END { print "left out: " left+0 " lines of SelfBoundedForensicLogs (records that are not rotated)" > "/dev/stderr"; exit !(n==1 && !skip && !bad) }')" || fail "SelfBoundedForensicLogs is not found once with a clear end in $GEN: cannot tell rotation targets from other records"
+    g="$(printf '%s\n' "$g_src" \
          | grep -oE '"(/var/[^"]+)"' | tr -d '"' | grep -E "^${FORBIDDEN}" || true)"
     if [[ -n "$g" ]]; then
         fail "generator declares rotation targets under nftban state/cache:"

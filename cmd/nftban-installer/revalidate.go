@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/itcmsgr/nftban/internal/healthresource"
+	"github.com/itcmsgr/nftban/internal/installer/detect"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
@@ -125,17 +126,23 @@ func runRevalidate(ctx context.Context, exec executor.Executor, sf *state.StateF
 		return state.ExitRefused
 	}
 
+	// v1.242: the ports SSH uses now. The record names the port of the last installation; after a move
+	// of SSH it would ask for a port that nobody uses. It stays the answer when no port is found. Ports on
+	// loopback only (a session with forwarding) are left out.
+	sshPorts := detect.OutsideSSHPorts(exec)
 	sshPort := cur.SSHPort
-	if sshPort <= 0 {
+	if len(sshPorts) > 0 {
+		sshPort = sshPorts[0]
+	} else if sshPort <= 0 {
 		sshPort = 22
 		log.Warn("revalidate: install_state carries no SSH_PORT; assuming %d for the SSH-in-set assertion", sshPort)
 	}
 
-	log.Info("revalidate: recomputing install_state from LIVE post-install assertions (version=%s ssh_port=%d) — no install, no daemon restart", version.Version, sshPort)
+	log.Info("revalidate: recomputing install_state from LIVE post-install assertions (version=%s ssh_port=%d ssh_ports_now=%v) — no install, no daemon restart", version.Version, sshPort, sshPorts)
 
 	policy := panelfw.DefaultPolicy()
 	policy.OperatorDisabled = cfg.noPanel
-	opts := validate.AssertionOpts{}.WithPanelPolicy(policy)
+	opts := validate.AssertionOpts{SSHPorts: sshPorts}.WithPanelPolicy(policy)
 	// v1.223.0 verdict-truth: systemd-payload assertion inputs from real host
 	// (nil) or the DATA test-injection carrier (nil-safe).
 	opts.SystemdPayloadInputs = cfg.inject.payload()

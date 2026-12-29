@@ -22,6 +22,7 @@ package ruleset
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +40,11 @@ import (
 // read of whitelist.d, keeps what Render carried from the kernel (trust ranges, runtime timed
 // entries) and cannot differ from what the load wrote.
 func WhitelistEntries(r io.Reader, renderedAt time.Time) (map[string][]string, map[string]time.Time, error) {
+	return contentEntries(r, "whitelist", renderedAt)
+}
+
+// contentEntries is WhitelistEntries for the sets <base>_ipv4 and <base>_ipv6.
+func contentEntries(r io.Reader, base string, renderedAt time.Time) (map[string][]string, map[string]time.Time, error) {
 	entries := map[string][]string{}
 	expiry := map[string]time.Time{}
 	br := bufio.NewReader(r) // a statement holds up to 10000 elements: no line length limit
@@ -48,19 +54,19 @@ func WhitelistEntries(r io.Reader, renderedAt time.Time) (map[string][]string, m
 			return nil, nil, fmt.Errorf("read content: %w", err)
 		}
 		for _, f := range families {
-			body, ok := strings.CutPrefix(strings.TrimSpace(line), "add element "+f.name+" nftban whitelist_"+f.suffix+" { ")
+			body, ok := strings.CutPrefix(strings.TrimSpace(line), "add element "+f.name+" nftban "+base+"_"+f.suffix+" { ")
 			if !ok {
 				continue
 			}
 			if body, ok = strings.CutSuffix(body, " }"); !ok {
-				return nil, nil, fmt.Errorf("whitelist_%s: incomplete statement", f.suffix)
+				return nil, nil, fmt.Errorf("%s_%s: incomplete statement", base, f.suffix)
 			}
 			for _, el := range strings.Split(body, ", ") {
 				key, life, timed := strings.Cut(el, " timeout ")
 				if timed {
 					left, perr := time.ParseDuration(life)
 					if perr != nil || left <= 0 {
-						return nil, nil, fmt.Errorf("whitelist_%s: invalid lifetime in %q", f.suffix, el)
+						return nil, nil, fmt.Errorf("%s_%s: invalid lifetime in %q", base, f.suffix, el)
 					}
 					expiry[key] = renderedAt.Add(left)
 				}
@@ -82,11 +88,71 @@ func WriteWhitelistExact(r io.Reader, renderedAt time.Time) (summary string, err
 	if now := time.Now(); renderedAt.After(now) {
 		renderedAt = now // the clock was set back: never extend a lifetime
 	}
-	entries, expiry, err := WhitelistEntries(r, renderedAt)
+	content, err := io.ReadAll(r)
+	if err != nil {
+		return "", fmt.Errorf("read content: %w", err)
+	}
+	entries, expiry, err := WhitelistEntries(bytes.NewReader(content), renderedAt)
 	if err != nil {
 		return "", err
 	}
-	return writeWhitelistExact(entries, expiry)
+	summary, err = writeWhitelistExact(entries, expiry)
+	// v1.242: the network bans of the same content; a whitelist error does not keep them back.
+	bans, banExpiry, berr := contentEntries(bytes.NewReader(content), "blacklist", renderedAt)
+	if berr == nil && len(banExpiry) > 0 { // without a timed ban nothing can have been joined wrongly
+		var s string
+		s, berr = settleBans(bans, banExpiry)
+		summary += s
+	}
+	return summary, errors.Join(err, berr)
+}
+
+// SettleStoredBans separates the stored network bans (blacklist.d, feeds, country lists) from timed
+// ones that a loaded kernel dump had joined with them. For the same callers as WriteStoredWhitelistExact.
+func SettleStoredBans(opts Options) (summary string, err error) {
+	bans := map[string][]string{}
+	for _, f := range families {
+		if bans[f.name], err = StoredBanRanges(opts, f.v4); err != nil {
+			return "", fmt.Errorf("network bans: %w", err)
+		}
+	}
+	return settleBans(bans, nil)
+}
+
+func settleBans(entries map[string][]string, expiry map[string]time.Time) (summary string, err error) {
+	nft, err := nftsync.NewNFTManager()
+	if err != nil {
+		return "", err
+	}
+	defer nft.Close()
+	loaded, err := nftsync.LoadedTables()
+	if err != nil {
+		return "", err
+	}
+	var errs []error
+	for _, f := range families {
+		// Only what is loaded: a rollback to "no NFTBan table" must not create one.
+		if _, ok := loaded[f.name]; !ok || len(entries[f.name]) == 0 {
+			continue
+		}
+		tf := nftables.TableFamilyIPv4
+		if !f.v4 {
+			tf = nftables.TableFamilyIPv6
+		}
+		n, serr := func() (int, error) {
+			set, err := nft.FindSetInTable(&nftables.Table{Name: "nftban", Family: tf}, "blacklist_"+f.suffix)
+			if err != nil || set == nil {
+				return 0, err
+			}
+			return nft.SettleBanRanges(set, entries[f.name], expiry)
+		}()
+		if serr != nil {
+			errs = append(errs, serr) // the other family is still written
+			continue
+		}
+		summary += fmt.Sprintf(" %s/blacklist_%s separated=%d", f.name, f.suffix, n)
+	}
+	return summary, errors.Join(errs...)
 }
 
 // WriteStoredWhitelistExact writes the stored whitelist (whitelist.d) exactly: the entries and

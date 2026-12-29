@@ -43,6 +43,8 @@ source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_file_utils.sh" 2>/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" 2>/dev/null || true
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_distro_config.sh" 2>/dev/null || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # SERVICE CHECKS
@@ -275,26 +277,28 @@ nftban_health_check_suricata() {
 
     # 4. CRITICAL: Check if rules are actually loaded (rules_loaded > 0)
     if systemctl is-active --quiet suricata.service 2>/dev/null; then
-        local rules_loaded=0
-        # Try to get rules_loaded from any EVE JSON file (main or threaded)
+        # v1.242 (UPDATE-10): the newest value from the last 4 MiB of each file, the same reader
+        # as nftban status. The whole file was read before (minutes on a file of several GB).
+        # Empty = unknown (no value in the window), "0" = Suricata itself reports 0.
+        local rules_loaded=""
+        local -a _eve_files=()
         shopt -s nullglob
-        for ef in "$eve_log" "$eve_dir"/eve-alerts.*.json; do
-            [[ -f "$ef" ]] || continue
-            rules_loaded=$(grep -o '"rules_loaded":[0-9]*' "$ef" 2>/dev/null | tail -1 | cut -d: -f2 || echo "0")
-            [[ "${rules_loaded:-0}" -gt 0 ]] && break
-        done
+        _eve_files=("$eve_log" "$eve_dir"/eve-alerts.*.json)
         shopt -u nullglob
+        rules_loaded=$(_status_eve_rules_loaded "${_eve_files[@]}") || rules_loaded=""
 
-        # Fallback: check suricata.rules file exists and has content
-        if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+        # Fallback when Suricata's own value is not known: count the rules in suricata.rules
+        if [[ -z "$rules_loaded" ]]; then
             local rules_file="${DISTRO_PATHS[suricata_rules_dir]:-/var/lib/suricata/rules}/suricata.rules"
-            if [[ -f "$rules_file" ]] && [[ -s "$rules_file" ]]; then
+            if [[ -f "$rules_file" && -r "$rules_file" ]]; then
                 rules_loaded=$(grep -c "^alert" "$rules_file" 2>/dev/null || true)
-                rules_loaded=${rules_loaded:-0}
             fi
         fi
 
-        if [[ "${rules_loaded:-0}" -eq 0 ]]; then
+        if [[ -z "$rules_loaded" ]]; then
+            suricata_issues+=("UNKNOWN: number of loaded rules not known (no value in the recent EVE data, no readable suricata.rules)")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        elif [[ "$rules_loaded" -eq 0 ]]; then
             suricata_issues+=("CRITICAL: Suricata running with 0 rules loaded - NO PROTECTION!")
             suricata_issues+=("FIX: suricata-update && systemctl restart suricata")
             status=$HEALTH_ERROR
@@ -624,7 +628,7 @@ nftban_health_check_maintenance_lock() {
     # check runs as the nftban service account (nftban-health.service) — removing a root lock is
     # exactly what splits two holders onto different inodes. The lock also now lives in the
     # root-only /run/nftban-writers, which this account cannot read.
-    # Returns: 0=OK, 1=Warning. Args: $1 = auto_heal (ignored: nothing here is auto-fixed).
+    # Returns: 0=OK, 1=Warning, 6=UNKNOWN. Args: $1 = auto_heal (ignored: nothing here is auto-fixed).
     local status=$HEALTH_OK
     local lock_issues=()
     local unit="nftban-maintenance.service" state result since now age
@@ -633,14 +637,21 @@ nftban_health_check_maintenance_lock() {
         state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null) || state=""
         result=$(systemctl show "$unit" -p Result --value 2>/dev/null) || result=""
         if [[ "$state" == "active" || "$state" == "activating" ]]; then
-            since=$(systemctl show "$unit" -p ActiveEnterTimestamp --value 2>/dev/null) || since=""
-            if [[ -n "$since" ]] && since=$(date -d "$since" +%s 2>/dev/null); then
-                now=$(date +%s); age=$(( now - since ))
+            # v1.242: a oneshot unit has no ActiveEnterTimestamp while it runs; its start is
+            # InactiveExitTimestamp. UTC: date does not know every local time zone.
+            since=$(LC_ALL=C TZ=UTC systemctl show "$unit" -p InactiveExitTimestamp --value 2>/dev/null) || since=""
+            now=$(date +%s)
+            if [[ "$since" == *[0-9]* ]] && since=$(LC_ALL=C TZ=UTC date -d "$since" +%s 2>/dev/null) && (( now >= since )); then
+                age=$(( now - since ))
                 if (( age > 1800 )); then
                     lock_issues+=("Maintenance running for ${age}s (${unit}); check: journalctl -u ${unit}")
                     status=$HEALTH_WARNING
                     NFTBAN_HEALTH_WARNINGS+=("Maintenance run longer than 30 min")
                 fi
+            else
+                lock_issues+=("Maintenance is running, for how long is UNKNOWN (${unit}: start time not readable)")
+                status=${HEALTH_UNKNOWN:-6}
+                NFTBAN_HEALTH_UNKNOWN_EXPECTED="${NFTBAN_HEALTH_UNKNOWN_EXPECTED:-} maintenance_lock"
             fi
         elif [[ "$state" == "failed" || ( -n "$result" && "$result" != "success" ) ]]; then
             lock_issues+=("Last maintenance run did not succeed (${unit}: ${state:-unknown}/${result:-unknown}); check: journalctl -u ${unit}")
@@ -961,7 +972,7 @@ nftban_health_check_hung_processes() {
             local timestamp
             timestamp=$(date '+%Y-%m-%d %H:%M:%S')
             mkdir -p "$(dirname "$incident_log")" 2>/dev/null || true
-            echo "[$timestamp] [HUNG_PROCESS] pid=$pid elapsed=${elapsed}s cause=$root_cause wchan=$wchan fds=$fd_count cmd=\"$cmd\"" >> "$incident_log" 2>/dev/null || true
+            nftban_log_line "$incident_log" "[$timestamp] [HUNG_PROCESS] pid=$pid elapsed=${elapsed}s cause=$root_cause wchan=$wchan fds=$fd_count cmd=\"$cmd\"" || true
 
             # Syslog for centralized monitoring
             logger -t nftban-health -p user.warning \
@@ -975,10 +986,10 @@ nftban_health_check_hung_processes() {
                         # Still alive — force kill
                         kill -KILL "$pid" 2>/dev/null || true
                         hung_issues+=("AUTO-FIXED: Force-killed PID $pid (SIGKILL)")
-                        echo "[$timestamp] [AUTO-HEAL] action=SIGKILL pid=$pid cmd=\"$cmd\"" >> "$incident_log" 2>/dev/null || true
+                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGKILL pid=$pid cmd=\"$cmd\"" || true
                     else
                         hung_issues+=("AUTO-FIXED: Terminated PID $pid (SIGTERM)")
-                        echo "[$timestamp] [AUTO-HEAL] action=SIGTERM pid=$pid cmd=\"$cmd\"" >> "$incident_log" 2>/dev/null || true
+                        nftban_log_line "$incident_log" "[$timestamp] [AUTO-HEAL] action=SIGTERM pid=$pid cmd=\"$cmd\"" || true
                     fi
                     ((killed_count++)) || true
                     logger -t nftban-health -p user.notice \

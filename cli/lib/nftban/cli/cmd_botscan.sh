@@ -822,6 +822,17 @@ _nftban_botscan_cmd_logs() {
     # (The old inline check also defaulted to the pre-v1.209.3 /run spool path.)
     local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0
     declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding && _spool_fed=1
+    local _unread="0 0"
+    declare -F nftban_botscan_collector_unread >/dev/null 2>&1 && _unread="$(nftban_botscan_collector_unread)"
+    if [[ "$_spool_fed" -eq 1 && "${_unread%% *}" -gt 0 ]]; then
+        # v1.242: a running collector that cannot open a log is not "OK".
+        echo "  Verdict: DEGRADED: nftban-botscan-collector.service cannot read ${_unread%% *} of ${_unread##* } log(s):"
+        sed -n -e 's/^source=UNREADABLE|\([^|]*\)|.*/    \1/p' -e 's/^source=READ_FAILED|\([^|]*\)|.*/    \1/p' \
+            "${BOTSCAN_SPOOL_STATUS_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/spool.status}" 2>/dev/null
+        echo "  Effect:  requests in them are not checked."
+        echo "  Next:    journalctl -u nftban-botscan-collector.service -n 20"
+        return 1
+    fi
     if [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
         echo "  Verdict: OK (served via collector spool) — direct source readability is ${verdict} for"
         echo "  '${svc}', but nftban-botscan-collector.service is feeding ${_spool} (read-authority active)."

@@ -40,6 +40,16 @@
 # output_modes: [json, text] - supported output formats
 #
 # has_json: true | false - current --json implementation status
+#
+# output_class: what the command prints without an output option. Every top-level command declares
+#   it; a subcommand inherits it from its parent unless it has its own.
+#   human   - text for a person: the shared banner on a terminal
+#   short   - one line, no banner
+#   machine - JSON, CSV or another format for programs, no banner
+#   raw     - log lines, no banner
+#   stream  - keeps running or redraws the screen, no banner
+#   After a change run scripts/generate-command-output-classes.sh (checked in CI by
+#   scripts/ci/cli-output-contract.sh).
 # =============================================================================
 
 # =============================================================================
@@ -106,6 +116,7 @@ setup:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban setup"
     - "nftban setup --auto"
@@ -124,6 +135,7 @@ wizard:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban wizard install"
     - "nftban wizard env"
@@ -143,6 +155,7 @@ menu:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: stream
   examples:
     - "nftban menu"
 
@@ -158,6 +171,7 @@ status:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   # options: inherits global_options (--json, --quiet)
   examples:
     - "nftban status"
@@ -176,6 +190,7 @@ health:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   # options: inherits global_options (--json)
   examples:
     - "nftban health check"
@@ -206,7 +221,12 @@ health:
           default: all
       options:
         --dry-run: {type: bool, description: "Only with 'displaced': report, change nothing. Refused for every other target"}
+    brief:
+      mutates: false
+      output_class: short
+      description: "One line for monitoring: state and reasons"
     summary:
+      output_class: short
       mutates: false
       description: "One-line health summary"
     diagnostics:
@@ -237,16 +257,16 @@ health:
           description: "Show detailed output"
     conflicts:
       mutates: conditional
-      description: "Detect and remove conflicting firewalls"
+      description: "Name the other firewalls and fail2ban that run or start at boot, and say what to do. They are never changed"
       requires_root: true
       options:
         --fix:
           type: bool
-          description: "Remove detected conflicts"
+          description: "Remove empty left-over nftables tables; only when no other firewall and no fail2ban runs or starts at boot"
         --yes:
           type: bool
           alias: "-y"
-          description: "Auto-confirm"
+          description: "No effect (accepted for older scripts)"
     config:
       mutates: false
       description: "Show enabled modules and config status"
@@ -273,6 +293,7 @@ version:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   options:
     # Global: --json (inherited)
     --short:
@@ -307,6 +328,7 @@ validate:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban validate"
     - "nftban validate --json"
@@ -323,6 +345,7 @@ sync:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban sync"
     - "nftban sync --quick"
@@ -339,6 +362,7 @@ modes:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban modes"
     - "nftban modes --json"
@@ -355,6 +379,7 @@ preflight:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban preflight"
     - "nftban preflight --strict"
@@ -372,7 +397,7 @@ preflight:
 
 enable:
   category: setup_discovery
-  description: "Enable NFTBan services (all, or one target: nftables, suricata, login, timers). Same as 'nftban system enable'"
+  description: "Enable NFTBan services (all, or one target: nftables, suricata, login, timers). 'all' is refused with exit 20 while another firewall or fail2ban runs or starts at boot; nothing is changed. Same as 'nftban system enable'"
   risk: advanced
   audience: [cli]
   capability: service_control
@@ -382,13 +407,14 @@ enable:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban enable"
     - "nftban enable login"
 
 disable:
   category: setup_discovery
-  description: "Disable NFTBan services (all, or one target). Same as 'nftban system disable'"
+  description: "Disable NFTBan services (all, or one target). 'all' ends the protection and asks; without a terminal it needs --yes. Same as 'nftban system disable'"
   risk: advanced
   audience: [cli]
   capability: service_control
@@ -398,6 +424,7 @@ disable:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban disable suricata"
 
@@ -413,6 +440,7 @@ restart:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban restart"
 
@@ -432,6 +460,7 @@ ban:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     ip:
       type: string
@@ -474,6 +503,7 @@ unban:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     ip:
       type: string
@@ -508,6 +538,7 @@ check:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     target:
       type: string
@@ -535,6 +566,7 @@ search:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     ip:
       type: string
@@ -565,6 +597,7 @@ forensic:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban forensic status"
     - "nftban forensic ip 192.0.2.10"
@@ -590,6 +623,7 @@ list:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     type:
       type: enum
@@ -616,6 +650,7 @@ whitelist:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     add:
       mutates: true
@@ -675,6 +710,7 @@ whitelist-system:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban whitelist-system show"
     - "nftban whitelist-system sync"
@@ -685,7 +721,7 @@ whitelist-system:
       description: "Detect the addresses of this server and whitelist them"
       options:
         --quick: {type: bool, description: "Skip public IP detection"}
-        --protect-session: {type: bool, description: "Also whitelist the address of the current SSH session"}
+        --protect-session: {type: bool, description: "Also keep the address of the current SSH session for 30 minutes (00-session.conf)"}
     show: {mutates: false, description: "Show the detected system addresses"}
     whitelistme: {mutates: true, description: "Whitelist the address of the current SSH session"}
 
@@ -701,6 +737,7 @@ blacklist:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     add:
       mutates: true
@@ -765,6 +802,7 @@ flush:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban flush blacklist"
     - "nftban flush whitelist"
@@ -792,6 +830,7 @@ cleanup:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   options:
     --stats:
       type: bool
@@ -821,6 +860,7 @@ protect:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     ip: {type: string, required: true, description: "IP address to protect"}
   examples:
@@ -839,6 +879,7 @@ unprotect:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   arguments:
     ip: {type: string, required: true, description: "IP address to unprotect"}
   examples:
@@ -861,6 +902,7 @@ ddos:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     enable:
       mutates: true
@@ -907,6 +949,7 @@ portscan:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     enable:
       mutates: true
@@ -926,8 +969,10 @@ portscan:
       options:
         --json: {type: bool, description: "Output in JSON format"}
     check:
-      mutates: false
-      description: "Run manual port scan check (parse logs)"
+      mutates: conditional
+      description: "Report port scans in the recent log lines; only --ban acts on them"
+      options:
+        --ban: {type: bool, description: "Run the detector once: ban or alert as configured"}
     history:
       mutates: false
       description: "Show detected scans (last 24 hours)"
@@ -967,6 +1012,7 @@ login:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban login enable"
     - "nftban login status"
@@ -1003,6 +1049,7 @@ login:
       options:
         --json: {type: bool, description: "Output in JSON format"}
     logs:
+      output_class: raw
       mutates: false
       description: "View recent login alerts"
       arguments:
@@ -1054,6 +1101,7 @@ botguard:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban botguard enable"
     - "nftban botguard disable"
@@ -1117,6 +1165,7 @@ botscan:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban botscan enable"
     - "nftban botscan status"
@@ -1165,6 +1214,7 @@ feeds:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     select:
       mutates: true
@@ -1254,6 +1304,7 @@ rbl:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban rbl status"
     - "nftban rbl check"
@@ -1381,6 +1432,7 @@ tunnel:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban tunnel status"
     - "nftban tunnel enable"
@@ -1442,6 +1494,7 @@ trust:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     list:
       mutates: false
@@ -1504,6 +1557,7 @@ country:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban country list"
     - "nftban country ban CN"
@@ -1521,6 +1575,7 @@ geoban:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     enable:
       mutates: true
@@ -1618,6 +1673,7 @@ logs:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban logs status"
     - "nftban logs retention status"
@@ -1642,6 +1698,7 @@ firewall:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban firewall validate"
     - "nftban firewall check 192.0.2.10"
@@ -1692,7 +1749,7 @@ firewall:
     rollback:
       mutates: true
       requires_root: true
-      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears a FAILED rollback after manual recovery"
+      description: "Roll back the pending 'rebuild --confirm' change now; --abandon clears the hold of a FAILED rollback after manual recovery, or a hold without a record"
       arguments:
         id:
           type: string
@@ -1701,7 +1758,7 @@ firewall:
       options:
         --abandon:
           type: bool
-          description: "Clear a FAILED rollback after you recovered the ruleset by hand"
+          description: "Clear the hold of a FAILED rollback after you recovered the ruleset by hand, or a hold without a record; refused while parts of an apply are there"
       examples:
         - "nftban firewall rollback"
     render-boot:
@@ -1758,25 +1815,8 @@ firewall:
         - "nftban firewall transition-health"
         - "nftban firewall transition-health ack"
     takeover:
-      mutates: true
-      requires_root: true
-      description: "Disarm conflicting external firewalls (CSF/iptables/firewalld); a backup is written first; explicit operator approval required"
-      examples:
-        - "nftban firewall takeover --panel-auto-takeover"
-        - "nftban firewall takeover --dry-run"
-      options:
-        --panel-auto-takeover:
-          type: bool
-          default: false
-          description: "Allow detected control-panel presence (cPanel/Plesk/DA) to auto-approve takeover. Default OFF (PR-22B gate)."
-        --dry-run:
-          type: bool
-          default: false
-          description: "Preview takeover actions without changes"
-      notes:
-        - "A backup is written first: /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/. The CSF binaries are renamed to .disabled and /etc/csf is kept"
-        - "Undo is manual: the commands are in the RESTORE file of that backup. 'nftban firewall restore csf' refuses"
-        - "Env mirror: NFTBAN_PANEL_AUTO_TAKEOVER=1 (useful for cloud-init / Ansible / package %post)"
+      mutates: false
+      description: "No longer available: NFTBan never stops, disables or changes another firewall. Says how to resolve the conflict manually and ends with 1"
     whitelist-session:
       mutates: true
       requires_root: true
@@ -1813,7 +1853,7 @@ firewall:
       notes:
         - "File-based mechanism (Shape E.0): writes /etc/nftban/whitelist.d/00-session.conf with inline EXPIRES_AT=<RFC3339> markers"
         - "The whitelist loader skips expired entries at load time (no kernel set, no systemd timer)"
-        - "Auto-seeded during nftban update / firewall takeover with --session-whitelist-ttl (default 30m); this subcommand is the explicit operator override"
+        - "Auto-seeded during nftban update with --session-whitelist-ttl (default 30m); this subcommand is the explicit operator override"
         - "Permanent operator entries belong in 99-manual.conf, NOT this file"
         - "v1.120 ships text-mode only; --json is REJECTED with operator-actionable error (deferred to v1.121 pending schema-envelope decision)"
         - "Schema 1.83.0 unchanged (per V120_OPERATOR_TEMP_WHITELIST_SCHEMA_IMPACT_DECISION.md verdict SCHEMA_STAYS_FROZEN)"
@@ -1851,6 +1891,7 @@ firewall:
           mutates: false
           description: "Show logging configuration and statistics"
         show:
+          output_class: raw
           mutates: false
           description: "View and filter firewall logs"
           options:
@@ -1919,6 +1960,7 @@ firewall-logs:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: raw
   examples:
     - "nftban firewall-logs enable"
     - "nftban firewall-logs disable"
@@ -1938,12 +1980,14 @@ nftables:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban nftables status"
     - "nftban nftables reload"
     - "nftban nftables restart"
     - "nftban nftables check"
     - "nftban nftables list"
+    - "nftban nftables stop --yes      # ends the protection; without --yes it asks"
 
 config:
   category: infrastructure
@@ -1957,10 +2001,12 @@ config:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban config show"
     - "nftban config get portscan"
     - "nftban config set portscan KEY=VALUE"
+    - "nftban config set portscan KEY --value-file FILE"
     - "nftban config test"
     - "nftban config diff"
     - "nftban config status"
@@ -2045,6 +2091,7 @@ port:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   notes:
     - "All port rules apply to both IPv4 and IPv6 automatically"
     - "Direction is required: in (inbound), out (outbound), or inout (bidirectional)"
@@ -2231,6 +2278,28 @@ port:
             - "Only allowed ports will work after enforcement"
             - "Use 'nftban emulate --out' to test before enforcing"
 
+egress:
+  category: infrastructure
+  description: "Outbound port policy (same as 'nftban port egress')"
+  risk: advanced
+  audience: [cli]
+  capability: policy_change
+  mutates: conditional
+  supports_dry_run: false
+  requires_root: true
+  panel_expose: false
+  output_modes: [text]
+  has_json: false
+  output_class: human
+  examples:
+    - "nftban egress stats"
+    - "nftban egress audit 24"
+  subcommands:
+    stats: {mutates: false, description: "Show outbound traffic counters and allowed ports"}
+    audit: {mutates: false, description: "Parse kernel logs to find unknown outbound ports"}
+    recommend: {mutates: false, description: "Suggest policy additions based on audit observations"}
+    enforce: {mutates: true, description: "Enable restrictive outbound policy (policy drop); asks for confirmation"}
+
 profile:
   category: infrastructure
   description: "Show the current configuration (static profiles were removed; settings come from 'nftban wizard')"
@@ -2243,6 +2312,7 @@ profile:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban profile show"
 
@@ -2258,6 +2328,7 @@ panel:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban panel directadmin enable"
     - "nftban panel cpanel enable"
@@ -2289,6 +2360,7 @@ permissions:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban permissions check"
     - "nftban permissions enforce"
@@ -2316,6 +2388,7 @@ polkit:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban polkit status"
     - "nftban polkit validate"
@@ -2357,6 +2430,7 @@ stats:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     comms: {mutates: false, description: "Show central-comms delivery counters (success/failures/spool/oldest-age/last-failure/transport)"}
     dashboard:
@@ -2402,6 +2476,7 @@ stats:
         --json: {type: bool, description: "Output in JSON format"}
         --follow: {type: bool, description: "Follow mode (like tail -f)"}
     monitor:
+      output_class: stream
       mutates: false
       description: "Live monitoring dashboard"
       options:
@@ -2410,6 +2485,7 @@ stats:
           default: 5
           description: "Refresh interval (seconds)"
     export:
+      output_class: machine
       mutates: false
       description: "Export statistics"
       options:
@@ -2445,6 +2521,7 @@ scale:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban scale"
     - "nftban scale status"
@@ -2464,6 +2541,7 @@ watchdog:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban watchdog status"
     - "nftban watchdog check"
@@ -2489,7 +2567,7 @@ watchdog:
       requires_root: true
       description: "Disable watchdog timer"
     run: {mutates: true, description: "Run one watchdog cycle (used by the timer)"}
-    trends: {mutates: false, description: "Show the per-cycle trend log"}
+    trends: {mutates: false, output_class: machine, description: "Show the per-cycle trend log"}
     stats:
       mutates: false
       description: "Daemon runtime stats"
@@ -2515,6 +2593,7 @@ report:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban report generate"
     - "nftban report schedule enable daily"
@@ -2576,6 +2655,7 @@ metrics:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban metrics enable"
     - "nftban metrics enable --remote --url https://metrics.example.com/api/v1/write"
@@ -2612,6 +2692,10 @@ metrics:
     pipeline:
       mutates: false
       description: "Validate metrics pipeline health"
+    evidence-json:
+      mutates: false
+      output_class: machine
+      description: "Metrics evidence as one JSON document"
 
 # =============================================================================
 # ZABBIX EXPORTER (v1.3.0+)
@@ -2628,6 +2712,7 @@ zabbix:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban zabbix status"
     - "nftban zabbix test"
@@ -2675,6 +2760,7 @@ zabbix:
       mutates: false
       description: "Re-read config and push metrics"
     template:
+      output_class: machine
       mutates: false
       description: "Export the Zabbix 7.x template (only 7.x ships)"
       options:
@@ -2689,6 +2775,7 @@ zabbix:
           description: "Zabbix version (7.0/7.2)"
         --output: {type: string, description: "Output file path"}
     discover:
+      output_class: machine
       mutates: false
       description: "Print LLD discovery JSON (not sent by push)"
       arguments:
@@ -2792,6 +2879,7 @@ connector:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban connector list"
     - "nftban connector add es-prod --type elasticsearch --url https://es:9200"
@@ -2843,6 +2931,7 @@ pro:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban pro status"
     - "nftban pro status --json"
@@ -2853,6 +2942,8 @@ pro:
     - "nftban pro token rotate"
     - "nftban pro inventory show"
     - "nftban pro inventory run"
+    - "nftban pro health show"
+    - "nftban pro health submit"
   subcommands:
     status:
       mutates: false
@@ -2887,6 +2978,20 @@ pro:
         submit:
           mutates: true
           description: "Force submit inventory"
+    health:
+      description: "Health report to the Pro portal (22 fields, no hostname)"
+      subcommands:
+        show:
+          mutates: false
+          description: "Show exactly what is sent, without sending"
+          options:
+            --json: {type: bool, description: "Only the body that is sent"}
+        run:
+          mutates: true
+          description: "Send one health report (called by timer)"
+        submit:
+          mutates: true
+          description: "Send one health report now and show the answer"
     license-check:
       mutates: true
       description: "Check license status (by timer)"
@@ -2927,6 +3032,7 @@ geoip:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     lookup:
       mutates: false
@@ -2973,12 +3079,14 @@ geoip:
             source: {type: enum, required: true, values: [dbip, maxmind]}
         set-key:
           mutates: true
-          description: "Set MaxMind license key"
+          description: "Set MaxMind license key (hidden prompt, file or standard input)"
           arguments:
             key:
               type: string
-              required: true
-              description: "MaxMind license key"
+              required: false
+              description: "'-' reads standard input; the key itself here is accepted with a warning"
+          options:
+            --key-file: {type: string, description: "Read the key from this file"}
         test-download:
           mutates: false
           description: "Test database download"
@@ -3023,6 +3131,7 @@ suricata:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban suricata status"
     - "nftban suricata status --json"
@@ -3049,7 +3158,9 @@ mail:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
+    - "nftban mail setup admin@example.com --all   # also the daily report by email"
     - "nftban mail status"
     - "nftban mail port-status"
     - "nftban mail test"
@@ -3068,6 +3179,7 @@ services:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban services status"
     - "nftban services list"
@@ -3090,6 +3202,7 @@ debug:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban debug enable"
     - "nftban debug disable"
@@ -3107,6 +3220,7 @@ smoke:
   panel_expose: false
   output_modes: [text, json]
   has_json: true
+  output_class: human
   options:
     --json:
       type: bool
@@ -3139,6 +3253,7 @@ selftest:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   subcommands:
     run: {mutates: true, description: "Standard test (default)"}
     quick: {mutates: false, description: "Quick test (3 commands)"}
@@ -3166,6 +3281,7 @@ snapshot:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   subcommands:
     create: {mutates: true, description: "Create a new snapshot"}
     list: {mutates: false, description: "List available snapshots"}
@@ -3185,6 +3301,7 @@ test:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban test"
     - "nftban test --verbose"
@@ -3201,6 +3318,7 @@ benchmark:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   subcommands:
     all: {mutates: false, description: "Run all benchmarks (default)"}
     ipc: {mutates: false, description: "IPC socket latency benchmarks"}
@@ -3217,6 +3335,7 @@ benchmark:
 
 emulate:
   category: developer_sysadmin
+  aliases: ["verify", "explain"]
   description: "Simulate firewall rule evaluation (new inbound and forwarded packets)"
   risk: advanced
   audience: [cli]
@@ -3227,6 +3346,7 @@ emulate:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   options:
     --proto:
       type: enum
@@ -3263,6 +3383,7 @@ module:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban module list"
     - "nftban module status"
@@ -3281,6 +3402,7 @@ export:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: machine
   examples:
     - "nftban export"
     - "nftban export --json"
@@ -3297,6 +3419,7 @@ fhs:
   panel_expose: true
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban fhs status"
     - "nftban fhs status --json"
@@ -3322,6 +3445,7 @@ timers:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban timers status"
     - "nftban timers enable nftban-health.timer"
@@ -3339,6 +3463,7 @@ queue:
   panel_expose: false
   output_modes: [json, text]
   has_json: true
+  output_class: human
   examples:
     - "nftban queue status"
     - "nftban queue list"
@@ -3372,6 +3497,7 @@ system:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban system status"
     - "nftban system enable"
@@ -3390,6 +3516,7 @@ update:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban update"
     - "nftban update check"
@@ -3454,7 +3581,7 @@ update:
       description: "Force reinstall/update"
     repair:
       mutates: true
-      description: "Fix broken install"
+      description: "Finish an interrupted install; restores no backup"
     auto:
       mutates: true
       description: "Manage auto-update timer"
@@ -3491,7 +3618,7 @@ update:
     --panel-auto-takeover:
       type: bool
       default: false
-      description: "Allow detected control-panel presence to auto-approve takeover of conflicting firewalls during the update. Exported as NFTBAN_PANEL_AUTO_TAKEOVER=1 and forwarded to /usr/lib/nftban/bin/nftban-installer. Default OFF (PR-22B gate)."
+      description: "No effect since v1.242: NFTBan never changes another firewall. Accepted, so that older scripts still update"
   config_file: "/etc/nftban/update.conf"
   config_vars:
     NFTBAN_UPDATE_SOURCE:
@@ -3521,6 +3648,7 @@ rollback:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban rollback list"
     - "nftban rollback"
@@ -3532,6 +3660,7 @@ rollback:
 
 support:
   category: developer_sysadmin
+  aliases: ["support-bundle"]
   description: "Write a support archive (default); --quick prints diagnostics only"
   risk: core
   audience: [cli, auditor]
@@ -3544,6 +3673,7 @@ support:
   panel_expose: false
   output_modes: [text]
   has_json: false
+  output_class: human
   examples:
     - "nftban support"
     - "nftban support --quick"
@@ -3598,7 +3728,7 @@ _metadata:
   # T1-4 in cli/lib/nftban/tests/cli_no_gui_doc_drift_v144_test.sh, which measures the
   # registry instead of pinning a literal. Bump this whenever a command key is added
   # or removed; the guard fails if it drifts.
-  total_commands: 75  # v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
+  total_commands: 76  # v1.242: +1 (egress); v1.241: +1 (forensic); v1.238: +3 (enable, disable, restart registered)
   commands_with_json: 46
   commands_without_json: 10  # v1.144.0 PR-A: -1 (gui retired)
   commands_with_full_options: 27

@@ -461,7 +461,9 @@ nftban_services_report_table() {
     done
 
     # Status message
-    if [[ $required_not_running -gt 0 ]]; then
+    if [[ $required_not_running -gt 0 ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        echo "ℹ nftband is stopped: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
+    elif [[ $required_not_running -gt 0 ]]; then
         local _rd; printf -v _rd '%s, ' "${_req_down[@]}"
         echo "⚠ Required service(s) not running: ${_rd%, } (start: systemctl start <name>.service)"
     elif [[ $stopped_services -gt 0 ]]; then

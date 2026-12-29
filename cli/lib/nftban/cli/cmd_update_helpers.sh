@@ -36,10 +36,25 @@ _NFTBAN_CLI_UPDATE_HELPERS_LOADED=1
 # sourced on its own (update preflight tests, update tooling).
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir nftban_root_dir nftban_log_read >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
+
+# _update_failed_marker_age <file>: seconds since the failed update that root recorded in state/update_failed.
+# Returns 1 when there is no such record. A file that root does not own, a link, and a date in the future
+# count as no record; the next failed update replaces the file (nftban_put_line).
+_update_failed_marker_age() {
+    local owner="" mtime="" now
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    IFS=' ' read -r owner mtime <<< "$(stat -c '%u %Y' -- "$1" 2>/dev/null)" || return 1
+    [[ "$owner" == 0 && "$mtime" =~ ^[0-9]+$ ]] || return 1
+    now=$(date +%s)
+    (( mtime <= now )) || return 1
+    echo $(( now - mtime ))
+}
 
 _update_log() {
     local level="$1"
@@ -55,8 +70,8 @@ _update_log() {
     local _line="[$timestamp] [$level] $msg"
 
     # Aggregate lifecycle log (unchanged destination/behavior).
-    mkdir -p "$(dirname "$UPDATE_LOG_FILE")" 2>/dev/null || true
-    printf '%s\n' "$_line" >> "$UPDATE_LOG_FILE" 2>/dev/null || true
+    nftban_make_dir "$(dirname "$UPDATE_LOG_FILE")" || true
+    nftban_log_line "$UPDATE_LOG_FILE" "$_line" || true
 
     # Active per-run human slice (update-runs/<run_id>/human.log). Only while a
     # forensic run is active (FORENSIC_HUMAN set by _forensic_begin). Fail-safe
@@ -71,12 +86,15 @@ _update_log() {
         INFO)  echo "  $msg" ;;
         OK)    echo "  ✓ $msg" ;;
         WARN)  echo "  ⚠ $msg" ;;
-        ERROR) echo "  ✗ $msg" >&2 ;;
+        ERROR) echo "  ✗ $msg" >&2; _NFTBAN_RUN_ERROR_LINES+=("[ERROR] $msg") ;;
     esac
     # v1.232.0: every real line pushes the next heartbeat back — the heartbeat
     # speaks only into silence, never over live output.
     _update_mark_output
 }
+
+# v1.242 UPDATE-02: ERROR messages of this run; the final summary counts and shows them.
+_NFTBAN_RUN_ERROR_LINES=()
 
 # v1.198 R1b-3: fixed-phase progress marker for the full `nftban update` run.
 # Emits "[n/total] <phase>[ — <hint>]" through _update_log (timestamped in the
@@ -141,9 +159,8 @@ _update_fmt_elapsed() {
 # instead of leaving the operator with a blank terminal.
 _update_installer_phase() {
     local f="${FORENSIC_ILOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log}"
-    [[ -r "$f" ]] || return 0
     local line
-    line=$(tail -n 200 "$f" 2>/dev/null | grep -F '[PHASE]' | tail -n 1) || return 0
+    line=$(nftban_log_read "$f" | tail -n 200 | grep -F '[PHASE]' | tail -n 1) || return 0
     [[ -n "$line" ]] || return 0
     case "$line" in
         *"[PHASE]"*" start"*)
@@ -265,7 +282,8 @@ _update_classify_warnings() {
     # health derived from an absent observation.
     #   ABSENT SOURCE != NO FINDINGS
     _NFTBAN_WARN_SOURCE="READABLE"
-    if [[ ! -f "$ilog" ]]; then
+    local text
+    if ! text=$(set -o pipefail; nftban_log_read "$ilog" | tail -n +$((before + 1)) | tr -d '\0'); then
         _NFTBAN_WARN_SOURCE="UNREADABLE"
         return 0
     fi
@@ -275,6 +293,8 @@ _update_classify_warnings() {
     local line _tmpfiles=0 _external=0
     while IFS= read -r line; do
         case "$line" in
+            # v1.242 UPDATE-02: these carry no WARN tag and were never counted.
+            *"[SECURITY]"*|*"[ERROR]"*|*"ERROR]"*|*": UNAVAILABLE — "*)                   _NFTBAN_WARN_REAL=$((_NFTBAN_WARN_REAL + 1)); _NFTBAN_WARN_REAL_LINES+=("$line"); continue ;;
             *"recovered — verified active"*)                                             _NFTBAN_WARN_RECOVERED=$((_NFTBAN_WARN_RECOVERED + 1)); continue ;;
             *"exit 73"*|*"unsafe path transition"*|*"firewall-validate"*)                 _tmpfiles=1; continue ;;                                       # W2/W3 accepted (deduped)
             *"Pending kernel"*|*needrestart*|*"deferred"*|*"Restarting services"*|*"outdated binaries"*) _external=1; continue ;;                        # W4 external (deduped)
@@ -282,10 +302,72 @@ _update_classify_warnings() {
             *", with "*"warning"*|*" warning — non-fatal"*|*"non-fatal"*)                 continue ;;                                                    # installer meta self-report — skip
             *"WARN"*|*"⚠"*)                                                              _NFTBAN_WARN_REAL=$((_NFTBAN_WARN_REAL + 1)); _NFTBAN_WARN_REAL_LINES+=("$line"); continue ;;  # any other warn-tagged line = real
         esac
-    done < <(tail -n +$((before + 1)) "$ilog" 2>/dev/null)
+    done <<< "$text"
     [[ "$_tmpfiles" -eq 1 ]] && _NFTBAN_WARN_ACCEPTED=1
     [[ "$_external" -eq 1 ]] && _NFTBAN_WARN_EXTERNAL=1
     return 0
+}
+
+# _update_pending_restart — prints why a restart is pending (rc 0), or rc 1. Read-only.
+# Debian/Ubuntu write a marker; elsewhere a newer installed kernel of the running flavour decides.
+_update_pending_restart() {
+    local marker="${_NFTBAN_REBOOT_MARKER:-/run/reboot-required}" boot="${_NFTBAN_BOOT_DIR:-/boot}"
+    local running="" newest="" k v
+    running=$(uname -r 2>/dev/null) || running=""
+    if [[ -n "$running" ]]; then
+        newest="$running"
+        for k in "$boot"/vmlinuz-*; do
+            [[ -e "$k" ]] || continue
+            v="${k##*/vmlinuz-}"
+            [[ "$v" != *rescue* && "${v//[0-9._]/}" == "${running//[0-9._]/}" ]] || continue
+            newest=$(printf '%s\n%s\n' "$newest" "$v" | LC_ALL=C sort -V | tail -n 1)
+        done
+    fi
+    if [[ "$newest" != "$running" ]]; then
+        printf 'kernel restart pending: running %s, installed %s' "$running" "$newest"
+    elif [[ -e "$marker" ]]; then
+        printf 'system restart pending: %s exists' "$marker"
+    else
+        return 1
+    fi
+}
+
+# _update_collect_findings — adds to the counted list what the installer log does not hold: errors of
+# the updater itself, an incomplete run record, a pending restart (v1.242 UPDATE-02). They go first,
+# so the ten-line limit of the renderer never hides them. Call after _update_classify_warnings.
+_update_collect_findings() {
+    local found=() why=""
+    _NFTBAN_RECORD_FAILED_EVENTS=0
+    [[ -r "${FORENSIC_JSONL:-}" ]] \
+        && _NFTBAN_RECORD_FAILED_EVENTS=$(grep -c '"redaction":"failed"' "$FORENSIC_JSONL" 2>/dev/null || true)
+    [[ "${_NFTBAN_RECORD_FAILED_EVENTS:-0}" -gt 0 ]] \
+        && found+=("run record incomplete: redaction failed in ${_NFTBAN_RECORD_FAILED_EVENTS} event(s), ${_NFTBAN_RECORD_WITHHELD:-0} value(s) withheld")
+    why=$(_update_pending_restart) && found+=("$why")
+    found+=("${_NFTBAN_RUN_ERROR_LINES[@]}")
+    _NFTBAN_WARN_REAL_LINES=("${found[@]}" "${_NFTBAN_WARN_REAL_LINES[@]}")
+    _NFTBAN_WARN_REAL=${#_NFTBAN_WARN_REAL_LINES[@]}
+    return 0
+}
+
+# _update_finding_advice <line> — effect and next action of a counted line; nothing for a plain warning.
+_update_finding_advice() {
+    local effect="" next=""
+    case "$1" in
+        "run record incomplete:"*) effect="the withheld values were not written; the record of this update has gaps"
+                                   next="keep the installer log; report it if the next update shows it again" ;;
+        *"restart pending:"*)      effect="the installed update of the system is not active until the restart"
+                                   next="plan a restart of the server; after it run: nftban health" ;;
+        *"[SECURITY]"*)            effect="a protection step did not complete; affected content was withheld"
+                                   next="read the installer log at this line, then run: nftban health" ;;
+        *"feeds: UNAVAILABLE"*)    effect="it is not known whether the threat feeds are loaded"
+                                   next="run: nftban feeds status" ;;
+        *": UNAVAILABLE — "*)      effect="the result of this step is not known"
+                                   next="run: nftban health" ;;
+        *"ERROR]"*)                effect="a step of this update failed"
+                                   next="read the installer log at this line, then run: nftban health" ;;
+        *) return 0 ;;
+    esac
+    printf '        effect: %s\n        next:   %s\n' "$effect" "$next"
 }
 
 # _update_render_actionable_warnings <run_log_dir> <installer_log>
@@ -298,7 +380,6 @@ _update_render_actionable_warnings() {
     if [[ "${_NFTBAN_WARN_SOURCE:-READABLE}" == "UNREADABLE" ]]; then
         printf "  %-20s %s\n" "Warnings:" "UNKNOWN — the run log could not be read (${ilog:-<no path>})"
         printf "  %-20s %s\n" "" "This is NOT a report of zero warnings."
-        return 0
     fi
     [[ "${_NFTBAN_WARN_REAL:-0}" -gt 0 ]] || return 0
     echo "  Warnings requiring action:"
@@ -307,6 +388,7 @@ _update_render_actionable_warnings() {
         n=$((n + 1))
         [[ $n -gt 10 ]] && { echo "    … and $(( ${#_NFTBAN_WARN_REAL_LINES[@]} - 10 )) more"; break; }
         echo "    • ${_w}"
+        _update_finding_advice "$_w"
     done
     # Always name the authority, even when every line was shown: the operator needs a
     # durable location, not only this terminal's scrollback.
@@ -319,25 +401,29 @@ _update_render_actionable_warnings() {
 _update_final_summary() {
     local result="${1:-UNKNOWN}" before="${2:-?}" after="${3:-?}" dur="${4:-?}"
     local warnings="${5:-0}" validation="${6:-unavailable}"
+    # v1.242 UPDATE-07: readiness and action are part of this one summary, not a second block.
+    local ready="${7:-}" action="${8:-}" operational="${9:-}"
     local run_id="${_RUN_ID:-${NFTBAN_RUN_ID:-n/a}}"
     local log_dir="${FORENSIC_RUN_DIR:-n/a}"
     local log_path="${UPDATE_LOG_FILE:-/var/log/nftban/update.log}"
     local failed_units
-    failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c -i 'nftban' || true)
+    failed_units=$(systemctl --failed --no-legend --plain list-units 'nftban*' 2>/dev/null | grep -c '^nftban' || true)
     failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
     [[ "$warnings" =~ ^[0-9]+$ ]] || warnings=0
     local phases_done="${_NFTBAN_UPDATE_PHASE_DONE:-0}" phases_total="${_NFTBAN_UPDATE_PHASE_TOTAL:-6}"
 
     echo ""
     echo "  ┌─ Update summary ─────────────────────────────────────"
-    printf '  │ %-16s %s\n' "Result:"          "$result"
-    printf '  │ %-16s %s\n' "Version:"         "v${before} → v${after} (${dur}s)"
+    printf '  │ %-18s %s\n' "Result:"          "$result"
+    printf '  │ %-18s %s\n' "Version:"         "v${before} → v${after} (${dur}s)"
     # v1.216.4: class-aware warning breakdown so a clean upgrade doesn't show a scary
     # generic count. Falls back to the plain count if warnings were not classified.
-    if [[ -n "${_NFTBAN_WARN_REAL:-}" ]]; then
-        printf '  │ %-16s %s\n' "Warnings:" "${_NFTBAN_WARN_REAL} action / ${_NFTBAN_WARN_RECOVERED:-0} recovered / ${_NFTBAN_WARN_ACCEPTED:-0} accepted / ${_NFTBAN_WARN_EXTERNAL:-0} external"
+    if [[ "${_NFTBAN_WARN_SOURCE:-READABLE}" == "UNREADABLE" ]]; then
+        printf '  │ %-18s %s\n' "Warnings:" "unknown (the installer log could not be read)"
+    elif [[ -n "${_NFTBAN_WARN_REAL:-}" ]]; then
+        printf '  │ %-18s %s\n' "Warnings:" "${_NFTBAN_WARN_REAL} action / ${_NFTBAN_WARN_RECOVERED:-0} recovered / ${_NFTBAN_WARN_ACCEPTED:-0} accepted / ${_NFTBAN_WARN_EXTERNAL:-0} external"
     else
-        printf '  │ %-16s %s\n' "Warnings:" "$warnings"
+        printf '  │ %-18s %s\n' "Warnings:" "$warnings"
     fi
     # v1.229.10 — this line read "Failed units: 0" while the SAME RUN carried
     # "ASSERT failed_units_postinstall_ok: FAIL — 2 failed" (monitor run
@@ -363,25 +449,21 @@ _update_final_summary() {
     # consecutive restart-loop failures). Widening the query changes WHAT is
     # measured, not how it is described, and is a separate measurement-authority
     # decision. This PR is presentation only.
-    printf '  │ %-16s %s\n' "Failed units:"    "${failed_units} (observed now, at summary time)"
-    printf '  │ %-16s %s\n' "" "post-install assertions are reported separately and may differ"
-    printf '  │ %-16s %s\n' "Validation:"      "$validation"
-    printf '  │ %-16s %s\n' "Completed phases:" "${phases_done}/${phases_total}"
-    printf '  │ %-16s %s\n' "Run ID:"          "$run_id"
-    printf '  │ %-16s %s\n' "Log dir:"         "$log_dir"
-    printf '  │ %-16s %s\n' "Log:"             "$log_path"
+    printf '  │ %-18s %s\n' "Failed units:"    "${failed_units} (observed now, at summary time)"
+    printf '  │ %-18s %s\n' "" "post-install assertions are reported separately and may differ"
+    printf '  │ %-18s %s\n' "Validation:"      "$validation"
+    [[ -n "$operational" ]] && printf '  │ %-18s %s\n' "Operational:" "$operational"
+    [[ -n "$ready" ]]       && printf '  │ %-18s %s\n' "Upgrade readiness:" "$ready"
+    [[ -n "$action" ]]      && printf '  │ %-18s %s\n' "Action needed:" "$action"
+    printf '  │ %-18s %s\n' "Completed phases:" "${phases_done}/${phases_total}"
+    [[ "${_NFTBAN_RECORD_FAILED_EVENTS:-0}" -gt 0 ]] \
+        && printf '  │ %-18s %s\n' "Run record:" "INCOMPLETE (redaction failed in ${_NFTBAN_RECORD_FAILED_EVENTS} event(s))"
+    printf '  │ %-18s %s\n' "Run ID:"          "$run_id"
+    printf '  │ %-18s %s\n' "Log dir:"         "$log_dir"
+    printf '  │ %-18s %s\n' "Log:"             "$log_path"
+    printf '  │ %-18s %s\n' "History:"         "nftban update history"
     echo "  └──────────────────────────────────────────────────────"
     echo ""
-}
-
-_update_banner() {
-    local current_ver
-    current_ver=$(_get_current_version 2>/dev/null || echo "unknown")
-
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan Update (current: v${current_ver})"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 }
 
 _fix_broken_dpkg() {
@@ -688,14 +770,15 @@ _update_verify_watchdog() {
 # v1.199 Lifecycle Forensics (BUG-INSTALLER-PER-RUN-FORENSIC-LOG-MISSING +
 #                            BUG-INSTALLER-LOG-FORMAT-MIXED-JSON)
 # -----------------------------------------------------------------------------
-# Per-run forensic record under /var/log/nftban/update-runs/<run_id>/: a parseable
+# Per-run forensic record under /var/lib/nftban/update-runs/<run_id>/ (v1.242: a folder of root,
+# up to v1.241 below /var/log/nftban; records there are read, never written or cleaned): a parseable
 # JSONL event stream (run.jsonl) + a human slice (human.log) + allowlisted
 # lifecycle snapshots at pre-swap / post-swap / post-restore. jq-free; values are
 # redaction-filtered; ONLY an explicit allowlist of fields is emitted (no env, no
 # secrets, no config dump). Bounded retention (keep newest N, prune + log the rest).
 # Forensics ONLY — no reliability/self-heal logic here.
 # =============================================================================
-FORENSIC_RUNS_DIR="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs"
+FORENSIC_RUNS_DIR="${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-runs"
 FORENSIC_RETAIN_N="${NFTBAN_FORENSIC_RETAIN:-20}"
 FORENSIC_RUN_DIR=""; FORENSIC_JSONL=""; FORENSIC_HUMAN=""
 # v1.199 GATE-A: per-run installer.log slice (self-contained record). The aggregate
@@ -737,13 +820,24 @@ _fx_redact() {
     return 3
 }
 
+# _forensic_lost <path>: said once for each run; the update goes on.
+_FORENSIC_LOST=""
+_forensic_lost() {
+    [[ -z "$_FORENSIC_LOST" ]] || return 0
+    _FORENSIC_LOST=1
+    _update_log WARN "The record of this run is not complete or not kept: cannot write $1, or its folder does not belong to root only. The update goes on." || true
+}
+
 # _forensic_begin <run_id> <mode> <from> <to>
 _forensic_begin() {
     local id="$1" mode="${2:-}" from="${3:-}" to="${4:-}"
     command -v date >/dev/null 2>&1 || return 0
-    FORENSIC_RUN_DIR="$FORENSIC_RUNS_DIR/$id"
-    mkdir -p "$FORENSIC_RUN_DIR" 2>/dev/null || { FORENSIC_RUN_DIR=""; return 0; }
-    chmod 0750 "$FORENSIC_RUN_DIR" 2>/dev/null || true
+    # The run id is one folder name; anything else from the environment becomes "_" (as in rebuild).
+    local name="${id//[^A-Za-z0-9_-]/_}"
+    [[ ! -e "$FORENSIC_RUNS_DIR/$name" ]] || name="$name-$$"   # the same id again: a record of its own
+    FORENSIC_RUN_DIR="$FORENSIC_RUNS_DIR/$name"; FORENSIC_JSONL=""; FORENSIC_HUMAN=""; FORENSIC_INSTALLER=""; _FORENSIC_LOST=""
+    # A record never decides the result: without a safe folder the update goes on and says so.
+    nftban_root_dir "$FORENSIC_RUNS_DIR" "$name" || { _forensic_lost "$FORENSIC_RUN_DIR"; FORENSIC_RUN_DIR=""; return 0; }
     FORENSIC_JSONL="$FORENSIC_RUN_DIR/run.jsonl"; FORENSIC_HUMAN="$FORENSIC_RUN_DIR/human.log"
     # v1.199 GATE-A: stable 3-file record set — installer.log is created up front so
     # the record shape is predictable (support-bundle + tooling) even if the run
@@ -756,22 +850,35 @@ _forensic_begin() {
     # Capture the aggregate installer.log lower boundary for the line-count FALLBACK
     # (the run_id-delimited extraction is primary and does not need this).
     FORENSIC_ILOG_FILE="${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log"
-    if [[ -f "$FORENSIC_ILOG_FILE" ]]; then
-        FORENSIC_ILOG_BEFORE=$(wc -l < "$FORENSIC_ILOG_FILE" 2>/dev/null || echo 0)
-        FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE//[^0-9]/}; FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE:-0}
-    else
-        FORENSIC_ILOG_BEFORE=0
-    fi
+    FORENSIC_ILOG_BEFORE=$(nftban_log_read "$FORENSIC_ILOG_FILE" | wc -l) || true
+    FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE//[^0-9]/}; FORENSIC_ILOG_BEFORE=${FORENSIC_ILOG_BEFORE:-0}
     _forensic_event "$id" run_start "mode=$mode" "from=$from" "to=$to" "pid=$$"
     _forensic_prune
 }
+
+# _fx_safe_value <key> <value>: rc 0 when the value has a fixed, harmless form for this key, so it may be
+# recorded although redaction is not available (v1.242 UPDATE-01). Everything else stays withheld.
+_fx_safe_value() {
+    case "$1" in
+        rc|pid|bytes|lines)      [[ "$2" =~ ^[0-9]{1,10}$ ]] ;;
+        new_version|from|to)     [[ "$2" =~ ^v?[0-9]{1,5}(\.[0-9]{1,5}){1,3}$ ]] ;;
+        state|install_state)
+            [[ "$2" == "preflight-refused" || "$2" == "install-fail" ]] && return 0
+            declare -F nftban_install_state_is_known_literal >/dev/null 2>&1 \
+                && nftban_install_state_is_known_literal "$2" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Values withheld from the run record of this run (see _fx_safe_value).
+_NFTBAN_RECORD_WITHHELD=0
 
 # _forensic_event <run_id> <event> [key=value ...]  (values redacted; allowlisted callers only)
 _forensic_event() {
     [ -n "${FORENSIC_JSONL:-}" ] || return 0
     local id="$1" ev="$2"; shift 2 || true
     local ts; ts=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '')
-    local json kv k v vrc redaction_failed=0
+    local json kv k v raw vrc redaction_failed=0
     json="{\"ts\":\"$(_fx_jstr "$ts")\",\"run_id\":\"$(_fx_jstr "$id")\",\"event\":\"$(_fx_jstr "$ev")\""
     for kv in "$@"; do
         k="${kv%%=*}"; v="${kv#*=}"
@@ -782,18 +889,26 @@ _forensic_event() {
         else
             # v1.241 P1: a failed redaction leaves only the marker in the value and is
             # RECORDED ("redaction":"failed"); the update outcome is unchanged.
-            vrc=0
+            vrc=0; raw="$v"
             v=$(printf '%s' "$v" | _fx_redact) || vrc=$?
             if [[ $vrc -ne 0 ]]; then
-                v='[REDACTION-FAILED: content withheld - do not share]'
                 redaction_failed=1
+                if _fx_safe_value "$k" "$raw"; then
+                    v="$raw"
+                else
+                    v='[REDACTION-FAILED: content withheld - do not share]'
+                    _NFTBAN_RECORD_WITHHELD=$(( ${_NFTBAN_RECORD_WITHHELD:-0} + 1 ))
+                fi
             fi
         fi
         json="$json,\"$(_fx_jstr "$k")\":\"$(_fx_jstr "$v")\""
     done
     [[ $redaction_failed -eq 1 ]] && json="$json,\"redaction\":\"failed\""
+    # v1.242: the closing event says that the record has gaps, and how many.
+    [[ "$ev" == "run_end" && "${_NFTBAN_RECORD_WITHHELD:-0}" -gt 0 ]] \
+        && json="$json,\"record\":\"incomplete\",\"withheld_values\":\"${_NFTBAN_RECORD_WITHHELD}\""
     json="$json}"
-    printf '%s\n' "$json" >> "$FORENSIC_JSONL" 2>/dev/null || true
+    printf '%s\n' "$json" 2>/dev/null >> "$FORENSIC_JSONL" || _forensic_lost "$FORENSIC_JSONL"
 }
 
 # _forensic_snapshot <run_id> <phase>  (allowlisted lifecycle-critical fields ONLY)
@@ -807,10 +922,10 @@ _forensic_snapshot() {
     wd_act=$(systemctl is-active nftban-watchdog.timer 2>/dev/null || printf '?')
     wd_next=$(systemctl show nftban-watchdog.timer -p NextElapseUSecRealtime --value 2>/dev/null || printf '?')
     mt_act=$(systemctl is-active nftban-maintenance.timer 2>/dev/null || printf '?')
-    failed=$(systemctl --failed --no-legend 2>/dev/null | grep -iE 'nftban|nftband' | awk '{print $2}' | tr '\n' ',' || printf '')
+    failed=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | awk '/^nftban/ {print $1}' | tr '\n' ',' || printf '')
     _forensic_event "$id" snapshot "phase=$ph" "bin_mode=$mode" "bin_mtime=$mtime" "bin_xattr=$xattr" \
         "install_state=$ist" "watchdog_timer=$wd_act" "watchdog_next=$wd_next" "maintenance_timer=$mt_act" "failed_units=$failed"
-    for u in $(systemctl --failed --no-legend 2>/dev/null | grep -iE 'nftban|nftband' | awk '{print $2}'); do
+    for u in $(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | awk '/^nftban/ {print $1}'); do
         _forensic_event "$id" failed_unit "phase=$ph" "unit=$u" \
             "result=$(systemctl show "$u" -p Result --value 2>/dev/null)" \
             "exec_status=$(systemctl show "$u" -p ExecMainStatus --value 2>/dev/null)" \
@@ -834,11 +949,16 @@ _forensic_end() { [ -n "${FORENSIC_JSONL:-}" ] || return 0; _forensic_event "$1"
 # `installer_slice` event in run.jsonl describing method/bytes/reason (no silent cap).
 _forensic_installer_slice() {
     [ -n "${FORENSIC_INSTALLER:-}" ] || return 0
-    local id="$1" ilog="${FORENSIC_ILOG_FILE:-}"
+    local id="$1" ilog=""
     local method="none" reason="" bytes=0 lines=0
 
-    if [[ -z "$ilog" || ! -f "$ilog" ]]; then
-        _forensic_event "$id" installer_slice "method=none" "bytes=0" "reason=installer_log_absent"
+    # Everything below works on one copy that belongs to root: the log is in a folder of the service account.
+    ilog=$(nftban_mktemp nftban_update_ilog 2>/dev/null) || ilog=""
+    if [[ -z "$ilog" ]] || ! nftban_log_read "${FORENSIC_ILOG_FILE:-}" > "$ilog"; then
+        reason=installer_log_absent
+        [[ ! -e "${FORENSIC_ILOG_FILE:-}" && ! -L "${FORENSIC_ILOG_FILE:-}" ]] || reason=installer_log_not_read
+        [[ -z "$ilog" ]] || rm -f -- "$ilog"
+        _forensic_event "$id" installer_slice "method=none" "bytes=0" "reason=$reason"
         return 0
     fi
 
@@ -873,6 +993,7 @@ _forensic_installer_slice() {
             method="line_count_delta"
         fi
     fi
+    rm -f -- "$ilog"
 
     chmod 0640 "$FORENSIC_INSTALLER" 2>/dev/null || true
     if [[ -s "$FORENSIC_INSTALLER" ]]; then
@@ -889,16 +1010,20 @@ _forensic_installer_slice() {
     return 0
 }
 
-# _forensic_prune — keep newest N run dirs; log what is pruned (no silent cap)
+# _forensic_prune — keep newest N run dirs; log what is pruned (no silent cap). Only folders with the
+# name of a run id are counted and removed, and only here: the old place below /var/log is not cleaned.
 _forensic_prune() {
     [ -d "$FORENSIC_RUNS_DIR" ] || return 0
     # read the env at call time (operator may set NFTBAN_FORENSIC_RETAIN after source)
     local n="${NFTBAN_FORENSIC_RETAIN:-${FORENSIC_RETAIN_N:-20}}"; [ "$n" -gt 0 ] 2>/dev/null || n=20
-    local total; total=$(find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-    [ "${total:-0}" -le "$n" ] && return 0
-    local pruned=0 d
-    while IFS= read -r d; do [ -n "$d" ] && rm -rf "$d" 2>/dev/null && pruned=$((pruned+1)); done < <(
-        find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%p\n' 2>/dev/null | sort -n | head -n "$(( total - n ))" | cut -f2-)
+    local pruned=0 d i=0
+    while IFS= read -r -d '' d; do
+        d="${d#*$'\t'}"
+        [[ "$d" =~ ^(rebuild-[A-Za-z0-9_-]+-)?[0-9]{8}T[0-9]{6}Z(-[A-Za-z0-9_-]+)?$ ]] || continue
+        i=$((i+1)); [ "$i" -gt "$n" ] || continue
+        [[ "$FORENSIC_RUNS_DIR/$d" != "${FORENSIC_RUN_DIR:-}" ]] || continue   # never the open run
+        rm -rf -- "${FORENSIC_RUNS_DIR:?}/$d" 2>/dev/null && pruned=$((pruned+1))
+    done < <(find "$FORENSIC_RUNS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%f\0' 2>/dev/null | sort -z -r -n)
     [ "$pruned" -gt 0 ] && _update_log INFO "forensics: pruned $pruned old run-record(s), retained newest $n (NFTBAN_FORENSIC_RETAIN)" || true
     return 0
 }

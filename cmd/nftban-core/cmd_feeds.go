@@ -182,12 +182,14 @@ func cmdFeeds(action string, cfg *nftbanconf.Config) error {
 // Config loading order (last wins): feeds.conf → feeds.conf.local → nftban.conf.local (central)
 // cmdFeedsEffective prints the feed authority (design §7) as JSON, read-only: it never
 // records state. An undecidable authority is an error (nonzero exit), never a guess.
+// --kernel (v1.242) adds how many stored feed entries are in the kernel (cmd_feeds_kernel.go).
 func cmdFeedsEffective(cfg *nftbanconf.Config) error {
 	d, err := feeds.Evaluate(cfg.ConfigDir, cfg.DataDir, cfg.FeedsEnabled)
 	if err != nil {
 		return fmt.Errorf("feed authority undecidable: %w", err)
 	}
 	out := map[string]interface{}{
+		"damaged":     d.Damaged,
 		"master":      d.Master,
 		"state":       d.State,
 		"recorded":    d.Recorded,
@@ -197,6 +199,9 @@ func cmdFeedsEffective(cfg *nftbanconf.Config) error {
 		"removed":     d.Removed,
 		"reasons":     d.Reasons,
 		"texts":       d.Texts,
+	}
+	if hasFlag("--kernel") && len(d.Enforced) > 0 {
+		addFeedsInKernel(out, filepath.Join(cfg.DataDir, "feeds"), d.Enforced)
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
@@ -1207,6 +1212,7 @@ func (e *errFeedTooLarge) Error() string {
 // as more than maxEntries entries were parsed (maxEntries < 0 = no limit).
 func parseIPsFromReader(r io.Reader, maxEntries int) ([]string, string, error) {
 	validIPs := []string{}
+	var check feeds.ListCheck
 	var header strings.Builder
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -1216,7 +1222,9 @@ func parseIPsFromReader(r io.Reader, maxEntries int) ([]string, string, error) {
 			header.WriteString(raw)
 			header.WriteByte('\n')
 		}
-		if ip, ok := parseFeedLine(raw); ok {
+		ip, ok := parseFeedLine(raw)
+		check.Line(raw, ok || feeds.ParseFeedLineSilent(raw) != nil)
+		if ok {
 			validIPs = append(validIPs, ip)
 			if maxEntries >= 0 && len(validIPs) > maxEntries {
 				return nil, "", &errFeedTooLarge{allowed: maxEntries}
@@ -1225,6 +1233,10 @@ func parseIPsFromReader(r io.Reader, maxEntries int) ([]string, string, error) {
 	}
 	if err := sc.Err(); err != nil {
 		return nil, "", fmt.Errorf("failed to read response: %w", err)
+	}
+	// v1.242: a web page or a broken file with a few usable lines is no new list
+	if err := check.Err(); err != nil {
+		return nil, "", err
 	}
 	return validIPs, header.String(), nil
 }
@@ -1266,7 +1278,7 @@ func parseFeedLine(raw string) (string, bool) {
 	if idx := strings.IndexAny(line, ";,"); idx != -1 {
 		line = strings.TrimSpace(line[:idx])
 	}
-	if feedIPv4Pattern.MatchString(line) || feedIPv6Pattern.MatchString(line) {
+	if (feedIPv4Pattern.MatchString(line) || feedIPv6Pattern.MatchString(line)) && feeds.ParseFeedLineSilent(line) != nil {
 		return line, true
 	}
 	return "", false

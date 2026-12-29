@@ -37,6 +37,7 @@ const (
 	feedStateExpired  = "expired"
 	feedStateDisabled = "disabled"
 	feedStateMissing  = "missing"
+	feedStateDamaged  = "damaged" // v1.242: the stored list is no address list or lost entries
 )
 
 // feedsTimerUnit runs `nftban feeds update` daily (OnCalendar 03:20, RandomizedDelaySec 15m).
@@ -251,7 +252,7 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 	}
 
 	sort.Slice(configs, func(i, j int) bool { return configs[i].Name < configs[j].Name })
-	rank := map[string]int{feedStateFresh: 0, feedStateDisabled: 0, feedStateStale: 1, feedStateMissing: 2, feedStateExpired: 3}
+	rank := map[string]int{feedStateFresh: 0, feedStateDisabled: 0, feedStateStale: 1, feedStateMissing: 2, feedStateExpired: 3, feedStateDamaged: 3}
 	rep.Worst = feedStateFresh
 	for _, fc := range configs {
 		name := strings.ToLower(fc.Name)
@@ -329,6 +330,9 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 		case in(d.Expired, name):
 			v.State = feedStateExpired
 			v.StateText = fmt.Sprintf("expired: last successful refresh older than MAX_AGE %s; excluded by the feed authority; snapshot kept on disk", v.MaxAge)
+		case in(d.Damaged, name):
+			v.State = feedStateDamaged
+			v.StateText = "damaged: the stored list is broken or incomplete; its addresses in the firewall are kept, get a new list: nftban feeds update " + fc.Name
 		case !fc.Enabled || in(d.NotEnabled, name):
 			v.State = feedStateDisabled
 			v.StateText = "disabled: not enforced"
@@ -366,7 +370,13 @@ func buildFeedsStatus(configDir, dataDir string, master bool, configs []FeedConf
 		if v.State == feedStateExpired {
 			excluded = "expired"
 		}
+		if v.State == feedStateDamaged {
+			excluded = "damaged list, only its usable part can be loaded"
+		}
 		switch {
+		case v.State == feedStateDamaged: // before "enforced": the usable part of a cut list is loaded
+			v.Enforcement = "unknown"
+			v.EnforcementText = excluded + "; a sync keeps the ranges that are in the firewall (last successful sync: " + lastOK + ")"
 		case in(d.Enforced, name) && appliedLast:
 			v.Enforcement = "enforced"
 			v.EnforcementText = "included in the last successful full sync (" + lastOK + ")"
@@ -428,6 +438,8 @@ func feedsAttention(rep feedsStatusReport) []attentionItem {
 			add("feed_expired", v.Feed, "feed "+v.Feed+" past MAX_AGE "+v.MaxAge+", excluded by the feed authority: "+v.EnforcementText)
 		case feedStateStale:
 			add("feed_stale", v.Feed, "feed "+v.Feed+" stale: last successful refresh older than "+v.StaleAfter+"; still enforced")
+		case feedStateDamaged:
+			add("feed_damaged", v.Feed, "feed "+v.Feed+" "+v.StateText)
 		case feedStateMissing:
 			add("feed_missing", v.Feed, "feed "+v.Feed+" enabled but no snapshot on disk yet")
 		}

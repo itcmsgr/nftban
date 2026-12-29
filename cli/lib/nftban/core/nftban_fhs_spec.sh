@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# NFTBan v1.241.1 - FHS Specification (GENERATED)
+# NFTBan v1.242.0 - FHS Specification (GENERATED)
 # =============================================================================
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
@@ -8,7 +8,7 @@
 # meta:name="nftban_fhs_spec"
 # meta:type="core"
 # meta:header="FHS Specification"
-# meta:version="1.241.1"
+# meta:version="1.242.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:homepage="https://nftban.com"
 #
@@ -149,6 +149,8 @@ nftban_fhs_load_spec() {
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/suricata"]="2750|root|nftban|Suricata integration state: written by root, read by the nftban group"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/suricata/cache"]="2750|root|nftban|Suricata SID-statistics cache (sid-stats.json snapshot)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/alerts"]="0750|nftban|nftban|Service-failure alert bookkeeping (throttle timestamps + diagnostic reports)"
+    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/update-runs"]="2750|root|nftban|Records of install, update and rebuild runs: written by root, read by the nftban group"
+    NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/rebuild-modules"]="2750|root|nftban|Output of the module steps of a rebuild: written by root, read by the nftban group"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/update-backups"]="0750|root|nftban|Update rollback backups (root-owned for integrity)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/generated"]="0755|root|root|Generated-policy working tree (root-written, root-read)"
     NFTBAN_FHS_DIRECTORIES["/var/lib/nftban/generated/logrotate"]="0755|root|root|Log-retention generator state record and lock (root-written, root-read)"

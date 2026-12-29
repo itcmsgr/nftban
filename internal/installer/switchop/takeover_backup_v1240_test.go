@@ -51,7 +51,7 @@ func TestTakeoverBacksUpBeforeStoppingActiveUFW(t *testing.T) {
 		t.Fatalf("takeover: %v", err)
 	}
 	dir := TakeoverBackupDir
-	if !strings.HasPrefix(dir, ConflictsBackupBase+"/conflicts_fix_") || !strings.HasSuffix(dir, "_takeover") {
+	if !strings.HasPrefix(dir, ConflictsBackupBase+"/conflicts_fix_") || !strings.HasSuffix(dir, "_install") {
 		t.Fatalf("backup dir %q", dir)
 	}
 	if got := string(m.WrittenFiles[dir+"/iptables-save.rules"]); !strings.Contains(got, "ufw-user-input") {
@@ -74,7 +74,7 @@ func TestTakeoverBacksUpBeforeStoppingActiveUFW(t *testing.T) {
 		t.Fatalf("ufw.service not stopped/disabled/masked: %+v", m.Commands)
 	}
 	for i, c := range m.Commands {
-		if (c.Name == "cp" || c.Name == "iptables-save" || c.Name == "find") && i > firstUnit {
+		if (c.Name == "env" || c.Name == "iptables-save" || c.Name == "find") && i > firstUnit {
 			t.Fatalf("backup step %v after the unit change: %+v", c, m.Commands)
 		}
 	}

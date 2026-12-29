@@ -91,7 +91,7 @@ if (( npr == 0 )); then echo "  NOT_EXECUTED: no released exploit definition dif
 od="$W/l1"; mkdir -p "$od" "$W/d1"
 cp "$W/pristine.patterns" "$od/exploit.patterns.nftban-saved"
 out="$(run_mod "$od" "$W/ship" "$W/d1" 'nftban_botscan_migrate_legacy_patterns' 2>&1 || true)"
-rep="$W/d1/botscan/pattern-migration.report"
+rep="$W/d1/state/botscan-pattern-migration.report"
 na="$(grep -c 'NOT APPLIED' "$rep" 2>/dev/null || true)"
 up="$(grep -c '  upgraded ' "$rep" 2>/dev/null || true)"
 if [[ "${na:-0}" == 0 && "${up:-0}" == "$npr" ]]; then
@@ -109,7 +109,7 @@ IFS='|' read -r n p t thr win ban en desc <<<"$rec"
 od="$W/l2"; mkdir -p "$od" "$W/d2"
 printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$n" "$p" "$t" "$((thr + 7))" "$win" "$ban" "$en" "$desc" > "$od/exploit.patterns.nftban-saved"
 run_mod "$od" "$W/ship" "$W/d2" 'nftban_botscan_migrate_legacy_patterns' >/dev/null 2>&1 || true
-rep="$W/d2/botscan/pattern-migration.report"
+rep="$W/d2/state/botscan-pattern-migration.report"
 grep -q "NOT APPLIED ${n}" "$rep" 2>/dev/null && ok "L2 a truly edited definition (threshold) is still reported NOT APPLIED" || no "L2 real edit not reported"
 newdef="$(shipped_def "$exp" "$n" | awk -F'|' '{print $2"|"$3"|"$4"|"$5"|"$6}')"
 line="$(grep -m1 "NOT APPLIED ${n}" "$rep" 2>/dev/null || true)"
@@ -124,7 +124,7 @@ flip=false; [[ "$en" == false ]] && flip=true
 od="$W/l3"; mkdir -p "$od" "$W/d3"
 printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$n" "$p" "$t" "$thr" "$win" "$ban" "$flip" "$desc" > "$od/exploit.patterns.nftban-saved"
 run_mod "$od" "$W/ship" "$W/d3" 'nftban_botscan_migrate_legacy_patterns' >/dev/null 2>&1 || true
-rep="$W/d3/botscan/pattern-migration.report"
+rep="$W/d3/state/botscan-pattern-migration.report"
 cur_en="$(shipped_def "$exp" "$n" | awk -F'|' '{print $7}')"
 if [[ "$flip" != "$cur_en" ]]; then
     grep -q "^${n}|${flip}|" "$od/override.local" 2>/dev/null && ok "L3 the operator's enable/disable decision is kept in override.local" || no "L3 state decision lost"
@@ -137,7 +137,7 @@ fi
 od="$W/l5"; mkdir -p "$od" "$W/d5"
 cp "$W/pristine.patterns" "$od/exploit.patterns.nftban-saved"
 run_mod "$od" "$W/ship_norec" "$W/d5" 'nftban_botscan_migrate_legacy_patterns' >/dev/null 2>&1 || true
-grep -q 'WARNING: .*botscan_legacy_shipped.list missing' "$W/d5/botscan/pattern-migration.report" 2>/dev/null \
+grep -q 'WARNING: .*botscan_legacy_shipped.list missing' "$W/d5/state/botscan-pattern-migration.report" 2>/dev/null \
     && ok "L5 without the records file the report says so" || no "L5 missing records file not disclosed"
 
 # ---- S1-S3 v1.239: a STALE v1.234 report on an already-migrated host is corrected -------
@@ -154,9 +154,10 @@ if (( npr >= 2 )); then
     rb_ed="$(printf '%s|%s|%s|%s|%s|%s|%s|%s' "$n" "$p" "$t" "$((thr + 7))" "$win" "$ban" "$en" "$desc")"
     od="$W/s1"; mkdir -p "$od" "$W/ds/botscan"
     printf '%s\n%s\n' "$ra" "$rb_ed" > "$od/exploit.patterns.nftban-saved.migrated-v1234"
-    rep="$W/ds/botscan/pattern-migration.report"
+    rep="$W/ds/state/botscan-pattern-migration.report"; old="$W/ds/botscan/pattern-migration.report"
     { echo "2026-10-05T19:20:47Z legacy file /etc/nftban/patterns.d/botscan/exploit.patterns.nftban-saved"
-      v234 "$ra"; v234 "$rb_ed"; } > "$rep"
+      v234 "$ra"; v234 "$rb_ed"; } > "$old"
+    chmod 0666 "$old"; cp "$old" "$W/s1.old"
     before_od="$(ls -lA --time-style=+%s "$od")"
     out1="$(run_mod "$od" "$W/ship" "$W/ds" 'nftban_botscan_migrate_legacy_patterns' 2>&1 || true)"
     if ! grep -q "NOT APPLIED ${a}:" "$rep" && grep -q "^  upgraded ${a}: " "$rep"; then
@@ -166,6 +167,22 @@ if (( npr >= 2 )); then
     fi
     grep -q "^  NOT APPLIED ${b}: " "$rep" && ok "S2 the genuinely edited definition ${b} is still listed NOT APPLIED" || no "S2 genuine edit dropped from the report"
     cp "$rep" "$W/s1.rep1"
+    # v1.242: the report goes on in state/; the old one is only read
+    if cmp -s "$old" "$W/s1.old" && [[ "$(stat -c %a "$old")" == 666 ]]; then ok "S4 the old report stays as it was"; else no "S4 old report changed" ""; fi
+    [[ "$(stat -c %a "$rep")" == 640 ]] && ok "S5 the mode of the old report is not taken over (640)" || no "S5 mode" "$(stat -c %a "$rep")"
+    for how in link fifo; do
+        rm -rf "$W/dl"; mkdir -p "$W/dl/botscan"; echo "outside text" > "$W/outside"
+        if [[ $how == link ]]; then ln -s "$W/outside" "$W/dl/botscan/pattern-migration.report"; else mkfifo "$W/dl/botscan/pattern-migration.report"; fi
+        rm -rf "$W/lo"; mkdir -p "$W/lo"; cp "$W/pristine.patterns" "$W/lo/exploit.patterns.nftban-saved"
+        rcl=0; export -f run_mod; export W SUBJ_LIB
+        timeout 60 bash -c 'run_mod "$W/lo" "$W/ship" "$W/dl" nftban_botscan_migrate_legacy_patterns' >/dev/null 2>&1 || rcl=$?
+        if [[ "$rcl" != 124 && "$(cat "$W/outside")" == "outside text" ]] && grep -q '  upgraded ' "$W/dl/state/botscan-pattern-migration.report" 2>/dev/null \
+           && ! grep -q 'outside text' "$W/dl/state/botscan-pattern-migration.report"; then
+            ok "S6 a $how at the old name: not read, not written, no waiting; the new report is written"
+        else
+            no "S6 a $how at the old name" "rc=$rcl $(head -c 200 "$W/outside" | tr '\n' ' ')"
+        fi
+    done
     out2="$(run_mod "$od" "$W/ship" "$W/ds" 'nftban_botscan_migrate_legacy_patterns' 2>&1 || true)"
     after_od="$(ls -lA --time-style=+%s "$od")"
     if cmp -s "$rep" "$W/s1.rep1" && [[ -z "$out2" && "$before_od" == "$after_od" ]]; then

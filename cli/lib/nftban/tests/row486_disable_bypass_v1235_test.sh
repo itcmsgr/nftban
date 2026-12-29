@@ -316,7 +316,8 @@ for _f in nftban_disable_all nftban_enable_all; do
     eval "$(declare -f "$_f" | sed 's/\[\[ \$EUID -ne 0 \]\]/[[ 0 -ne 0 ]]/')"
 done
 EOF
-svc_root(){ svc "source \"$SB/euid_shim.sh\"; $1"; }
+# v1.242: no other firewall; the conflict library with its contract (its texts: enable_after_conflict_v1242_test).
+svc_root(){ svc "source \"$SB/euid_shim.sh\"; nftban_fw_conflicts(){ :; }; nftban_fw_conflict_names(){ :; }; $1"; }
 
 if ! grep -q '^_nftban_record_units()' "$SVC" 2>/dev/null; then
     absent "C0 disable unit record" "_nftban_record_units missing"
@@ -351,17 +352,17 @@ if [[ $rc -ne 0 ]] && has "$SB/svc.out" "could NOT be published" && has "$SB/svc
 else ko "C5b refused inert publish (rc=$rc cause shown=$(has "$SB/svc.out" "cause: REFUSED" && echo y || echo n))"; fi
 rm -f "$SB/refuse_render"
 
-# C7b (audit H5, 2026-10-08): the stub `systemctl stop` runs no ExecStop, so C7 cannot see that a
-# real stop of nftban-firewall-init.service runs its ExecStop, which DELETES ip/ip6 nftban at once.
-# A plain disable must therefore not stop that unit (it is disabled: not started at the next boot).
+# C7b (audit H5, 2026-10-08): a stop of nftban-firewall-init.service deleted ip/ip6 nftban up to
+# v1.241 (ExecStop). v1.242: the unit has no ExecStop; a copy of an operator can still have the old
+# one, so a plain disable still does not stop that unit (it is disabled: not started at the next boot).
 _fi_unit="$REPO_ROOT/install/systemd/nftban-firewall-init.service"
 fresh; printf '%s\nnftban-firewall-init.service enabled\n' "$UNITS_BASE" > "$SB/units"
 printf 'nftband.service\nnftban-firewall-init.service\nnftables.service\n' > "$SB/active"
 rc=0; svc_root 'nftban_disable_all' || rc=$?
-if grep -qE '^ExecStop=.*nft delete table ip nftban' "$_fi_unit" \
+if ! grep -qE '^ExecStop' "$_fi_unit" \
    && ! grep -qxF 'systemctl stop nftban-firewall-init.service' "$SB/calls.log" \
    && [[ "$(awk '$1=="nftban-firewall-init.service"{print $2}' "$SB/units")" == disabled ]]; then
-    ok "C7b plain disable does NOT stop nftban-firewall-init.service (its ExecStop deletes the tables); the unit is disabled"
+    ok "C7b plain disable does NOT stop nftban-firewall-init.service, and the unit deletes nothing when it stops; the unit is disabled"
 else ko "C7b firewall-init on plain disable (rc=$rc stop=$(grep -cxF 'systemctl stop nftban-firewall-init.service' "$SB/calls.log") state=$(awk '$1=="nftban-firewall-init.service"{print $2}' "$SB/units"))"; fi
 
 fresh; printf '%s\n' "$UNITS_BASE" > "$SB/units"
@@ -480,10 +481,10 @@ _fw="$LIBDIR/cli/cmd_firewall.sh"
 _unguarded=$(awk '/^        [a-z|-]+\)$/{v=$1; sub(/\)$/,"",v); blk=""; next}
     v!="" {blk=blk"\n"$0}
     v!="" && /^            ;;$/ {
-        if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|firewall_takeover|_firewall_render_boot) "\$@"/ \
+        if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|_firewall_render_boot) "\$@"/ \
             && !(blk ~ /_fw_bypass_guard / && blk ~ /_fw_cc_guard /)) printf "%s ", v
         v="" }' "$_fw")
-_loaders=$(grep -cE '^[[:space:]]+(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|firewall_takeover|_firewall_render_boot) "\$@"' "$_fw" || true)
+_loaders=$(grep -cE '^[[:space:]]+(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|_firewall_render_boot) "\$@"' "$_fw" || true)
 if [[ "$_loaders" -ge 6 && -z "$_unguarded" ]]; then
     ok "E5 every rule-loading firewall verb ($_loaders call sites) carries the bypass and the rollback-failed guard"
 else ko "E5 rule-loading verbs WITHOUT both guards: ${_unguarded:-none} (loader call sites=$_loaders)"; fi

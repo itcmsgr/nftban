@@ -74,7 +74,7 @@ echo "=== G: geoip config show ==="
 printf 'GEOIP_PROVIDER="dbip"\n' > "$W/etc/conf.d/geoip/main.conf"
 printf 'GEOIP_PROVIDER="maxmind"\nGEOIP_MAXMIND_KEY="placeholder0000"\n' > "$W/etc/conf.d/geoip/main.conf.local"
 fn=$(awk '/^nftban_geoip_cmd_config\(\) \{/ {f=1} f {print} f && /^\}/ {f=0}' "$LIB/cli/cmd_geoip.sh")
-out=$(NFTBAN_CONFIG_DIR="$W/etc" bash -c 'eval "$1"; nftban_geoip_cmd_config show' _ "$fn" 2>&1 || true)
+out=$(NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_LIB_DIR="$LIB" bash -c 'eval "$1"; nftban_geoip_cmd_config show' _ "$fn" 2>&1 || true)
 [[ "$out" == *"Current: maxmind"* ]] && ok "effective source from main.conf.local with the shipped key name (was dbip)" || no "config show" "$(grep -m2 -E 'Current|source set' <<<"$out")"
 [[ "$out" == *"License Key: ••••"* && "$out" != *"placeholder0000"* ]] && ok "licence key found and masked" || no "licence key display"
 
@@ -117,7 +117,7 @@ out=$(bash -c 'eval "$1"; eval "$2"
 [[ "$out" == "1 0 1" ]] && ok "manual set with 1 permanent + 1 temporary -> temporary ipv4=1 total=1 (was 2)" || no "temporary counts" "$out"
 out=$(bash -c 'eval "$1"; eval "$2"; nftban_nft_count_set_with_timeout(){ echo UNKNOWN; }; _nftban_stats_temporary_counts' _ "$sfn" "$tfn")
 [[ "$out" == "null null null" ]] && ok "unreadable sets -> null, not 0" || no "unknown temporary" "$out"
-grep -q 'active_bans=$((${manual_v4} + ${manual_v6} + ${total_black}' "$LIB/cli/cmd_stats.sh" && ok "active_bans still sums the set elements (manual + blacklist + ...)" || no "active_bans changed"
+grep -q 'active_bans=$(_nftban_stats_json_sum "$manual_v4" "$manual_v6" "$total_black" "$total_feed" "$total_geoban")' "$LIB/cli/cmd_stats.sh" && ok "active_bans still sums the set elements (manual + blacklist + ...)" || no "active_bans changed"
 
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

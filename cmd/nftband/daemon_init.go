@@ -197,6 +197,9 @@ func (d *Daemon) Run() error {
 		if dur, ok := e.Data["duration"].(string); ok {
 			if parsed, err := time.ParseDuration(dur); err == nil {
 				timeout = int(parsed.Seconds())
+				if timeout == 0 && parsed != 0 {
+					timeout = 1 // v1.242: less than a second is not 0 = permanent
+				}
 			}
 		}
 
@@ -219,6 +222,7 @@ func (d *Daemon) Run() error {
 		// finish records the outcome of this module ban.
 		finish := func(result *nftbackend.BanResult, err error) {
 			defer d.noteSetWrite()
+			d.reportBanNotApplied(e, err)
 			switch {
 			case errors.Is(err, nftlock.ErrBusy):
 				log.Printf("[BAN] NOT applied %s (source=%s): write boundary still busy after %d retries", e.IP, e.Source, detectorBanBusyRetries)
@@ -401,9 +405,9 @@ func (d *Daemon) Run() error {
 		go d.watchdog.Run(d.ctx)
 		d.lifecycle.setWatchdogReady(true)
 	}
-	// v1.241: the end of a temporary whitelist network (internal/setsync/whitelist_spans.go).
+	// The end of a temporary whitelist network or network ban (internal/setsync/whitelist_spans.go).
 	if nft := d.backend.GetNFTManager(); nft != nil {
-		go nft.WatchWhitelistRanges(d.ctx, 5*time.Second)
+		go nft.WatchTimedRanges(d.ctx, 5*time.Second)
 	}
 	d.lifecycle.CompletePhase(PhaseWorkersStart)
 

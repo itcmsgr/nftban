@@ -54,6 +54,9 @@ else
     set -Eeuo pipefail
 fi
 
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
+
 # Load version library
 # shellcheck source=/usr/lib/nftban/lib/version.sh
 if [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/version.sh" ]]; then
@@ -129,7 +132,9 @@ declare -A NFTBAN_FAILED_ATTEMPTS
 declare -A NFTBAN_FAILED_TIMESTAMPS
 
 # Central bans.log path for stats integration
-NFTBAN_BAN_LOG="${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log"
+# v1.242: only when not set. nftban_stats.sh declares it readonly; a second assignment made this
+# file fail to load after it, and status --json reported a syntax error that does not exist.
+: "${NFTBAN_BAN_LOG:=${NFTBAN_LOG_DIR:-/var/log/nftban}/bans.log}"
 
 # =============================================================================
 # EMAIL VALIDATION (v1.18.9)
@@ -242,7 +247,7 @@ nftban_login_alert_log() {
     mkdir -p "$(dirname "$NFTBAN_LOGIN_ALERT_LOG")" || return 1
 
     # Log to file
-    echo "[$timestamp] $message" >> "$NFTBAN_LOGIN_ALERT_LOG"
+    nftban_log_line "$NFTBAN_LOGIN_ALERT_LOG" "[$timestamp] $message" || true
 
     # Log to syslog
     logger -t nftban-login-alert "$message"

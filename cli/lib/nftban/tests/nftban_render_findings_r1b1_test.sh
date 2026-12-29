@@ -116,6 +116,19 @@ assert_contains "$OUT" "Findings (4):" "T4 header counts all 4 in verbose"
 assert_contains "$OUT" "[INFO] VAL-LOGINMON-002:" "T4 INFO shown in verbose"
 assert_not_contains "$OUT" "hidden — use --verbose" "T4 no hidden-footer in verbose"
 
+# T4b (v1.242 UPDATE-15): an acknowledged source is not hidden and not counted as hidden
+J_ACK='{"findings":[
+  {"severity":"info","code":"VAL-LOGINMON-002","message":"benign absent source"},
+  {"severity":"info","code":"VAL-LOGINMON-002","message":"LoginMon ftpauth source present but produced no readable logs — operator-acked via LOGINMON_SOURCE_ACK"}
+]}'
+OUT=$(nftban_render_findings "$J_ACK" false)
+assert_contains "$OUT" "Findings: none (1 INFO finding(s) hidden" "T4b hidden count without the acknowledged one"
+assert_contains "$OUT" "Acknowledged by the operator, not resolved:" "T4b acknowledged section"
+assert_contains "$OUT" "[ACK] VAL-LOGINMON-002: LoginMon ftpauth" "T4b acknowledged source shown by default"
+OUT=$(nftban_render_findings "$J_ACK" true)
+assert_contains "$OUT" "Findings (2):" "T4b --verbose lists both"
+assert_not_contains "$OUT" "[ACK]" "T4b --verbose does not list it twice"
+
 # T5: no findings
 OUT=$(nftban_render_findings "$J_EMPTY" false)
 assert_contains "$OUT" "Findings: none" "T5 zero findings -> 'Findings: none'"

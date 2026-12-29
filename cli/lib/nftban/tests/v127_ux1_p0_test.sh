@@ -133,7 +133,7 @@ echo "[1.4] version Installed/Latest/Last-checked rows"
         echo "FAIL: empty-cache fallback 'not checked yet' missing"
         exit 1
     fi
-    if ! grep -q "never (run: nftban update check)" <<< "$_vout"; then
+    if ! grep -q "never (run: nftban update check --cache)" <<< "$_vout"; then
         echo "FAIL: empty-cache fallback 'never (run: ...)' missing"
         exit 1
     fi
@@ -146,14 +146,14 @@ _t_assert "1.4 Installed/Latest/Last-checked rows + empty-cache fallback" $?
     export NFTBAN_CACHE_DIR="$_tmp_root/cache-with-version"
     mkdir -p "$NFTBAN_CACHE_DIR"
     cat > "$NFTBAN_CACHE_DIR/update_available.json" <<EOF
-{"timestamp":"2026-05-24T10:00:00Z","current_version":"1.126.2","latest_version":"1.127.0","update_available":true,"channel":"stable","eligible":true,"reason":"new_minor"}
+{"timestamp":"2026-05-24T10:00:00Z","current":"1.126.2","latest":"99.127.0","available":true,"channel":"stable","eligible":true,"reason":"new_minor"}
 EOF
     unset NFTBAN_VERSION_LOADED 2>/dev/null || true
     # shellcheck source=/dev/null
     source "$_version_lib" 2>/dev/null
     _vout=$(nftban_version_info 2>&1)
-    if ! grep -q "Latest:.*v1.127.0" <<< "$_vout"; then
-        echo "FAIL: Latest: row does not show cached value v1.127.0"
+    if ! grep -q "Latest:.*v99.127.0" <<< "$_vout"; then
+        echo "FAIL: Latest: row does not show cached value v99.127.0"
         exit 1
     fi
     exit 0

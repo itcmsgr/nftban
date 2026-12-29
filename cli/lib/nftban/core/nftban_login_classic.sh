@@ -44,6 +44,8 @@ readonly NFTBAN_LOGIN_CLASSIC_LOADED=1
 # v1.177: shared panel-aware HTTP access-log discovery (WordPress parity).
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_http_logs.sh" 2>/dev/null || true
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # =============================================================================
 # MODULE METADATA
@@ -82,6 +84,9 @@ declare -g _LOGIN_CLASSIC_RUNNING=0
 declare -gA _LOGIN_CLASSIC_MONITOR_PIDS=()
 # Persistent journal cursor file (v1.18.9)
 declare -g _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/login-journal-cursor"
+# v1.242: root keeps it in its own runtime directory (/run/nftban belongs to the service account). After an
+# update the first start reads the last lines of the journal again, as after a reboot.
+[[ "${EUID:-$(id -u)}" -eq 0 ]] && _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_WRITERS_DIR:-/run/nftban-writers}/login-journal-cursor"
 
 # =============================================================================
 # INITIALIZATION
@@ -90,18 +95,8 @@ declare -g _LOGIN_CLASSIC_CURSOR_FILE="${NFTBAN_RUN_DIR:-/run/nftban}/login-jour
 nftban_login_classic_init() {
     nftban_login_log "INFO" "Initializing classic mode..."
 
-    # Load state from disk if exists (safe line-by-line parsing, no source)
-    local state_file="${LOGIN_CLASSIC_STATE_FILE:-/var/lib/nftban/login-classic-state.db}"
-    if [[ -f "$state_file" ]]; then
-        while IFS='=' read -r key value; do
-            # Skip comments and blank lines
-            [[ -z "$key" || "$key" =~ ^# ]] && continue
-            # Only allow known variable patterns with safe values
-            [[ "$key" =~ ^_LOGIN_CLASSIC_(FAIL_COUNT|FAIL_FIRST|LAST_SERVICE|USERS_PER_IP|VELOCITY_FIRST|VELOCITY_COUNT|SCORE|SCORE_TIME|USER_IPS)(\[[^]]+\])?$ ]] || continue
-            [[ "$value" =~ ^[0-9a-zA-Z.,_:\ -]+$ ]] || continue
-            declare "$key=$value" 2>/dev/null || true
-        done < "$state_file"
-    fi
+    # v1.242: the state file of an earlier run is not read here. The old load filled local variables that
+    # nothing used; the file stays on the disk.
 
     # Ban threshold: 10 failures in 5 minutes (300 seconds) for all services
     : "${LOGIN_CLASSIC_FAIL_THRESHOLD:=10}"
@@ -208,7 +203,7 @@ _nftban_login_classic_monitor_journal() {
                 fi
             fi
             if [[ "$done_ok" -eq 1 && -n "$cursor" && "${LOGIN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]]; then
-                echo "$cursor" > "${cursor_file}.tmp" 2>/dev/null && mv -f "${cursor_file}.tmp" "$cursor_file" 2>/dev/null || true
+                nftban_put_line "$cursor_file" "$cursor" 077 || true
             fi
         done || true
     else
@@ -508,6 +503,8 @@ _nftban_login_classic_apply_decay() {
 # Process a detected failed login event
 _nftban_login_classic_process_event() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local user="$2"
     local service="$3"
     local event_type="$4"

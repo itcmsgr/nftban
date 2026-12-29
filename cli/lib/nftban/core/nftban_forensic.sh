@@ -561,25 +561,33 @@ _forensic_predict() {
 }
 
 # S14 (+ C4 b): package changes recorded by nftban update (update-runs/<run_id>, run_id starts
-# with the UTC start time).
+# with the UTC start time). v1.242: they are below the data folder; those of v1.241 and before are still
+# in the log folder. A place that cannot be read is said (FX_CHANGES_GAP), never "none".
+_fx_changes_dirs() { printf '%s\n' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-runs" "${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs"; }
+# JSON part for a place that could not be read, although the other one had changes
+_fx_changes_gap_json() { [[ "$FX_CHANGES_STATE" != PRESENT || -z "$FX_CHANGES_GAP" ]] || printf ',"incomplete":%s' "$(_fx_js "$FX_CHANGES_GAP")"; }
 _fx_collect_changes() {
-    local d="${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs" e t
-    FX_CHANGES=()
-    local den
-    if den=$(_fx_denied_ancestor "$d"); then FX_CHANGES_STATE="UNAVAILABLE(permission denied: $den)"; return 0; fi
-    if [[ ! -e "$d" ]]; then FX_CHANGES_STATE="ABSENT"; return 0; fi
-    if [[ ! -r "$d" || ! -x "$d" ]]; then FX_CHANGES_STATE="UNAVAILABLE(permission denied)"; return 0; fi
-    for e in "$d"/*; do
-        [[ -e "$e" ]] || continue
-        e="${e##*/}"
-        [[ "$e" =~ ^([0-9]{8})T([0-9]{6})Z ]] || continue
-        local ds="${BASH_REMATCH[1]}" hs="${BASH_REMATCH[2]}"
-        t=$(date -u -d "${ds:0:4}-${ds:4:2}-${ds:6:2}T${hs:0:2}:${hs:2:2}:${hs:4:2}Z" +%s 2>/dev/null) || continue
-        (( t >= FX_SINCE && t <= FX_UNTIL )) && FX_CHANGES+=("$t")
-    done
+    local d e t den
+    FX_CHANGES=(); FX_CHANGES_GAP=""
+    while IFS= read -r d; do
+        if den=$(_fx_denied_ancestor "$d"); then FX_CHANGES_GAP="permission denied: $den"; continue; fi
+        [[ -e "$d" || -L "$d" ]] || continue
+        if [[ -L "$d" ]]; then FX_CHANGES_GAP="a link, not followed: $d"; continue; fi
+        if [[ ! -r "$d" || ! -x "$d" ]]; then FX_CHANGES_GAP="permission denied: $d"; continue; fi
+        for e in "$d"/*; do
+            [[ -e "$e" ]] || continue
+            e="${e##*/}"
+            [[ "$e" =~ ^([0-9]{8})T([0-9]{6})Z ]] || continue
+            local ds="${BASH_REMATCH[1]}" hs="${BASH_REMATCH[2]}"
+            t=$(date -u -d "${ds:0:4}-${ds:4:2}-${ds:6:2}T${hs:0:2}:${hs:2:2}:${hs:4:2}Z" +%s 2>/dev/null) || continue
+            (( t >= FX_SINCE && t <= FX_UNTIL )) && FX_CHANGES+=("$t")
+        done
+    done < <(_fx_changes_dirs)
     if (( ${#FX_CHANGES[@]} > 0 )); then
         mapfile -t FX_CHANGES < <(printf '%s\n' "${FX_CHANGES[@]}" | sort -n)
         FX_CHANGES_STATE="PRESENT"
+    elif [[ -n "$FX_CHANGES_GAP" ]]; then
+        FX_CHANGES_STATE="UNAVAILABLE($FX_CHANGES_GAP)"
     else
         FX_CHANGES_STATE="ABSENT"
     fi
@@ -1417,7 +1425,8 @@ nftban_forensic_render_text() {
     printf '  observed %s · window %s → %s (%s) · as %s\n' "$(_fx_iso "$FX_NOW")" "$(_fx_iso "$FX_SINCE")" "$(_fx_iso "$FX_UNTIL")" "$(_fx_dur "$FX_W")" "$who"
     [[ "$FX_LONG" == true ]] && printf '  long window: read budget %s MiB, wall time %s s\n' "$((FX_B / 1048576))" "$FX_WALL"
     case "$FX_CHANGES_STATE" in
-        PRESENT) for t in "${FX_CHANGES[@]}"; do printf '  package change in window at %s: exemption and policy inputs may have changed at %s\n' "$(_fx_iso "$t")" "$(_fx_iso "$t")"; done ;;
+        PRESENT) for t in "${FX_CHANGES[@]}"; do printf '  package change in window at %s: exemption and policy inputs may have changed at %s\n' "$(_fx_iso "$t")" "$(_fx_iso "$t")"; done
+            [[ -z "$FX_CHANGES_GAP" ]] || printf '  package changes: the list can be incomplete (%s)\n' "$FX_CHANGES_GAP" ;;
         ABSENT) printf '  package changes in window: none recorded (update-runs)\n' ;;
         *) printf '  package changes in window: %s (update-runs)\n' "$FX_CHANGES_STATE" ;;
     esac
@@ -1639,7 +1648,7 @@ nftban_forensic_render_json() {
         printf ',"historical":{"state":"INDETERMINATE","reason":%s,"points":[]}' "$(_fx_js "$hr")"
     fi
     printf ',"suppresses":"enforcement, not investigation"}'
-    printf ',"host_changes_in_window":{"presence":%s,"source":%s,"events":[' "$(_fx_js "${FX_CHANGES_STATE%%(*}")" "$(_fx_js "${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs")"
+    printf ',"host_changes_in_window":{"presence":%s,"source":%s%s,"events":[' "$(_fx_js "${FX_CHANGES_STATE%%(*}")" "$(_fx_js "$(_fx_changes_dirs | paste -sd' ')")" "$(_fx_changes_gap_json)"
     f=1; for t in "${FX_CHANGES[@]}"; do (( f )) || printf ','; f=0; printf '{"kind":"package change","at":%s,"note":"exemption and policy inputs may have changed"}' "$(_fx_jt "$t")"; done
     printf ']}'
     # sources
@@ -1734,6 +1743,15 @@ nftban_forensic_status() {
         elif [[ -e "$1" ]]; then if [[ -r "$1" ]]; then echo yes; else echo "no (permission denied)"; fi
         else echo "no (absent)"; fi
     }
+    # update-runs has two places: "yes" when each one that exists can be read
+    _fx_rd_changes() {
+        local d r all="no (absent)"
+        while IFS= read -r d; do
+            r="$(_fx_rd "$d")"
+            case "$r" in yes*) all="$r" ;; "no (absent)") ;; *) printf '%s' "$r"; return 0 ;; esac
+        done < <(_fx_changes_dirs)
+        printf '%s' "$all"
+    }
     local nftr="no (nft not found)"
     if command -v nft >/dev/null 2>&1; then
         local e; e=$(timeout "$FX_NFT_TIMEOUT" nft list tables 2>&1 >/dev/null) && nftr="yes" || nftr="no (${e:-nft failed})"
@@ -1761,7 +1779,7 @@ nftban_forensic_status() {
         "continuity.maintenance|maintenance.log (continuity)|$L/maintenance.log|$(_fx_rd "$L/maintenance.log")|$(_fx_oldest_record "$L/maintenance.log" bracket)|-"
         "botguard.cache|BotGuard cache|IPC explain_ip|$bg|now (temporary)|-"
         "feeds.country|feeds / country|${NFTBAN_FEEDS_DIR:-$D/feeds}|$(_fx_rd "${NFTBAN_FEEDS_DIR:-$D/feeds}")|now|-"
-        "host.update_runs|update-runs|$L/update-runs|$(_fx_rd "$L/update-runs")|-|-"
+        "host.update_runs|update-runs|$D/update-runs $L/update-runs|$(_fx_rd_changes)|-|-"
     )
     local id lab rd rb ret det
     if [[ "$json" == true ]]; then

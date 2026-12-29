@@ -114,6 +114,9 @@ func sessionWhitelistHintLines(mode, ip string, ttl time.Duration, dir string) [
 
 // reportSessionWhitelistHint prints the hint in the final summary. Info only.
 func reportSessionWhitelistHint(sf *state.StateFile, log *logging.Logger) {
+	if globalPhaseData.conflictInactive {
+		return // NFTBan blocks nothing: the session entry protects from nothing
+	}
 	for _, l := range sessionWhitelistHintLines(sf.Mode, globalPhaseData.sessionWhitelistedIP,
 		globalPhaseData.sessionWhitelistTTL, sessionHintWhitelistDir) {
 		log.Result("[NFTBan] %s", l)

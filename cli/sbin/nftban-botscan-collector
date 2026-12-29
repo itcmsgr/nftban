@@ -94,6 +94,45 @@ spool_append_batch() {
     cat
 }
 
+# v1.242 (BOTSCAN-ROTATION-GAP): lines written to a log after our last read and before its
+# rotation stay in the rotated file. When the log is a new file now, print the unread rest of
+# the old one, found by its inode under a rotated name (<log>.1, <log>-20261224) in the same
+# directory. The file is opened first and the OPEN file is compared, so no other file can be
+# read. Not recovered: a copied-and-truncated log or an already compressed file has no certain
+# identity, and a guess could count lines twice. _rot_note says what happened, for the journal.
+_rot_note=""
+rotated_rest() {
+    local log="$1" cur="" ino="" off="" o id fd rest cap="${MAX_BYTES}"
+    _rot_note=""
+    IFS=':' read -r ino off 2>/dev/null < "$OFFSET_DIR/$(nftban_http_cursor_key "$log")" || true
+    [[ "$ino" =~ ^[1-9][0-9]*$ && "$off" =~ ^[0-9]+$ ]] || return 0
+    cur="$(stat -c '%i:%s' "$log" 2>/dev/null)" || return 0
+    if [[ "${cur%%:*}" == "$ino" ]]; then
+        (( ${cur##*:} >= off )) || _rot_note="truncated: $log (lines written between the last read and the truncation are not read)"
+        return 0
+    fi
+    for o in "$log"[-.]*; do
+        [[ -f "$o" && ! -L "$o" ]] || continue
+        { exec {fd}<"$o"; } 2>/dev/null || continue
+        id="$(stat -c '%i:%s' - <&"$fd" 2>/dev/null)" || id=""
+        if [[ "${id%%:*}" == "$ino" ]] && (( ${id##*:} >= off )); then
+            rest=$(( ${id##*:} - off ))
+            if (( rest > cap )); then
+                _rot_note="rotated: $log (rest of $o: the first $cap of $rest bytes read)"; rest="$cap"
+            elif (( rest > 0 )); then _rot_note="rotated: $log (rest of $o: $rest bytes read)"; fi
+            if (( rest > 0 )); then
+                if nftban_http_bounded_read "/dev/fd/$fd" "$off" "$rest" "$OFFSET_DIR/.rotated.rd"; then printf '\n'
+                else _rot_note="rotated: $log ($o could not be read; $rest bytes are not read)"; fi
+            fi
+            exec {fd}<&-
+            return 0
+        fi
+        exec {fd}<&-
+    done
+    _rot_note="rotated: $log (the old file is compressed or gone; lines written after the last read are not read)"
+    return 0
+}
+
 # Test-only allowlist override (hermetic CI fixtures). Space-separated roots.
 # Never set in production; the hardcoded ALLOW_ROOTS above is the real boundary.
 if [[ -n "${NFTBAN_BOTSCAN_COLLECTOR_ALLOW_ROOTS:-}" ]]; then
@@ -131,9 +170,10 @@ chmod 0750 "$SPOOL_DIR" 2>/dev/null || true
 # lock file cannot even be opened (e.g. hermetic test with no /run), we proceed
 # WITHOUT the lock rather than skip — we never wedge collection on a lock problem.
 # v1.235: a lock file left root:root 0644 by a manual root run is not writable by the
-# nftban unit user; flock(2) works on a read-only descriptor, so open read-only as a
-# fallback instead of dropping mutual exclusion. Braces scope the 2>/dev/null.
-if { exec 9<>"$SCAN_LOCK_FILE"; } 2>/dev/null || { exec 9<"$SCAN_LOCK_FILE"; } 2>/dev/null; then
+# nftban unit user; flock(2) works on a read-only descriptor. Braces scope the 2>/dev/null.
+# v1.242: created only if absent and then always opened read-only, never opened for writing.
+( set -C; umask 022; : > "$SCAN_LOCK_FILE" ) 2>/dev/null || true
+if [[ -f "$SCAN_LOCK_FILE" && ! -L "$SCAN_LOCK_FILE" ]] && { exec 9<"$SCAN_LOCK_FILE"; } 2>/dev/null; then
     if ! flock -n 9 2>/dev/null; then
         audit "scan in progress (lock held) — skipping collect cycle"
         exit 0
@@ -175,6 +215,9 @@ fi
 
 declare -A seen=()
 count=0 collected=0 skipped=0 tail_skipped_bytes=0
+# v1.242: the result of every source, "STATE|canonical path|path as found", published in the
+# status file so that the scanner can tell a quiet source from one that was not read.
+src_states=()
 for g in "${globs[@]}"; do
     while IFS= read -r f; do
         [[ -f "$f" ]] || continue
@@ -186,11 +229,19 @@ for g in "${globs[@]}"; do
         [[ -n "${seen[$canon]:-}" ]] && continue
         seen[$canon]=1
         count=$((count+1))
-        if [[ $count -gt $MAX_FILES ]]; then audit "MAX_FILES=$MAX_FILES reached; remaining skipped"; break 2; fi
+        if [[ $count -gt $MAX_FILES ]]; then audit "MAX_FILES=$MAX_FILES reached; remaining skipped"
+            src_states+=("NOT_READ|access logs beyond the first $MAX_FILES|the collector reads at most $MAX_FILES logs"); break 2; fi
         # v1.209.3: under backpressure (spool over total cap) do NOT read/append — leave
         # the source offset untouched so this cycle's bytes are collected once the scanner
         # has reaped consumed files and the total falls back under cap. Nothing is lost.
-        if [[ "$backpressure" -eq 1 ]]; then skipped=$((skipped+1)); continue; fi
+        if [[ "$backpressure" -eq 1 ]]; then
+            skipped=$((skipped+1)); src_states+=("NOT_READ|$canon|the spool is full"); continue
+        fi
+        # v1.242: open it. A log that cannot be opened was called "non-access-content" below and
+        # the host still counted as covered.
+        if ! { : < "$canon"; } 2>/dev/null; then
+            skipped=$((skipped+1)); src_states+=("UNREADABLE|$canon|$f"); audit "skip unreadable: $canon"; continue
+        fi
         # R22A CONTENT validity: never spool a non-empty file that is not an HTTP
         # access log (a state/foreign file that slipped the name filter — e.g. a
         # cPanel ftpxferlog offset). An empty valid access log has no new bytes to
@@ -219,11 +270,13 @@ for g in "${globs[@]}"; do
         # that cannot be opened still skips the source without advancing its cursor (the old
         # `>> "$spf"` contract); the reader still runs in THIS shell (its tail-skip counter).
         printf -v _bts '%(%s)T' -1
-        if ! { exec {_spfd}>>"$spf"; } 2>/dev/null; then audit "spool-write-failed: $spf"; continue; fi
-        _rr=0; nftban_http_read_incremental "$canon" 2>/dev/null > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
+        if ! { exec {_spfd}>>"$spf"; } 2>/dev/null; then src_states+=("READ_FAILED|$canon|$f"); audit "spool-write-failed: $spf"; continue; fi
+        # v1.242: the unread rest of a rotated log first, then the new file, in the same batch.
+        _rr=0; { rotated_rest "$canon"; nftban_http_read_incremental "$canon" 2>/dev/null; } > >(spool_append_batch "$_bts" >&"$_spfd") || _rr=$?
         _wr=0; wait "$!" 2>/dev/null || _wr=$?
         exec {_spfd}>&-
-        if (( _rr != 0 || _wr != 0 )); then audit "spool-write-failed: $spf"; continue; fi
+        if (( _rr != 0 || _wr != 0 )); then src_states+=("READ_FAILED|$canon|$f"); audit "spool-write-failed: $spf"; continue; fi
+        [[ -z "$_rot_note" ]] || audit "$_rot_note"
         _ts1="${NFTBAN_HTTP_TAIL_SKIPPED_BYTES:-0}"
         if (( _ts1 > _ts0 )); then
             audit "tail-skip: $canon $(( _ts1 - _ts0 ))B (records in that range not read; not recovered)"
@@ -231,7 +284,9 @@ for g in "${globs[@]}"; do
         fi
         sz="$(stat -c %s "$spf" 2>/dev/null || echo 0)"
         # No NEW bytes appended this cycle → nothing collected (mirrors the old `[[ -z "$new" ]]`).
-        [[ "$sz" -le "$_bsz" ]] && continue
+        if [[ "$sz" -le "$_bsz" ]]; then src_states+=("NO_NEW_LINES|$canon|$f"); continue; fi
+        if (( _ts1 > _ts0 )); then src_states+=("NOT_READ|$canon|too many new lines at once: the oldest $(( _ts1 - _ts0 )) bytes were skipped")
+        else src_states+=("NEW_LINES|$canon|$f"); fi
         # Cycle-boundary newline (mirrors the old `printf '%s\n'`) so a MAX_BYTES mid-line cut cannot
         # join this cycle's tail to the next cycle's head. At worst one harmless blank line.
         printf '\n' >> "$spf" 2>/dev/null || true
@@ -260,6 +315,7 @@ if mkdir -p "${SPOOL_STATUS_FILE%/*}" 2>/dev/null; then
         # needs it to tell a quiet collector-fed host (empty spool) from a host with no input.
         printf 'total_bytes=%s\nfile_count=%s\noldest_age_sec=%s\ncap_bytes=%s\ncap_pct=%s\nbackpressure=%s\nspool_dir=%s\nts=%s\nsources=%s\n' \
             "${_post_total:-0}" "${_fcount:-0}" "${_oldest_age:-0}" "$SPOOL_TOTAL_MAX_BYTES" "${_pct:-0}" "$backpressure" "$SPOOL_DIR" "${_now:-0}" "${count:-0}"
+        (( ${#src_states[@]} == 0 )) || printf 'source=%s\n' "${src_states[@]}"
     } > "${SPOOL_STATUS_FILE}.tmp" 2>/dev/null && mv -f "${SPOOL_STATUS_FILE}.tmp" "$SPOOL_STATUS_FILE" 2>/dev/null || true
 fi
 

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241 UX-13b P7/P8 and the UX-13d parts in the status and health files. N arms run the real nftban_health_render_terminal with one SECURITY warning and no error: the NOTE does not say FULLY FUNCTIONAL, does not call every warning optional and does not name a help topic that does not exist; the QUICK COMMANDS footer offers no bare 'nftban health fix' (target all). R arm: the readiness pointer that offers firewall rebuild names what the rebuild removes. I arm: the installation-incomplete advice names a target per kind, and each target exists. C arms run the real verdict box of 'nftban health conflicts': it names the running firewalls that --fix disables, says that an enabled but stopped service is not changed, and prints nothing of this on a clean host; the usage and the help name them too. Hermetic: no root, no system change, no traffic."
+# meta:description="v1.241 UX-13b P7/P8 and the UX-13d parts in the status and health files. N arms run the real nftban_health_render_terminal with one SECURITY warning and no error: the NOTE does not say FULLY FUNCTIONAL, does not call every warning optional and does not name a help topic that does not exist; the QUICK COMMANDS footer offers no bare 'nftban health fix' (target all). R arm: the readiness pointer that offers firewall rebuild names what the rebuild removes. I arm: the installation-incomplete advice names a target per kind, and each target exists. C arms run the real verdict box of 'nftban health conflicts': v1.242: it names the other firewalls and fail2ban, says that they were not changed, never offers --fix beside them, and prints nothing of this on a clean host; running and starts at boot are two columns; the usage and the help say that nothing is disabled. Hermetic: no root, no system change, no traffic."
 #
 # meta:input="result arrays and verdict globals set by the test"
 # meta:output="PASS/FAIL lines; exit 0 on all-pass"
@@ -77,47 +77,44 @@ for t in services directories; do
     else bad "I2 target $t"; fi
 done
 
-echo "=== C: health conflicts --fix names what it disables ==="
+echo "=== C: health conflicts names, and changes nothing ==="
 # box <has_conflicts> <ghost> <active names>: the real verdict box.
 box() {
     env -i PATH=/usr/bin:/bin NFTBAN_LIB_DIR="$L" FX_A="$3" bash -c '
         eval "$(awk "/^_nftban_health_conflicts_verdict_box\\(\\)/{p=1} p{print} p&&/^}/{exit}" "$1")"
         set -Eeuo pipefail; IFS=$'"'"'\n\t'"'"'
-        _HC_HAS_CONFLICTS="$2" _HC_GHOST_FOUND="$3" _HC_TABLES_READABLE=true _HC_DOCKER_COUNT=0 _HC_NETAVARK_COUNT=0
+        _HC_HAS_CONFLICTS="$2" _HC_GHOST_FOUND="$3" _HC_TABLES_READABLE=true _HC_CHECKED=true _HC_DOCKER_COUNT=0 _HC_NETAVARK_COUNT=0
         _HC_ACTIVE_NAMES="$FX_A"
         _nftban_health_conflicts_verdict_box' _ "$L/cli/cmd_health_analysis.sh" "$1" "$2" 2>&1
 }
-out=$(box true false "fail2ban, firewalld")
-has "$out" "Run: nftban health conflicts --fix" && has "$out" "then DISABLES what is running:" && has "$out" "fail2ban, firewalld " \
-    && ok "C1 the box names the running firewalls that --fix disables" || bad "C1: $out"
-out=$(box true false "CSF")
-has "$out" "CSF on a control panel host is not disabled by it." && ok "C2 CSF on a panel host is named as the exception" || bad "C2: $out"
-out=$(box true false "")
-has "$out" "It disables only a running one" && ! has "$out" "DISABLES what is running" \
-    && ok "C3 enabled but stopped: the box says --fix does not change it" || bad "C3: $out"
+for n in "fail2ban, firewalld" "csf" "fail2ban"; do
+    out=$(box true true "$n")
+    has "$out" "Found: $n " && has "$out" "NFTBan did not change them." && ! has "$out" "--fix" \
+        && ok "C1 $n: named, --fix is not offered, also with foreign tables" || bad "C1 $n: $out"
+done
 out=$(box false true "")
 has "$out" "Unattributed foreign nft tables found." && ! has "$out" "DISABLES" && ok "C4 only foreign tables: no firewall is named" || bad "C4: $out"
 out=$(box false false "")
 has "$out" "NO CONFLICTS DETECTED" && ! has "$out" "--fix" && ok "C5 clean host unchanged" || bad "C5: $out"
 w=$(box true true "fail2ban, firewalld, ufw, CSF, iptables" | awk '/│/{print length($0)}' | sort -u | wc -l)
 [[ "$w" -eq 1 ]] && ok "C6 every box line has the same width" || bad "C6 box widths differ: $w"
-# The scan that fills the names: systemctl stub with fail2ban and firewalld running.
-printf '#!/bin/sh\nfor a in "$@"; do case "$a" in fail2ban|firewalld) [ "$1" = is-active ] && exit 0 ;; esac; done\nexit 1\n' > "$SB/systemctl"
-chmod 0755 "$SB/systemctl"
-out=$(env -i PATH="$SB:/usr/bin:/bin" bash -c '
+# The scan that fills the names, from the lines of the conflict library (its contract).
+out=$(env -i PATH="/usr/bin:/bin" bash -c '
     eval "$(awk "/^_nftban_health_conflicts_scan\\(\\)/{p=1} p{print} p&&/^}/{exit}" "$1")"
-    nft() { return 1; }; ufw() { return 1; }; _nftban_csf_activity() { echo inactive; }; nftban_has_non_whitespace() { [[ "$1" == *[![:space:]]* ]]; }
-    _nftban_health_conflicts_scan >/dev/null 2>&1; echo "$_HC_ACTIVE_NAMES"' _ "$L/cli/cmd_health_analysis.sh" 2>&1)
-[[ "$out" == "fail2ban, firewalld" ]] && ok "C7 the scan records the running firewalls" || bad "C7 names: '$out'"
+    nft() { return 1; }; _nftban_csf_activity() { echo inactive; }; nftban_has_non_whitespace() { [[ "$1" == *[![:space:]]* ]]; }
+    nftban_fw_conflicts() { printf "%s\n" "fail2ban|running|fail2ban" "firewalld|boot|firewalld"; }
+    _nftban_health_conflicts_scan; echo "NAMES=$_HC_ACTIVE_NAMES"' _ "$L/cli/cmd_health_analysis.sh" 2>&1)
+grep -qx "NAMES=fail2ban, firewalld" <<<"$out" && ok "C7 the scan records the names" || bad "C7 names: '$out'"
+grep -qE '^│  NAME +RUNNING +STARTS AT BOOT' <<<"$out" && grep -qE '^│  fail2ban +yes +no ' <<<"$out" && grep -qE '^│  firewalld +no +yes ' <<<"$out" \
+    && ok "C7b running and starts at boot are two columns" || bad "C7b columns: $out"
 usage=$(awk '/^nftban_health_cmd_conflicts\(\)/{p=1} p{print} p&&/return 0/{exit}' "$L/cli/cmd_health_analysis.sh")
-has "$usage" "fail2ban, ufw, firewalld, CSF, iptables service" && ! has "$usage" 'Remove detected conflicts"' \
-    && ok "C8 'health conflicts --help' names what --fix disables" || bad "C8 usage"
-help=$(awk '/^    conflicts \[--fix\]/{p=1} p{print; if (++n==3) exit}' "$L/cli/cmd_health.sh")
-has "$help" "disables" && has "$help" "fail2ban" && ok "C9 'health --help' names what --fix disables" || bad "C9 help: $help"
+has "$usage" "NFTBan never stops, disables, masks or removes them" && has "$usage" "Remove empty left-over nftables tables" && ! has "$usage" "and disable it" \
+    && ok "C8 'health conflicts --help' says that nothing is disabled" || bad "C8 usage"
+help=$(awk '/^    conflicts \[--fix\]/{p=1} p{print; if (++n==4) exit}' "$L/cli/cmd_health.sh")
+has "$help" "fail2ban" && ! has "$help" "disables" && ok "C9 'health --help' does not say that --fix disables fail2ban" || bad "C9 help: $help"
 
-n=$(grep -c 'Run: nftban health conflicts --fix' "$L/cron/maintenance.sh")
-m=$(grep -c 'conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service' "$L/cron/maintenance.sh")
-[[ "$n" -eq 2 && "$m" -eq 2 ]] && ok "C10 the drift alert (log and mail) names what --fix disables" || bad "C10 $m of $n lines"
+n=$(grep -c 'Please resolve the conflict manually (NFTBan never changes another firewall)' "$L/cron/maintenance.sh")
+[[ "$n" -eq 2 ]] && ! grep -q 'conflicts --fix' "$L/cron/maintenance.sh" && ok "C10 the drift alert (log and mail) sends the reader to the manual way" || bad "C10 $n lines"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

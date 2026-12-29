@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-21"
-# meta:description="v1.241 BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE. nftban_health_fix_permissions ran 'find /run/nftban -maxdepth 1 -type f ! -name nftband.sock -exec chown nftban:nftban', which re-owned the root-written boot-content.state; the validator then reported VAL-BOOT-002 and every upgrade/rebuild ended FAILED_REBUILD until a reboot. H1-H3 (static, real core/nftban_health_fixes.sh): no blanket find/chown over /run/nftban; the re-own list is exactly the five files a User=nftban service writes in place; the block calls the boot-content repair. R1-R6 (real lib/boot_projection.sh nftban_boot_content_state_repair in a sandbox dir): absent file = nothing created; a trusted-owner file is left byte-identical; an untrusted-owner file and a symlink are replaced by an outcome=content-failed record in the boot helper's key format (the validator then requires kernel evidence), the symlink target untouched, no temp file left; a replace that cannot happen returns 1, says why and keeps the old entry. Hermetic: no root, no /run, no firewall change."
+# meta:description="v1.241 BUG-HEALTH-FIX-CHOWNS-ROOT-BOOT-CONTENT-STATE. nftban_health_fix_permissions ran 'find /run/nftban -maxdepth 1 -type f ! -name nftband.sock -exec chown nftban:nftban', which re-owned the root-written boot-content.state; the validator then reported VAL-BOOT-002 and every upgrade/rebuild ended FAILED_REBUILD until a reboot. H1-H3 (static, real core/nftban_health_fixes.sh): no blanket find/chown over /run/nftban; the re-own list is exactly the files that a User=nftban service writes in place (v1.242: two); the block calls the boot-content repair. R1-R6 (real lib/boot_projection.sh nftban_boot_content_state_repair in a sandbox dir): absent file = nothing created; a trusted-owner file is left byte-identical; an untrusted-owner file and a symlink are replaced by an outcome=content-failed record in the boot helper's key format (the validator then requires kernel evidence), the symlink target untouched, no temp file left; a replace that cannot happen returns 1, says why and keeps the old entry. Hermetic: no root, no /run, no firewall change."
 #
 # meta:input="sandbox state dir"
 # meta:output="PASS/FAIL lines; exit 0 on all-pass"
@@ -57,13 +57,14 @@ if ! grep -qE 'find[[:space:]]+/run/nftban' <<<"$code" && ! grep -qE -- '-exec[[
 else no "H1 a blanket find/chown over /run/nftban is still there"; fi
 
 list=$(grep -E '^[[:space:]]*for _rf in ' <<<"$code" | sed -E 's/^[[:space:]]*for _rf in //; s/;[[:space:]]*do[[:space:]]*$//')
-want="queue.lock botscan-processor.lock suricata_fallback_requested .sync_last .sync_last.pending"
+# v1.242: .sync_last(.pending) are replaced by rename now, suricata_fallback_requested had no reader.
+want="queue.lock botscan-processor.lock"
 if [[ "$list" == "$want" ]] && grep -qF 'chown -h nftban:nftban "/run/nftban/$_rf"' <<<"$code" \
    && grep -qF '[[ -f "/run/nftban/$_rf" && ! -L "/run/nftban/$_rf" ]]' <<<"$code"; then
-    ok "H2 re-own list is exactly the five nftban in-place files, regular files only, chown -h"
+    ok "H2 re-own list is exactly the two nftban in-place files, regular files only, chown -h"
 else no "H2 re-own list/guard: '$list'"; fi
 # every chown in the block: the directory, the listed names, the socket (root:nftban). Nothing else.
-others=$(grep -oE 'chown[^;|]*' <<<"$code" | grep -vE 'chown nftban:nftban /run/nftban |chown -h nftban:nftban "/run/nftban/\$_rf"|chown root:nftban /run/nftban/nftband.sock')
+others=$(grep -oE 'chown[^;|]*' <<<"$code" | grep -vE 'chown nftban:nftban /run/nftban |chown -h nftban:nftban "/run/nftban/\$_rf"|chown -h root:nftban /run/nftban/nftband.sock')
 for n in boot-content.state boot-bypass.state nftband.pid set_counts.json; do
     grep -qF "$n" <<<"$code" && others+=" names:$n"
 done

@@ -231,8 +231,29 @@ nftban_cmd_config_overrides() {
 
 nftban_cmd_config_set() {
     # Set a configuration value
+    # KEY=VALUE, or for a password, key, token or secret: KEY --value-file FILE, KEY -
     local module="$1"
     local key_value="$2"
+
+    # shellcheck source=/dev/null
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" || return 1
+    if [[ "$key_value" != *=* ]]; then
+        local src="" value
+        case "${3:-}" in
+            -)              src="-" ;;
+            --value-file)   src="${4:-}" ;;
+            --value-file=*) src="${3#*=}" ;;
+        esac
+        if [[ -z "$src" ]]; then
+            echo "ERROR: Use KEY=VALUE, KEY --value-file FILE, or KEY - (hidden prompt or standard input)" >&2
+            return 1
+        fi
+        nftban_secret_read value "$src" "$key_value" || return 1
+        key_value="$key_value=$value"
+    elif [[ -n "${key_value#*=}" ]] && _nftban_config_value_is_secret "${key_value%%=*}"; then
+        nftban_secret_argv_warn "config set ${key_value%%=*}=VALUE" \
+            "nftban config set $module ${key_value%%=*} - (hidden prompt or standard input), or --value-file FILE"
+    fi
 
     nftban_config_set "$module" "$key_value" || return $?
     _config_login_mode_apply_hint "${key_value%%=*}"
@@ -457,22 +478,11 @@ _config_get_checksum() {
     if [[ -f "$file" ]]; then sha256sum "$file" 2>/dev/null | cut -d' ' -f1; else echo "missing"; fi
 }
 
-# _config_track_put <name> <value> — write one cache entry in _CONFIG_TRACK_DIR.
-# v1.241 FS-RUN-ROOT (e): the directory is under /run/nftban, which the nftban service account
-# owns, and this runs as root. The former fixed `<name>.tmp` was opened by name (`>` follows a
-# planted symlink and truncates its target). Now: a random temp created with O_EXCL (noclobber)
-# and written through that one open, then renamed over the entry (rename never follows a link).
-# Same pattern as the #1754 PID-file fix (_nftban_health_fix_stale_pid_file).
-# Names are relative: _config_save_loaded calls this from inside the verified directory, so a
-# later swap of the directory's NAME does not redirect the writes.
-_config_track_put() {
-    local tmp=".${1}.$$.${RANDOM}${RANDOM}"
-    if ( set -C; umask 022; printf '%s\n' "$2" > "./$tmp" ) 2>/dev/null && mv -f -- "./$tmp" "./$1" 2>/dev/null; then
-        return 0
-    fi
-    rm -f -- "./$tmp" 2>/dev/null
-    return 1
-}
+# _config_track_put <name> <value> — write one cache entry in _CONFIG_TRACK_DIR (nftban_put_line,
+# lib/nft_writers.sh). The directory is under /run/nftban, which the nftban service account owns, and
+# this runs as root (v1.241 FS-RUN-ROOT). Names are relative: _config_save_loaded calls this from inside
+# the verified directory, so a later swap of the directory's NAME does not redirect the writes.
+_config_track_put() { nftban_put_line "./$1" "$2"; }
 
 _config_save_loaded() {
     # Save checksums of currently loaded config (called after reload)
@@ -954,7 +964,15 @@ nftban_cmd_config() {
                 echo ""
                 echo "Usage:"
                 echo "    nftban config set <module> KEY=VALUE  Set override KEY to VALUE for module"
+                echo "    nftban config set <module> KEY -      Ask for the value (hidden), or read standard input"
+                echo "    nftban config set <module> KEY --value-file FILE"
+                echo "                                          Read the value from FILE"
+                echo "  For a password, key, token or secret use one of the last two forms."
                 echo "    nftban config set --help              Show this help text"
+                echo ""
+                echo "  The value is stored as plain text and read back unchanged. A value that"
+                echo "  cannot be stored like that (for example with a line break, or with quotation"
+                echo "  marks around it) is refused, and the file stays as it was."
                 return 0
             fi
             if [[ -z "${1:-}" ]] || [[ -z "${2:-}" ]]; then

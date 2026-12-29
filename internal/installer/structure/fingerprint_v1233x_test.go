@@ -218,8 +218,8 @@ func TestFingerprint_RefusesRatherThanGuesses(t *testing.T) {
 // metadata that a reader could ignore: two schemas can never collide on one input.
 func TestFingerprint_SchemaIsBoundIntoTheDigest(t *testing.T) {
 	r := mustFP(t, fixtureRuleset)
-	if r.Schema != SchemaV1 {
-		t.Fatalf("schema = %q, want %q", r.Schema, SchemaV1)
+	if r.Schema != SchemaV2 {
+		t.Fatalf("schema = %q, want %q", r.Schema, SchemaV2)
 	}
 	if !strings.HasPrefix(r.Digest, "sha256:") {
 		t.Errorf("digest %q is not self-describing about its hash function", r.Digest)

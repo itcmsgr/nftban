@@ -55,6 +55,10 @@ umask 027
 # shellcheck source=/dev/null
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh"
 _MAINT_PROBE_UNREADABLE=0
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh" || true
+# Without it (an update that is only half unpacked) the work goes on; only the log lines are missing.
+declare -F nftban_log_append >/dev/null || nftban_log_append() { cat >/dev/null; }
 
 # =============================================================================
 # CONFIGURATION
@@ -86,7 +90,7 @@ log() {
     local msg
     msg="[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $*"
     echo "$msg"
-    echo "$msg" | sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' >> "$LOGFILE"
+    nftban_log_line "$LOGFILE" "$(sed -r 's/\x1B\[[0-9;]*[A-Za-z]//g' <<<"$msg")" || true
 }
 
 # v1.193.0 PR-B (table-absent maintenance-log noise): a single 'no-table' sample
@@ -103,12 +107,17 @@ log() {
 # instead of a direct root mailer (which silently failed on daemonless/minimal hosts and
 # hardcoded the root recipient). INFO-severity operational notice; recipient terminates at
 # NFTBAN_MAIL_RECIPIENT. No direct transport, no hardcoded recipient.
-_maint_ipchange_alert() {
-    local family="$1" ip="$2"
+_maint_mail_ready() {   # v1.242: this script reads only nftban.conf; load the mail library and its settings
     if ! declare -F nftban_mail_alert >/dev/null 2>&1 && [[ -f "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" ]]; then
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_mail.sh" 2>/dev/null || true
     fi
+    declare -F nftban_mail_load_config >/dev/null 2>&1 && nftban_mail_load_config
+    return 0
+}
+_maint_ipchange_alert() {
+    local family="$1" ip="$2"
+    _maint_mail_ready
     if ! declare -F nftban_mail_alert >/dev/null 2>&1; then
         log "WARN" "central mail authority unavailable — ${family} change notice not sent (no direct fallback)"
         return 0
@@ -238,7 +247,7 @@ main() {
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     SSH_PORTS=()
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        mapfile -t SSH_PORTS < <(nftban_detect_ssh_ports 2>/dev/null || true)
+        mapfile -t SSH_PORTS < <(nftban_detect_ssh_ports || true)
     fi
     [[ ${#SSH_PORTS[@]} -eq 0 ]] && SSH_PORTS=(22)
     SSH_PORT="${SSH_PORTS[0]}"
@@ -361,7 +370,7 @@ EOF
             # add-before-delete; VERIFY both sets carry the new port; advance the
             # active-port state ONLY on verified kernel success.
             log "INFO" "Applying SSH-port change to firewall (verified)..."
-            local _kernel_applied=false
+            local _kernel_applied=false _old_port_note="was not removed"   # v1.242 (B1-100): what the mail says
             local _autofix_state
             _autofix_state=$(nftban_ssh_apply_state "${NFTBAN_TABLE_IPV4}" 2>/dev/null || echo no-table)
             if [[ "$_autofix_state" == "ready" ]]; then
@@ -385,11 +394,13 @@ EOF
                         if [[ "$_old_still_listener" -eq 0 && "$OLD_SSH_PORT" != "${_active_ssh_port:-}" ]]; then
                             log "INFO" "Removing stale old SSH port $OLD_SSH_PORT from firewall (both sets)..."
                             local _dset
+                            _old_port_note="removed"
                             for _dset in tcp_ports_in ssh_ports; do
-                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV4}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || true
-                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV6}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || true
+                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV4}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || _old_port_note="was not removed everywhere"
+                                nft_ipc_delete_element "${NFTBAN_TABLE_IPV6}" "$_dset" "$OLD_SSH_PORT" 2>/dev/null || _old_port_note="was not removed everywhere"
                             done
                         else
+                            _old_port_note="is still open"
                             log "INFO" "Keeping old SSH port $OLD_SSH_PORT (still a listener or active session)"
                         fi
                     fi
@@ -421,9 +432,10 @@ EOF
             # Send alert via NFTBan unified mail mechanism (ONLY ONCE)
             if [[ -f "${NFTBAN_CONFIG_DIR}/conf.d/mail.conf" ]]; then
                 local alert_msg="NFTBan Security Alert: SSH port changed to $SSH_PORT"
-                [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT removed"
+                [[ -n "$OLD_SSH_PORT" ]] && alert_msg+=", old port $OLD_SSH_PORT $_old_port_note"
                 alert_msg+=", auto-whitelisted on $(hostname) at $(date) (kernel applied=$_kernel_applied)"
-                nftban_mail_send "$alert_msg" 2>/dev/null || true
+                _maint_mail_ready
+                nftban_mail_send "$alert_msg" >/dev/null 2>&1 || log "WARN" "SSH port change: the mail notice was not sent"
             fi
         fi
     else
@@ -571,7 +583,7 @@ EOF
         _wl_tmp="${NFTBAN_CONFIG_DIR}/whitelist.d/.00-system.conf.tmp.$$"
         cat > "$_wl_tmp" <<EOF
 # NFTBan System IP Whitelist (Auto-Generated)
-# This file contains server IPs and SSH client IPs for lockout prevention
+# This file contains server IPs for lockout prevention
 # DO NOT EDIT - Automatically managed by maintenance script
 # Generated: $(date)
 
@@ -589,18 +601,18 @@ EOF
             log "INFO" "Added server IPv6 to whitelist: $ip"
         done || true
 
-        # Add SSH client IP if available
-        if [[ -n "${SSH_CLIENT:-}" ]]; then
-            SSH_IP="${SSH_CLIENT%% *}"
-            echo "$SSH_IP  # SSH client IP (auto-detected)" >> "$_wl_tmp"
-            log "INFO" "Added SSH client IP to whitelist: $SSH_IP"
-        fi
-
         # Atomic: set permissions on temp file, then move into place
         chmod 640 "$_wl_tmp"
         chown root:nftban "$_wl_tmp" 2>/dev/null || true
         mv -f "$_wl_tmp" "${NFTBAN_CONFIG_DIR}/whitelist.d/00-system.conf"
-        log "INFO" "System whitelist created with all server and client IPs"
+        log "INFO" "System whitelist created with all server IPs"
+
+        # v1.242: run by hand over SSH, the administrator's address is kept for 30 minutes (session
+        # whitelist), not as a permanent line. The timer has no SSH session: nothing is added.
+        local _wl_admin
+        # shellcheck source=/dev/null
+        _wl_admin="$( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_firewall.sh" >/dev/null 2>&1; set +e
+            _whitelist_session_protect_admin nftban-maintenance --no-reload 2>&1 )" && log "INFO" "${_wl_admin#"${_wl_admin%%[![:space:]]*}"}"
 
         # Reload firewall to apply whitelist
         if nftban firewall reload >/dev/null 2>&1; then
@@ -802,7 +814,8 @@ EOF
     log "INFO" "[4/10] Running auto-heal..."
 
     if [[ -f "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" ]]; then
-        if "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" >> "$LOGFILE" 2>&1; then
+        # pipefail: the result is that of autoheal
+        if "${NFTBAN_LIB_DIR}/helpers/autoheal.sh" 2>&1 | nftban_log_append "$LOGFILE"; then
             log "INFO" "Auto-heal: OK"
         else
             log "WARN" "Auto-heal reported issues (check log)"
@@ -943,46 +956,24 @@ EOF
 
                 case "$drift_policy" in
                     auto)
-                        log "INFO" "DRIFT_POLICY=auto - Auto-disabling conflicts..."
-                        # Use existing removal functions
-                        for conflict in "${NFTBAN_FIREWALL_CONFLICTS[@]}"; do
-                            case "$conflict" in
-                                *CSF*|*LFD*)
-                                    # v1.241 row 1248 (owner 2026-12-20): never on a control-panel
-                                    # host (or when the panel cannot be read): CSF goes only through
-                                    # the reversible, panel-aware `nftban firewall takeover`.
-                                    local _drift_panel="unknown"
-                                    declare -f nftban_detect_panel >/dev/null 2>&1 && _drift_panel="$(nftban_detect_panel 2>/dev/null)"
-                                    if [[ "$_drift_panel" == none ]]; then
-                                        declare -f nftban_remove_csf >/dev/null 2>&1 && nftban_remove_csf 2>/dev/null || true
-                                    else
-                                        log "WARN" "CSF not auto-disabled (control panel: ${_drift_panel:-unknown}). Run: nftban firewall takeover --panel-auto-takeover"
-                                    fi
-                                    ;;
-                                *UFW*)
-                                    declare -f nftban_remove_ufw >/dev/null 2>&1 && nftban_remove_ufw 2>/dev/null || true
-                                    ;;
-                                *firewalld*|*FIREWALLD*)
-                                    declare -f nftban_remove_firewalld >/dev/null 2>&1 && nftban_remove_firewalld 2>/dev/null || true
-                                    ;;
-                                *fail2ban*|*FAIL2BAN*)
-                                    declare -f nftban_remove_fail2ban >/dev/null 2>&1 && nftban_remove_fail2ban 2>/dev/null || true
-                                    ;;
-                            esac
-                        done
-                        log "INFO" "Conflicts auto-disabled"
+                        # v1.242 (owner 2026-12-29): auto changes no other program, fail2ban included.
+                        log "WARN" "DRIFT_POLICY=auto - nothing was changed: NFTBan never changes another firewall or fail2ban. Please resolve the conflict manually. Details: nftban health conflicts"
                         ;;
                     alert)
                         log "WARN" "DRIFT_POLICY=alert - Admin action required!"
-                        log "WARN" "Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)"
+                        log "WARN" "Please resolve the conflict manually (NFTBan never changes another firewall). Details: nftban health conflicts"
                         # Send alert if mail configured
                         if declare -f nftban_mail_send >/dev/null 2>&1; then
-                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Run: nftban health conflicts --fix (backs up, then disables the running ones: fail2ban, ufw, firewalld, CSF, iptables service; asks first)" 2>/dev/null || true
+                            nftban_mail_send "NFTBan DRIFT ALERT: Firewall conflicts detected on $(hostname). Please resolve the conflict manually (NFTBan never changes another firewall). Details: nftban health conflicts" 2>/dev/null || true
                         fi
                         ;;
                     quarantine)
-                        log "CRITICAL" "DRIFT_POLICY=quarantine - Stopping NFTBan to prevent firewall fight!"
-                        systemctl stop nftban 2>/dev/null || true
+                        # The result is reported as it is: without nftban.service nothing stops.
+                        if systemctl stop nftban 2>/dev/null; then
+                            log "CRITICAL" "DRIFT_POLICY=quarantine - nftban.service was stopped. The other firewall was not changed"
+                        else
+                            log "CRITICAL" "DRIFT_POLICY=quarantine - NFTBan was NOT stopped (systemctl stop nftban failed). NFTBan and the other firewall both stay active. Details: nftban health conflicts"
+                        fi
                         ;;
                     *)
                         log "INFO" "DRIFT_POLICY=$drift_policy - No action taken"

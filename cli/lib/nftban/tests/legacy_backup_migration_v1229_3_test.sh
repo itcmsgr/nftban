@@ -204,15 +204,15 @@ fi
 # Independent witnesses (the module's self-reported fields are never the only proof):
 #   * lock acquisitions are counted by a flock(1) wrapper, and a held lock is used
 #     as a behavioural witness (a run that touched it would block and refuse);
-#   * classification work is counted by wrapping _lbm_classify.
+#   * classification work is counted by wrapping _lbm_classify_into.
 mk_old93(){ mkdir -p "$BK/rebuild_$1"; for f in ruleset.json ruleset.nft sets validator_state; do : > "$BK/rebuild_$1/$f"; done; }
 # bash regex, no pipe: `producer | head -1` under pipefail is the SIGPIPE shape the EPIPE gate forbids
 field(){ local _re="(^|[[:space:]])$1=([^[:space:]]*)"; [[ "$2" =~ $_re ]] && printf '%s\n' "${BASH_REMATCH[2]}"; }
 FLOCK_CALLS="$TMP/flock.calls"; FLOCK_SENTINEL=""
 flock(){ echo x >> "$FLOCK_CALLS"; [[ -n "$FLOCK_SENTINEL" ]] && : > "$FLOCK_SENTINEL"; "$FLOCK_BIN" "$@"; }
-eval "$(declare -f _lbm_classify | sed '1s/_lbm_classify/_lbm_classify_real/')"
+eval "$(declare -f _lbm_classify_into | sed '1s/_lbm_classify_into/_lbm_classify_real/')"
 CLASSIFY_CALLS="$TMP/classify.calls"
-_lbm_classify(){ echo x >> "$CLASSIFY_CALLS"; _lbm_classify_real "$@"; }
+_lbm_classify_into(){ echo x >> "$CLASSIFY_CALLS"; _lbm_classify_real "$@"; }
 counts_reset(){ : > "$FLOCK_CALLS"; : > "$CLASSIFY_CALLS"; }
 n_flock(){ wc -l < "$FLOCK_CALLS"; }
 n_classify(){ wc -l < "$CLASSIFY_CALLS"; }
@@ -433,6 +433,21 @@ if (( c == 3 && c2 == 1 )); then
 else
     fail "M8 floor inversion did not change the candidate set (floor may be inert): c=$c c2=$c2"
 fi
+
+# --- v1.242 · the scan starts no process per directory ---------------------------
+# srv3 has 39,898 directories; at five or more processes each, a cache miss took 14 minutes.
+# The helper programs are counted, not the clock.
+reset_bk; for t in $(seq -w 1 300); do mkdir -p "$BK/rebuild_20260401_000$t"; done
+mk_legacy 20260815_000001; mk_legacy 20260815_000002; mk_new 20260920_000001 ACTIVE
+FORKS="$TMP/forks"; : > "$FORKS"
+for tool in basename dirname grep sed head; do
+    eval "$tool() { echo $tool >> \"\$FORKS\"; command $tool \"\$@\"; }"
+done
+for d in "$BK"/rebuild_*; do _lbm_classify_into "$d"; done
+unset -f basename dirname grep sed head
+n=$(wc -l < "$FORKS")
+if [[ $n -eq 0 ]]; then pass "SCAN: 303 directories classified without a helper process"
+else fail "SCAN: 303 directories needed $n helper processes"; fi
 
 echo
 if [[ $FAIL -eq 0 ]]; then echo "RESULT: PASS"; exit 0; fi

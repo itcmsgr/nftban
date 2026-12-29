@@ -47,7 +47,7 @@ func (r *timeoutRecorder) RunTimeout(d time.Duration, name string, args ...strin
 
 func TestEnableLoginTimeoutCoversRestartAndConfirmation(t *testing.T) {
 	rec := &timeoutRecorder{MockExecutor: executor.NewMockExecutor()}
-	EnableLogin(rec, nolog())
+	EnableLogin(rec, "install", nolog())
 	if rec.defaultRun {
 		t.Fatal("EnableLogin used the executor default timeout (30 s): killed during the nftband restart + confirmation")
 	}

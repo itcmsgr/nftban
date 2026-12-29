@@ -210,15 +210,8 @@ run() {
             if [[ "$v $t" == "delete table" ]]; then rm -f "$FIX/t.$f.$n"; fi
             return 0
         }
-        _nftban_conflicts_backup() {
-            if [[ -f "$FIX/backup.fail" ]]; then echo "backup refused (test)" >&2; return 1; fi
-            echo "BACKUP $*" >> "$FIX/rec"; return 0
-        }
-        nftban_remove_fail2ban() {
-            echo "DISABLE fail2ban" >> "$FIX/rec"
-            sed -i "s/\bfail2ban\b//" "$FIX/active"
-            return 0
-        }
+        nftban_fw_conflicts() { if grep -qw fail2ban "$FIX/active"; then echo "fail2ban|running+boot|fail2ban"; fi; }
+        nftban_fw_conflict_guide() { echo "GUIDE $1"; }
         rc=0
         nftban_health_cmd_conflicts "$@" || rc=$?
         echo "RC=$rc"

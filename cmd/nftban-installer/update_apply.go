@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/constants"
+	"github.com/itcmsgr/nftban/internal/installer/authority"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/state"
@@ -155,6 +156,26 @@ func runUpdateApply(_ context.Context, exec executor.Executor, sf *state.StateFi
 		log.Info("update apply: already up-to-date (current == target == %s) — rebuild will no-op", current)
 	}
 
+	// v1.235 row 486 (owner U1 / R-DEC): while NFTBan is disabled (stored choice) or
+	// the per-boot emergency bypass is active, an update apply must not load rules.
+	// The rebuild is NOT executed, and the record says exactly that (REBUILD_NOT_EXECUTED
+	// with the reason) instead of claiming an applied or failed rebuild.
+	// v1.242: decided BEFORE the preflight. That demands loaded NFTBan rules and a running daemon, so on
+	// an inactive installation it recorded FAILED_NO_FIREWALL. An installation that is inactive beside
+	// another program is complete: its record stays.
+	resolveLifecycleMode(exec, &globalPhaseData, log)
+	if globalPhaseData.nftbanDisabled && !globalPhaseData.bypassActive && !globalPhaseData.switchInvalid &&
+		sf.State == state.StateCommitted && sf.Authority == string(authority.Abort) {
+		log.Result("[NFTBan] NFTBan is installed, but NOT ACTIVE. No firewall rule was changed. What to do: nftban health conflicts")
+		return sf.State.ExitCode()
+	}
+	if globalPhaseData.enforcementSkipped() {
+		reason := globalPhaseData.skipReason()
+		log.Warn("update apply: rebuild NOT executed — %s", reason)
+		_ = sf.Transition(state.StateRebuildNotExecuted, state.PhaseSwitch, reason)
+		return sf.State.ExitCode()
+	}
+
 	meta.beginPhase("Preflight")
 	log.Phase("Preflight")
 	pre := update.Preflight(exec, log, origin)
@@ -179,18 +200,6 @@ func runUpdateApply(_ context.Context, exec executor.Executor, sf *state.StateFi
 		_ = sf.Transition(st, state.PhasePrepare,
 			"update preflight failed before rebuild")
 		return st.ExitCode()
-	}
-
-	// v1.235 row 486 (owner U1 / R-DEC): while NFTBan is disabled (stored choice) or
-	// the per-boot emergency bypass is active, an update apply must not load rules.
-	// The rebuild is NOT executed, and the record says exactly that (REBUILD_NOT_EXECUTED
-	// with the reason) instead of claiming an applied or failed rebuild.
-	resolveLifecycleMode(exec, &globalPhaseData, log)
-	if globalPhaseData.enforcementSkipped() {
-		reason := globalPhaseData.skipReason()
-		log.Warn("update apply: rebuild NOT executed — %s", reason)
-		_ = sf.Transition(state.StateRebuildNotExecuted, state.PhaseSwitch, reason)
-		return sf.State.ExitCode()
 	}
 
 	// 2. Canonical rebuild entrypoint — the ONLY mutation path.
@@ -256,8 +265,11 @@ func runUpdateApply(_ context.Context, exec executor.Executor, sf *state.StateFi
 			return state.StateRebuildNotExecuted.ExitCode()
 		}
 		log.Error("update apply: rebuild EXECUTED but published no usable result contract (exit=%d): %v", rebuildRes.ExitCode, once.ReadErr)
-		_ = sf.Transition(state.StateFailedRebuild, state.PhaseSwitch,
-			fmt.Sprintf("rebuild produced no usable result contract during update apply (exit %d); execution WAS established by the witness", rebuildRes.ExitCode))
+		why := fmt.Sprintf("rebuild produced no usable result contract during update apply (exit %d); execution WAS established by the witness", rebuildRes.ExitCode)
+		if many := switchop.TooManyEntries(once.Stderr); many != "" {
+			why = fmt.Sprintf("rebuild refused during update apply (exit %d): %s", rebuildRes.ExitCode, many)
+		}
+		_ = sf.Transition(state.StateFailedRebuild, state.PhaseSwitch, why)
 		fmt.Fprintf(os.Stderr, "update apply: rebuild failed (exit %d)\n", rebuildRes.ExitCode)
 		return state.StateFailedRebuild.ExitCode()
 	}

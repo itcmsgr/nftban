@@ -107,6 +107,16 @@ rm -f "$FTH_STATE_FILE"; set_healthy; FTH_FLOOR_4=N
 r=$(fth_eval_health); [[ "$(code_of "$r")" == "$HEALTH_CRITICAL" ]] && ok "eval=CRITICAL on floor breach" || bad "floor eval not CRITICAL: $r"
 echo "$(reason_of "$r")" | grep -qi 'floor' && ok "reason mentions floor" || bad "no floor reason: $(reason_of "$r")"
 
+echo "=== T6b: v1.242 an activation that was undone: switched off, nothing loaded => no harm recorded ==="
+undone() { # SWITCH
+    rm -f "$FTH_STATE_FILE"; set_healthy; FTH_FLOOR_4=N; FTH_FLOOR_6=N; FTH_TABLE_PRESENT=N; FTH_COMMITTED=N
+    ( FTH_SKIP_GATHER=0; FTH_NFT=false; _fth_gather() { :; }; SW="$1"; nftban_master_switch_state() { echo "$SW"; }
+      fth_record_transition reload 100 )
+    _fth_json_get floor_breach_count 0
+}
+[[ "$(undone off)" == 0 ]] && ok "switched off: floor counter stays 0" || bad "switched off: a breach was recorded"
+[[ "$(undone on)" -ge 1 ]] && ok "switched on: the same state is a breach" || bad "switched on: no breach recorded"
+
 echo "=== T7: table absent while COMMITTED => CRITICAL + non_atomic bumped at record ==="
 rm -f "$FTH_STATE_FILE"; set_healthy; FTH_TABLE_PRESENT=N; FTH_COMMITTED=Y; FTH_IN_RECOVERY=N
 fth_record_transition rebuild 800

@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="FS-NOFOLLOW-001 shell engine (the v1.241 writer-inventory resolver). Finds every shell write site in product code (redirections, exec fd, tee, touch, cp/mv/install/ln destination, sed -i, chown/chmod including find -exec, flock, truncate, dd of=, nftban_atomic_write/append) with quote/arith/[[ ]]/heredoc-aware lexing, and resolves the target path across files: balanced ${...} with defaults, dirname/basename forms, same-function > file > repo-global definitions, function positional arguments at every call site in every file (\"$@\" forwarding included), $(func) echo results, mktemp dir/template, for-loop lists. Directories come from build/fhs-spec.yaml: a directory whose owner is not root or whose mode is group/world-writable is NFTBAN-controlled. Output TSV: R (resolved into an NFTBAN-controlled directory) file line kind target dir via code | O (resolved elsewhere) | U (unresolved) file line kind expr reason prefix via code. Read-only; invoked by check-artifact-class-authority.sh --fs-nofollow."
+# meta:description="FS-NOFOLLOW-001 shell engine (the v1.241 writer-inventory resolver). Finds every shell write site in product code (redirections, exec fd, tee, touch, cp/mv/install/ln destination, sed -i, chown/chmod including find -exec and --reference, setfacl, flock, truncate, dd of=, nftban_atomic_write/append) with quote/arith/[[ ]]/heredoc-aware lexing, and resolves the target path across files: balanced ${...} with defaults, dirname/basename forms, same-function > file > repo-global definitions, function positional arguments at every call site in every file (\"$@\" forwarding included), $(func) echo results, mktemp dir/template, for-loop lists. Directories come from build/fhs-spec.yaml: a directory whose owner is not root or whose mode is group/world-writable is NFTBAN-controlled. Output TSV: R (resolved into an NFTBAN-controlled directory) file line kind target dir via code | O (resolved elsewhere) | U (unresolved) file line kind expr reason prefix via code. Read-only; invoked by check-artifact-class-authority.sh --fs-nofollow."
 # meta:inventory.files="build/fhs-spec.yaml"
 # meta:inventory.binaries="python3"
 # meta:inventory.env_vars=""
@@ -105,8 +105,8 @@ def word(line,i):
     return line[i:j],j
 REDIR=re.compile(r'(?:(?<=[\s;&|(){}])|^)(?:[0-9]+|&)?(>>|>\|?|<>)(?!&|\()')
 EXECFD=re.compile(r'\bexec\s+(?:\{\w+\}|[0-9]+)\s*(?:[<]?>>?|<>)')
-CMDS=[("tee","tee"),("touch","touch"),("cp","cp/mv/install/ln dest"),("mv","cp/mv/install/ln dest"),("install","cp/mv/install/ln dest"),("ln","cp/mv/install/ln dest"),("sed","sed -i"),("chown","chown (follows)"),("chmod","chmod (follows)"),("flock","flock (O_CREAT)"),("truncate","truncate"),("dd","dd of="),("nftban_atomic_write","nftban_atomic_write"),("nftban_atomic_append","nftban_atomic_append")]
-CMDRX=re.compile(r'(?:(?<=[\s;&|(`{!])|^)(tee|touch|cp|mv|install|ln|sed|chown|chmod|flock|truncate|dd|nftban_atomic_write|nftban_atomic_append)(?=\s)')
+CMDS=[("tee","tee"),("touch","touch"),("cp","cp/mv/install/ln dest"),("mv","cp/mv/install/ln dest"),("install","cp/mv/install/ln dest"),("ln","cp/mv/install/ln dest"),("sed","sed -i"),("chown","chown (follows)"),("chmod","chmod (follows)"),("setfacl","setfacl (follows)"),("flock","flock (O_CREAT)"),("truncate","truncate"),("dd","dd of="),("nftban_atomic_write","nftban_atomic_write"),("nftban_atomic_append","nftban_atomic_append")]
+CMDRX=re.compile(r'(?:(?<=[\s;&|(`{!])|^)(tee|touch|cp|mv|install|ln|sed|chown|chmod|setfacl|flock|truncate|dd|nftban_atomic_write|nftban_atomic_append)(?=\s)')
 def split_cmd(line,start,m):
     """words of the simple command beginning at start, until an unmasked ; | & or ) """
     words=[]; i=start; n=len(line)
@@ -139,7 +139,7 @@ def write_sites(line,m=None):
         if not m[r.start()]: continue
         cmd=r.group(1); kind=dict(CMDS)[cmd]
         words=split_cmd(line,r.end(),m)
-        OPTVAL={"install":"ogmtS","cp":"t","mv":"tS","ln":"t","touch":"dtr","sed":"ef","flock":"wEc","truncate":"sr","chown":"","chmod":"","tee":""}
+        OPTVAL={"install":"ogmtS","cp":"t","mv":"tS","ln":"t","touch":"dtr","sed":"ef","flock":"wEc","truncate":"sr","chown":"","chmod":"","tee":"","setfacl":"mxMX"}
         args=[]; opts=[]; pos=[]; k=0
         while k<len(words):
             w=words[k]
@@ -158,13 +158,19 @@ def write_sites(line,m=None):
             continue
         if cmd in ("chown","chmod"):
             if cmd=="chown" and "-h" in opts: continue
-            for w in pos[1:]:
+            # --reference=FILE takes the place of the owner or the mode (v1.242)
+            ref=[o for o in opts if o.startswith("--reference")]
+            tg=pos[1:] if not ref or "--reference" in ref else pos
+            for w in tg:
                 if w=="{}":
                     fm=re.search(r'\bfind\s+("[^"]+"|\S+)',line[:r.start()])
                     if fm: yield ("find -exec "+cmd, fm.group(1).rstrip("/")+"/<found>")
                     continue
                 if w in ("+",";","\\;"): continue
                 yield (kind,w)
+            continue
+        if cmd=="setfacl":
+            for w in pos: yield (kind,w)
             continue
         if cmd=="dd":
             for w in args:
@@ -195,8 +201,9 @@ def write_sites(line,m=None):
 # ---------------------------------------------------------------- repo scan
 files={}
 for dp,dn,fn in os.walk("."):
+    dn.sort()   # fixed order: the findings are compared with a baseline
     if "/.git" in dp or "/tests" in dp or "/testdata" in dp or "/fixtures" in dp or dp.startswith(SKIPDIR): continue
-    for f in fn:
+    for f in sorted(fn):
         p=os.path.join(dp,f)
         if f.endswith((".go",".md",".yaml",".yml",".json",".tsv",".txt",".conf",".service",".timer",".rules",".py",".nft",".tmpl",".j2",".html",".css",".js")): continue
         try:
@@ -205,6 +212,17 @@ for dp,dn,fn in os.walk("."):
         first=head.split(b"\n")[0]
         if not(f.endswith(".sh") or (head.startswith(b"#!") and (b"sh" in first)) or f in ("postinst","preinst","prerm","postrm")): continue
         files[p[2:]]=open(p,errors="replace").read().splitlines()
+# v1.242: the shell text of unit files (ExecStart=, ExecStartPre=, ...), at its own line number.
+for dp,dn,fn in os.walk("./install/systemd"):
+    dn.sort()
+    for f in sorted(fn):
+        if not f.endswith(".service"): continue
+        out=[]
+        for l in open(os.path.join(dp,f),errors="replace").read().splitlines():
+            mu=re.match(r'^Exec[A-Za-z]+=[-+!@:]*(.*)$',l)
+            mc=mu and re.search(r"\s-[a-z]*c\s+(['\"])(.*)\1\s*$",mu.group(1))
+            out.append((mc.group(2) if mc else mu.group(1)) if mu else "")
+        files[os.path.join(dp,f)[2:]]=out
 HEREDOC=re.compile(r'<<-?\s*([\'"]?)([A-Za-z_][\w]*)\1')
 ASSIGN=re.compile(r'(?:^|[\s;(])(?:local\s+|readonly\s+|export\s+|declare\s+(?:-\w+\s+)*|typeset\s+(?:-\w+\s+)*)?([A-Za-z_][A-Za-z0-9_]*)=(?=[^=])')
 FORL=re.compile(r'\bfor\s+([A-Za-z_]\w*)\s+in\s+(.*?)\s*(?:;\s*do\b|$)')
@@ -275,8 +293,9 @@ def defs_for(p,func,name,line):
     if top: return [top[0][2]]
     if d: return list(dict.fromkeys(x[2] for x in d))[:4]
     return None
-HELPER_IMPL="cli/lib/nftban/core/nftban_file_ops.sh"
-SAFE_WRITER_FNS=("nftban_atomic_write","nftban_atomic_append")
+# The safe writers, by the file that implements them (v1.242: the log functions of lib/log_append.sh).
+SAFE_WRITER_FNS={"cli/lib/nftban/core/nftban_file_ops.sh":("nftban_atomic_write","nftban_atomic_append"),
+                 "cli/lib/nftban/lib/log_append.sh":("nftban_log_line","nftban_log_append","nftban_log_tee")}
 CALLS={}
 def callsites(func):
     if func in CALLS: return CALLS[func]
@@ -439,7 +458,7 @@ def value(name,ctx,stack,depth):
         # into the caller's directory. Only the functions listed in SAFE_WRITER_FNS (each
         # with its own refusal tests in file_ops_nofollow_v1241_test.sh) stop here; any other
         # function, in that file or elsewhere, is resolved from its call sites as before.
-        if p==HELPER_IMPL and func in SAFE_WRITER_FNS: return [("$"+name,{"safe-writer argument $%s (classified at the caller's %s call)"%(name,func)},[])]
+        if func in SAFE_WRITER_FNS.get(p,()): return [("$"+name,{"safe-writer argument $%s (classified at the caller's %s call)"%(name,func)},[])]
         calls=callsites(func)
         if not calls:
             if dflt: return [(a,r|{"default only (no call site)"},v) for a,r,v in expand(dflt,ctx,st,depth+1)]
@@ -475,7 +494,7 @@ def value(name,ctx,stack,depth):
     if name in READVARS[p]: return [("$"+name,{"read from input"},[])]
     if name in GV:
         out=[]
-        for w in list(GV[name])[:4]:
+        for w in sorted(GV[name]):
             # global definition from another file: resolve in a neutral context
             out+=expand(w,(p,None,10**9),st,depth+1)
         return out

@@ -52,7 +52,7 @@ done
 cat > "$W/lib/bin/nftban-core" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  "feeds effective") echo '{"master":true,"state":"CONSISTENT","enforced":["spamhaus_drop","tor_exits"],"reasons":[],"texts":[]}' ;;
+  "feeds effective"*) echo '{"master":true,"state":"CONSISTENT","enforced":["spamhaus_drop","tor_exits"],"reasons":[],"texts":[]'"${CORE_STUB_KERNEL:-}"'}' ;;
   "feeds status --json") echo '{"attention":[]}' ;;
   *) exit 1 ;;
 esac
@@ -99,6 +99,18 @@ out=$(check deny)
 echo "=== C: kernel set populated ==="
 out=$(check full)
 [[ "$out" == "0|" ]] && ok "OK (0), no feed issue" || no "populated set" "$out"
+
+echo "=== D: v1.242 the set is not empty, but the stored feed entries are not in it ==="
+export CORE_STUB_KERNEL=',"kernel":{"v4":{"stored":15071,"loaded":0},"v6":{"stored":0,"loaded":0}}'
+out=$(check full)
+[[ "$out" == "3|"*"only 0 of 15071 stored IPv4 feed entries are in the kernel"*"Next: nftban sync"* ]] \
+  && ok "country ranges in the set do not hide missing feeds: CRITICAL (3)" || no "missing feeds hidden" "$out"
+export CORE_STUB_KERNEL=',"kernel":{"v4":{"stored":15071,"loaded":15071},"v6":{"stored":40,"loaded":0}}'
+out=$(check full)
+[[ "$out" == "3|"*"only 0 of 40 stored IPv6 feed entries"* ]] && ok "empty IPv6 feed set is seen" || no "IPv6" "$out"
+export CORE_STUB_KERNEL=',"kernel":{"v4":{"stored":15071,"loaded":15071},"v6":{"stored":40,"loaded":40}}'
+out=$(check full)
+[[ "$out" == "0|" ]] && ok "all entries present: OK (0)" || no "false alarm" "$out"
 
 echo ""
 echo "RESULTS: PASS=$PASS FAIL=$FAIL"

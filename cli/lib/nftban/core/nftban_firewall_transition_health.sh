@@ -291,6 +291,25 @@ _fth_compute_breaches() {
     FTH_REASON=$(IFS='; '; echo "${reasons[*]}")
 }
 
+# _fth_compact_reason <reason>: "reset <time>: <text> (prior: <reason before it>)" with ONE prior.
+# v1.242 (STATUS-JSON-ANOMALY-REASON-GROWS-WITH-EVERY-REBUILD): every reset put the whole old
+# text into the new one, so the value grew with each rebuild. Kept: the newest reset and the last
+# REAL reason; a prior that is only another reset says nothing and is dropped. At most 500
+# characters. _fth_write_json uses it for every write, so a value that has already grown becomes
+# small at the next rebuild.
+_fth_compact_reason() {
+    local r="${1:-}" m=" (prior: " inner rest n
+    if [[ "$r" == "reset "*"$m"* ]]; then
+        inner="${r##*"$m"}"
+        rest="${r//"$m"/}"; n=$(( (${#r} - ${#rest}) / ${#m} ))
+        while (( n > 0 )) && [[ "$inner" == *")" ]]; do inner="${inner%)}"; n=$((n - 1)); done
+        r="${r%%"$m"*}"
+        if [[ -n "$inner" && "$inner" != "reset "* ]]; then r="${r}${m}${inner})"; fi
+    fi
+    if (( ${#r} > 500 )); then r="${r:0:497}..."; fi
+    printf '%s' "$r"
+}
+
 # -----------------------------------------------------------------------------
 # Persist: atomic write of the state JSON.
 # -----------------------------------------------------------------------------
@@ -300,6 +319,7 @@ _fth_write_json() { # <svc> <floor> <tbl> <bl> <na> <atomic Y/N> <trigger> <dur_
     local dir; dir=$(dirname "$FTH_STATE_FILE")
     mkdir -p "$dir" 2>/dev/null || true
     local tmp="${FTH_STATE_FILE}.tmp.$$"
+    reason=$(_fth_compact_reason "$reason")
     # Escape reason for JSON (quotes/backslashes).
     local esc=${reason//\\/\\\\}; esc=${esc//\"/\\\"}
     printf '{\n  "schema": "fth-1",\n  "service_port_breach_count": %d,\n  "floor_breach_count": %d,\n  "table_absent_while_committed_count": %d,\n  "blacklist_empty_during_refresh_count": %d,\n  "non_atomic_rebuild_count": %d,\n  "last_rebuild_atomic": %s,\n  "last_trigger": "%s",\n  "last_duration_ms": %d,\n  "last_transition_anomaly_at": "%s",\n  "last_transition_anomaly_reason": "%s"\n}\n' \
@@ -319,6 +339,8 @@ fth_record_transition() {
     local trigger="${1:-rebuild}" dur="${2:-0}" atomic="${3:-Y}"
     [[ "$dur" =~ ^[0-9]+$ ]] || dur=0
     [[ "${FTH_SKIP_GATHER:-}" == "1" ]] || _fth_gather
+    # v1.242: switched off and nothing loaded (an activation that was undone): no harm to record.
+    if [[ "${FTH_SKIP_GATHER:-}" != "1" ]] && _fth_nothing_expected; then return 0; fi
     _fth_compute_breaches
 
     local svc floor tbl bl na
@@ -375,6 +397,17 @@ fth_note_blacklist_empty() {
 # never "missing". `nft list tables` succeeds with an empty answer when nothing is loaded.
 fth_kernel_readable() { "$FTH_NFT" list tables >/dev/null 2>&1; }
 
+# _fth_nothing_expected: NFTBan is switched off and none of its tables is loaded: installed, not
+# active (v1.242). Missing ports and rules are no harm then, and a rebuild would be refused.
+_fth_nothing_expected() {
+    [[ "${FTH_TABLE_PRESENT:-Y}" == N ]] || return 1
+    # One family alone is a damaged ruleset, not an inactive NFTBan.
+    if "$FTH_NFT" list table ip nftban >/dev/null 2>&1 || "$FTH_NFT" list table ip6 nftban >/dev/null 2>&1; then return 1; fi
+    declare -F nftban_master_switch_state >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || return 1
+    [[ "$(nftban_master_switch_state)" == off* ]]
+}
+
 fth_eval_health() {
     local svc floor tbl bl na
     svc=$(_fth_json_get service_port_breach_count 0); floor=$(_fth_json_get floor_breach_count 0)
@@ -387,7 +420,8 @@ fth_eval_health() {
         _fth_compute_breaches
     elif fth_kernel_readable; then
         _fth_gather
-        _fth_compute_breaches
+        if _fth_nothing_expected; then FTH_B_SVC=0; FTH_B_FLOOR=0; FTH_B_TABLE=0; FTH_REASON=""
+        else _fth_compute_breaches; fi
     else
         FTH_B_SVC=0; FTH_B_FLOOR=0; FTH_B_TABLE=0; FTH_REASON=""   # recorded counters only
     fi
@@ -417,7 +451,8 @@ fth_eval_health() {
 # cumulative harm counters ONLY after a fresh live probe proves there is NO
 # current breach (floor / service-port / table all clean). REFUSES (rc 2) if any
 # current breach remains — it must never mask a live condition. Preserves the
-# prior anomaly timestamp as audit history and records the reset reason.
+# prior anomaly timestamp as audit history and records the reset reason with the last real reason
+# before it (_fth_compact_reason).
 #
 # Touches ONLY the state JSON via the product writer (_fth_write_json) — NO nft
 # set/ban mutation, NO `firewall reset --force`, NO manual JSON edit, NO ban loss.

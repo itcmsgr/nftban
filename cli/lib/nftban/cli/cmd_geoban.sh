@@ -398,6 +398,19 @@ GEOBAN_ENABLED=\"false\""
 # STATS FUNCTION (for scripts/API)
 # =============================================================================
 
+# The countries in geoban.d: one line "ban|whitelist <CC> <file>" for each. The kind comes from the
+# file name the writer uses (50-ban-<CC>.conf / 40-whitelist-<CC>.conf, nftban_geoban_fetch_bash);
+# no writer produces a ^MODE= line (v1.240 BUG-GEOBAN-STATS-ALWAYS-ZERO). Used by stats and config.
+_nftban_geoban_country_files() {
+    local file name
+    for file in "$1"/*.conf; do
+        [[ -f "$file" ]] || continue
+        name=$(basename "$file" .conf)
+        [[ "$name" =~ ^[0-9]+-(ban|whitelist)-([A-Za-z]{2})$ ]] || continue
+        printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$file"
+    done
+}
+
 nftban_geoban_stats() {
     local json_mode="false"
 
@@ -414,26 +427,17 @@ nftban_geoban_stats() {
     # Read banned countries
     local geoban_dir="${NFTBAN_CONFIG_DIR}/geoban.d"
     if [[ -d "$geoban_dir" ]]; then
-        # Use glob safely - check if files exist
-        shopt -s nullglob 2>/dev/null || true
-        # v1.240 BUG-GEOBAN-STATS-ALWAYS-ZERO: the kind comes from the file name the writer
-        # uses (50-ban-<CC>.conf / 40-whitelist-<CC>.conf, nftban_geoban_fetch_bash); no
-        # writer produces a ^MODE= line, so every count was 0. The range count is the data
-        # lines of the ban file the daemon loads (not the cache copy).
-        local file name cc count
-        for file in "$geoban_dir"/*.conf; do
-            [[ -f "$file" ]] || continue
-            name=$(basename "$file" .conf)
-            if [[ "$name" =~ ^[0-9]+-ban-([A-Za-z]{2})$ ]]; then
-                cc="${BASH_REMATCH[1]}"
+        # The range count is the data lines of the ban file the daemon loads (not the cache copy).
+        local kind file cc count
+        while IFS=' ' read -r kind cc file; do
+            if [[ "$kind" == "ban" ]]; then
                 banned_countries+=("$cc")
                 count=$(grep -cE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?[[:space:]]*$' "$file" 2>/dev/null) || count=0
                 total_blocked_ips=$((total_blocked_ips + ${count:-0}))
-            elif [[ "$name" =~ ^[0-9]+-whitelist-([A-Za-z]{2})$ ]]; then
-                whitelisted_countries+=("${BASH_REMATCH[1]}")
+            else
+                whitelisted_countries+=("$cc")
             fi
-        done
-        shopt -u nullglob 2>/dev/null || true
+        done < <(_nftban_geoban_country_files "$geoban_dir")
     fi
 
     local banned_count=${#banned_countries[@]}
@@ -539,16 +543,11 @@ nftban_geoban_config() {
     local banned_count=0
     local whitelisted_count=0
     if [[ -d "$geoban_dir" ]]; then
-        shopt -s nullglob 2>/dev/null || true
-        for file in "$geoban_dir"/*.conf; do
-            [[ -f "$file" ]] || continue
-            if grep -q "^MODE=.*ban" "$file" 2>/dev/null; then
-                ((banned_count++)) || true
-            elif grep -q "^MODE=.*whitelist" "$file" 2>/dev/null; then
-                ((whitelisted_count++)) || true
-            fi
-        done
-        shopt -u nullglob 2>/dev/null || true
+        # v1.242: the same count as 'geoban stats'; it counted ^MODE= lines and was always 0.
+        local _kind _cc _file
+        while IFS=' ' read -r _kind _cc _file; do
+            if [[ "$_kind" == "ban" ]]; then banned_count=$((banned_count + 1)); else whitelisted_count=$((whitelisted_count + 1)); fi
+        done < <(_nftban_geoban_country_files "$geoban_dir")
     fi
 
     # Calculate cache size
@@ -773,6 +772,7 @@ export -f nftban_cmd_geoban
 export -f _nftban_geoban_module_args_ok
 export -f nftban_geoban_enable
 export -f nftban_geoban_disable
+export -f _nftban_geoban_country_files
 export -f nftban_geoban_stats
 export -f nftban_geoban_config
 export -f nftban_geoban_test

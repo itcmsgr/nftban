@@ -65,6 +65,8 @@ cycle() {
       nft_ipc_ban() { echo "BAN $1 $2" >> "$W/bans"; }
       # daemon check request: 0 banned, 1 not in any ban set, 2 no answer
       nft_ipc_check() { echo "CHECK $1" >> "$W/checks"; return "${CHECK_RC:-0}"; }
+      # shellcheck source=/dev/null
+      source "$LIB_DIR/lib/nft_writers.sh"
       eval "$FUNCS"
       nftban_portscan_classic_load_state
       _PORTSCAN_CLASSIC_IP_PORTS["$IP"]="9 13 17 19 37"

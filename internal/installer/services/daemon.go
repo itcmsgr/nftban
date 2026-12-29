@@ -39,30 +39,70 @@ const (
 // is stopped first so no request re-activates the old binary; stopping the service flushes
 // its op queue. The rebuild starts the NEW daemon itself when it re-applies modules (step 8),
 // and phaseConfigure's StartDaemon ensures it. A daemon running the current binary
-// participates in the boundary and is left running. Returns whether it stopped one.
-func QuiesceReplacedDaemon(exec executor.Executor, log *logging.Logger) bool {
+// participates in the boundary and is left running.
+//
+// v1.242 UPDATE-12: the metrics exporter requires nftband.service, so systemd stops a running
+// exporter first and holds the stop of the daemon back until it ends. The exporter of v1.241 and
+// older ignores the stop signal (killed after its 30 s), and its timer can start it again, which
+// cancels the pending stop of the daemon: the old daemon then worked beside the rebuild. The
+// timer and the exporter are therefore stopped first, each for itself.
+//
+// Returns whether the daemon stopped, and a function that starts again what was active before and
+// is not active now. The caller runs it when the switch ends, also when it failed.
+func QuiesceReplacedDaemon(exec executor.Executor, log *logging.Logger) (stopped bool, restore func()) {
+	restore = func() {}
 	if !exec.ServiceActive("nftband.service") {
-		return false
+		return false, restore
 	}
 	pid := strings.TrimSpace(exec.Run("systemctl", "show", "-p", "MainPID", "--value", "nftband.service").Stdout)
 	if pid == "" || pid == "0" {
-		return false
+		return false, restore
 	}
 	target := strings.TrimSpace(exec.Run("readlink", "/proc/"+pid+"/exe").Stdout)
 	if !strings.HasSuffix(target, " (deleted)") {
 		log.Info("upgrade handover: running nftband (pid %s) is the installed binary; it takes the write boundary — left running", pid)
-		return false
+		return false, restore
 	}
 	log.Info("upgrade handover: running nftband (pid %s, %s) predates this package and does not take the write boundary — stopping it before the rebuild", pid, target)
+
+	var wasActive []string
+	for _, unit := range []string{"nftband.socket", "nftband.service", ExporterTimer} {
+		if exec.ServiceActive(unit) {
+			wasActive = append(wasActive, unit)
+		}
+	}
+	restore = func() {
+		for _, unit := range wasActive {
+			if exec.ServiceActive(unit) {
+				continue
+			}
+			if err := exec.ServiceStart(unit); err != nil {
+				log.Warn("upgrade handover: start %s again: %v", unit, err)
+			} else {
+				log.Info("upgrade handover: %s started again (it was active before)", unit)
+			}
+		}
+	}
+	for _, unit := range []string{ExporterTimer, ExporterService} {
+		if err := exec.ServiceStop(unit); err != nil {
+			log.Info("upgrade handover: stop %s: %v", unit, err)
+		}
+	}
 	if err := exec.ServiceStop("nftband.socket"); err != nil {
 		log.Warn("upgrade handover: stop nftband.socket: %v", err)
 	}
 	if err := exec.ServiceStop("nftband.service"); err != nil {
 		log.Warn("upgrade handover: stop nftband.service: %v — the old daemon may still write during the rebuild", err)
-		return false
+		return false, restore
 	}
-	return true
+	return true, restore
 }
+
+// The metrics exporter (see QuiesceReplacedDaemon).
+const (
+	ExporterTimer   = "nftban-unified-exporter.timer"
+	ExporterService = "nftban-unified-exporter.service"
+)
 
 // StartDaemon enables nftband.socket and nftband.service.
 // Retries up to 3 times with 1s delay. Non-fatal — logs warnings.

@@ -64,7 +64,11 @@ MemoryMax=256M
 # Security hardening - read-only except for output directories
 PrivateTmp=yes
 NoNewPrivileges=yes
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch files of the checks (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

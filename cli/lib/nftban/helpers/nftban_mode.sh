@@ -442,8 +442,8 @@ HEADER
     echo ""
     echo "  Config File:      $config_local"
     echo ""
-    echo "Note: Restart nftban daemon to apply changes:"
-    echo "  systemctl restart nftban    # nftban group members are polkit-authorized"
+    echo "Note: Restart the NFTBan daemon to apply changes:"
+    echo "  systemctl restart nftband    # nftban group members are polkit-authorized"
     echo ""
 }
 

@@ -283,6 +283,8 @@ var RequiredDirs = []DirSpec{
 	{DataDir + "/staging", 0750, "nftban:nftban"},
 	{DataDir + "/suricata", 02750, "root:nftban"}, // v1.241 FS-NOFOLLOW D13 B (fhs-spec suricata note)
 	{DataDir + "/update-backups", 0750, "root:nftban"},
+	{DataDir + "/update-runs", 02750, "root:nftban"},     // v1.242 (fhs-spec note): root writes, nftban group reads; setgid
+	{DataDir + "/rebuild-modules", 02750, "root:nftban"}, // v1.242: as update-runs
 	{DataDir + "/watchdog", 0750, "nftban:nftban"},
 	{DataDir + "/pro", 0750, "root:nftban"},
 	// /var/log/nftban/ — nftban:nftban (synced with install/systemd/tmpfiles.d/nftban.conf)

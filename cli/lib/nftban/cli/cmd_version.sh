@@ -207,7 +207,10 @@ nftban_cmd_version() {
     "installed": "${NFTBAN_VERSION}",
     "latest": "$(_vj "$NFTBAN_UPD_LATEST")",
     "verdict": "$(_vj "$NFTBAN_UPD_VERDICT")",
-    "checked": "$(_vj "$NFTBAN_UPD_CHECKED")"
+    "checked": "$(_vj "$NFTBAN_UPD_CHECKED")",
+    "age": "$(_vj "${NFTBAN_UPD_AGE:-}")",
+    "source": "cache of nftban update check",
+    "failed_attempt": "$(_vj "${NFTBAN_UPD_FAILED_ATTEMPT:-}")"
   },
   "requirements": {
     "bash_min": "${NFTBAN_MIN_BASH_VERSION}",

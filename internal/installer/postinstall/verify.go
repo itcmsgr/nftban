@@ -55,6 +55,7 @@ package postinstall
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/installer/state"
@@ -259,6 +260,10 @@ func Verify(opt Options) Result {
 // fields. Printing a bare NFTBAN_INSTALL_STATE=COMMITTED on a path where the
 // state predates the attempt is exactly the misrepresentation this package
 // exists to prevent.
+//
+// installerExit < 0 means that the caller does not know the exit code (the
+// read-only verifier runs in its own process). The field then says so; -1 read
+// like a failed installer (v1.242 UPDATE-03).
 func (r Result) Tokens(opt Options, installerExit int) []string {
 	ts := unknownField
 	if !r.PersistedTimestamp.IsZero() {
@@ -279,6 +284,10 @@ func (r Result) Tokens(opt Options, installerExit int) []string {
 	if ev == "" {
 		ev = unknownField
 	}
+	exitWord := "UNAVAILABLE"
+	if installerExit >= 0 {
+		exitWord = strconv.Itoa(installerExit)
+	}
 	return []string{
 		"NFTBAN_PERSISTED_INSTALL_STATE=" + ps,
 		"NFTBAN_PERSISTED_STATE_VERSION=" + pv,
@@ -287,7 +296,7 @@ func (r Result) Tokens(opt Options, installerExit int) []string {
 		"NFTBAN_NOT_BEFORE=" + nb,
 		"NFTBAN_INSTALL_ATTEMPT_VERDICT=" + string(r.Verdict),
 		"NFTBAN_INSTALL_VERIFIED=" + boolWord(r.Verdict.Verified()),
-		fmt.Sprintf("NFTBAN_INSTALLER_EXIT=%d", installerExit),
+		"NFTBAN_INSTALLER_EXIT=" + exitWord,
 	}
 }
 

@@ -1329,12 +1329,36 @@ directories:
       # (Go internal/safety, shell nftban_atomic_write/append). Derived from the
       # v1.241 writer inventory; checked by check-artifact-class-authority.sh --fs-nofollow.
       fs_contract:
-        writers: []  # none resolved by the v1.241 inventory
+        writers: [nftban]  # nftban-service-alert; v1.242: throttle files of the User=nftban units
         readers: [root, nftban]
         data_class: unknown
         write_mechanism: any
         trust_boundary: no-writer-found
         exceptions: []
+
+    - path: /var/lib/nftban/update-runs
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "2750"
+      owner: root
+      group: nftban
+      description: "Records of install, update and rebuild runs: written by root, read by the nftban group"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
+      note: |
+        v1.242. Up to v1.241 below /var/log/nftban, which belongs to the service account. Writers are
+        root: nftban update (cli/cmd_update_helpers.sh, keeps the newest 20) and the rebuild
+        (core/nftban_rebuild_classify.sh). Old records stay in the log folder; readers look in both.
+
+    - path: /var/lib/nftban/rebuild-modules
+      artifact_class: state
+      retention_mode: unclassified
+      mode: "2750"
+      owner: root
+      group: nftban
+      description: "Output of the module steps of a rebuild: written by root, read by the nftban group"
+      created_by: tmpfiles
+      tmpfiles_reconcile: "z"
 
     - path: /var/lib/nftban/update-backups
       artifact_class: state
@@ -2337,6 +2361,9 @@ file_permissions:
       # owned by uid nftban. Both are root's (recursive entries below), never swept.
       - "/var/lib/nftban/backup"
       - "/var/lib/nftban/update-backups"
+      # v1.242: the records of update and rebuild runs are root's (recursive entries below).
+      - "/var/lib/nftban/update-runs"
+      - "/var/lib/nftban/rebuild-modules"
       # v1.241 D23: PRO state is root's (exact entries below); the licence unit writes only
       # pro/license (nftban:nftban 0750, its own files 0640). Never swept to nftban:nftban.
       - "/var/lib/nftban/pro"
@@ -2639,6 +2666,21 @@ file_permissions:
     owner: root
     group: root
     recursive: true
+  # v1.242: root's, readable by the group; a copy that v1.241 gave to nftban:nftban is restored.
+  - path: /var/lib/nftban/update-runs
+    artifact_class: state
+    pattern: "*"
+    mode: "0640"
+    owner: root
+    group: nftban
+    recursive: true
+  - path: /var/lib/nftban/rebuild-modules
+    artifact_class: state
+    pattern: "*"
+    mode: "0640"
+    owner: root
+    group: nftban
+    recursive: true
 
   # /var/log/nftban - log files
   #
@@ -2908,6 +2950,100 @@ file_permissions:
     exact: true
     type: file
     note: "resolved never-ban list (nftband writes; BotScan scanner and forensic read)."
+
+  # v1.242: more state entries that root writes, and whose copy from before v1.237 can still belong to the
+  # service account. Same in-place repair as above.
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "update_failed"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "marker of a failed update (cmd_update.sh writes and reads)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "lifecycle-reconcile.jsonl"
+    mode: "0600"
+    owner: root
+    group: root
+    exact: true
+    type: file
+    note: "installer record of lifecycle repairs (internal/installer/reconcile)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "disable-units.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "units that nftban disable stopped; nftban enable starts them (service_control.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "ssh_port_alert.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "SSH port of the last alert (cron/maintenance.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "protection.json"
+    mode: "0644"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "feeds or GeoBan sets left out for memory (internal/safety); status and health read."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "ddos_penalty_strikes.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "DDoS penalty counters (nftban_ddos_classic.sh)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "prior_authority.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "firewall that was active before NFTBan; nftban uninstall reads it (internal/installer/uninstall)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "csf-cron-backup"
+    mode: "0700"
+    owner: root
+    group: root
+    exact: true
+    type: dir
+    note: "CSF cron files kept at takeover; restore reads them (internal/installer/switchop)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "alert_throttle_*.state"
+    mode: "0640"
+    owner: root
+    group: nftban
+    glob: true
+    type: file
+    note: "time of the last alert sent by root (lib/nftban_alert_throttle.sh); the service account keeps its own in alerts/."
+
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "botscan-pattern-migration.report"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "result of the one-time BotScan pattern migration (package scripts write, the administrator reads)."
 
   # Root-only TRUST MARKERS (v1.237). Declared, never enforced: the permission repair must not re-own
   # them, so a file the service account planted while state/ was writable never becomes a marker.

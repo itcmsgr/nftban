@@ -141,8 +141,12 @@ fi
 # Emits one bounded record per module:
 #   step / command / start / end / duration / exit / stdout / stderr / result
 _rebuild_module_evidence_file() {
-    local d="${NFTBAN_LOG_DIR:-/var/log/nftban}/rebuild-modules"
-    mkdir -p "$d" 2>/dev/null || { echo ""; return 0; }
+    local d="${NFTBAN_DATA_DIR:-/var/lib/nftban}/rebuild-modules"   # v1.242: a folder of root
+    declare -F nftban_root_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh" 2>/dev/null || true
+    nftban_root_dir "$d" 2>/dev/null || {
+        echo "WARNING: no record of the module steps is kept: $d cannot be made or does not belong to root only. The rebuild goes on." >&2
+        echo ""; return 0
+    }
     echo "$d/reapply-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 }
 
@@ -271,7 +275,7 @@ _firewall_substitute_placeholders() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_ports_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_ports_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_port=$(nftban_detect_ssh_primary_port 2>/dev/null) || true
@@ -488,7 +492,8 @@ _firewall_publish_conf() {
 # v1.235 D10: while a commit-confirm rollback has FAILED, no other path may load or
 # publish rules (the kernel state is kept for recovery). Retrying the rollback is exempt.
 _fw_cc_guard() {
-    [[ -e "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed" ]] || return 0
+    local _hf="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.rollback-failed"
+    [[ -e "$_hf" || -L "$_hf" ]] || return 0
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh" 2>/dev/null || { echo "REFUSED: $1: a commit-confirm rollback FAILED" >&2; return 1; }
     cc_refuse_if_rollback_failed "$1"
@@ -532,8 +537,7 @@ _fw_bypass_guard() {
 # granted firewall authority (lib/service_control.sh nftban_firewall_authority, the twin of
 # the Go state.FirewallAuthority). Refused: a refused/interrupted/failed install, a DISABLED
 # NFTBan (rebuild/init/reload/reset/restore: 'nftban enable' first), the bypass. Fail closed:
-# a library that cannot be loaded refuses. `firewall takeover` is the documented recovery
-# transaction and is not gated here.
+# a library that cannot be loaded refuses. `firewall takeover` changes nothing (v1.242).
 _fw_authority_guard() {
     # Help is inert (v1.141 B5): `<verb> --help` prints and changes nothing, so it is never refused.
     # ONLY -h/--help and ONLY as the verb's FIRST argument (found by the nftban-7c review):
@@ -767,7 +771,7 @@ _firewall_complete_service_ports() {
     # shellcheck source=/dev/null
     source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_port_detect.sh" 2>/dev/null || true
     if declare -f nftban_detect_ssh_ports >/dev/null 2>&1; then
-        _ssh_csv=$(nftban_detect_ssh_ports 2>/dev/null | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
+        _ssh_csv=$(nftban_detect_ssh_ports | grep -E '^[0-9]+$' | paste -sd, - 2>/dev/null) || true
     fi
     if declare -f nftban_detect_ssh_primary_port >/dev/null 2>&1; then
         _ssh_primary=$(nftban_detect_ssh_primary_port 2>/dev/null) || true
@@ -1111,10 +1115,6 @@ nftban_cmd_firewall() {
             ;;
         takeover)
             shift
-            _fw_bypass_guard "firewall takeover" || return 1
-            _fw_cc_guard "firewall takeover" || return 1
-            _fw_forward_guard "firewall takeover" || return 1
-            nftban_ssh_pre_rebuild_lockout_guard takeover "$@" || true
             firewall_takeover "$@"
             ;;
         whitelist-session)
@@ -1214,11 +1214,9 @@ Notes:
   - Static host-interface entries belong in 00-system.conf (NOT this file).
   - Requires a root shell (writes /etc/nftban/whitelist.d/); membership of the nftban group is not enough.
 
-V120 (D-UPDATE-OPERATOR-SELF-BAN-GAP-001): closes the operator self-ban gap by
-ensuring `nftban update` / `firewall takeover` / validation workflows
-auto-seed the operator's SSH peer IP into this file with a bounded TTL.
-This subcommand is the explicit operator-override for cases where
-auto-seed cannot detect the right IP (multi-hop SSH, sudo chains, etc.).
+An install, an update and `nftban enable` keep the SSH address of
+your session in this file for 30 minutes, also through sudo. When the connection cannot
+be identified (console, tmux, automation) they add nothing and this command adds it.
 
 HELP_EOF
             return 0
@@ -1327,15 +1325,59 @@ SESSION_HEADER_EOF
     chown root:nftban "$_NFTBAN_SESSION_WHITELIST_PATH" 2>/dev/null || true
 }
 
+# v1.242: the one way 'nftban enable', maintenance and 'whitelist-system sync --protect-session' keep
+# the administrator's address: a session line of 30 minutes, never a permanent one (owner 2026-12-13).
+# Args: <reason> [--no-reload]. Prints one result line. Returns 0 = the address is in the whitelist
+# files, 3 = the SSH address of this session is not known (nothing is written), 1/2 = the add failed.
+_whitelist_session_protect_admin() {
+    local reason="$1" ip d f line now left until rc=0
+    shift
+    # shellcheck source=/usr/lib/nftban/lib/ssh_admin_port_guard.sh
+    declare -F nftban_ssh_active_admin_ip >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" 2>/dev/null || true
+    ip="$(nftban_ssh_active_admin_ip 2>/dev/null)" || ip=""
+    if ! _whitelist_session_validate_ip "$ip" || [[ "$ip" == 127.* || "$ip" == ::1 ]]; then
+        echo "  ℹ️  The SSH address of this session is not known, so no address was kept. To keep yours: nftban whitelist add --static <IP>"
+        return 3
+    fi
+    d="${_NFTBAN_SESSION_WHITELIST_PATH%/*}"
+    for f in "$d"/*.conf; do
+        [[ -f "$f" ]] || continue
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            local tok; IFS=$' \t' read -r tok _ <<< "${line%%#*}" || true; tok="${tok%/32}"; tok="${tok%/128}"
+            [[ -n "$tok" && "${tok,,}" == "${ip,,}" ]] || continue
+            if [[ "$line" != *EXPIRES_AT=* ]]; then
+                echo "  ✅ Your SSH address $ip is already whitelisted without an end time (${f##*/})"
+                return 0
+            fi
+            until="${line#*EXPIRES_AT=}"; until="${until%%[[:space:]]*}"
+            now=$(date -u +%s); left=$(( $(date -u -d "$until" +%s 2>/dev/null || echo 0) - now ))
+            if (( left > 1800 )); then
+                echo "  ✅ Your SSH address $ip is already whitelisted until $until. To keep it: nftban whitelist add --static $ip"
+                return 0
+            fi
+        done < "$f"
+    done
+    _whitelist_session_add "$ip" --ttl 30m --reason "$reason" "$@" >/dev/null || rc=$?
+    if (( rc == 1 )); then
+        echo "  ⚠️  Your SSH address $ip could not be stored. To keep it: nftban whitelist add --static $ip" >&2
+        return 1
+    fi
+    until="$(awk -v ip="$ip" '$1 == ip { sub(/.*EXPIRES_AT=/, ""); print $1 }' "$_NFTBAN_SESSION_WHITELIST_PATH")"
+    echo "  ✅ Your SSH address $ip is whitelisted for 30 minutes, until $until. To keep it: nftban whitelist add --static $ip"
+    return "$rc"
+}
+
 _whitelist_session_add() {
     local ip=""
     local ttl=""
     local reason="operator-explicit"
+    local _reload=1
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --ttl)     ttl="$2"; shift 2 ;;
             --reason)  reason="$2"; shift 2 ;;
+            --no-reload) _reload=0; shift ;;   # internal: the caller loads the firewall itself
             -h|--help) _whitelist_session_add_help; return 0 ;;
             -*)        echo "ERROR: Unknown flag: $1" >&2; return 1 ;;
             *)
@@ -1427,7 +1469,7 @@ _whitelist_session_add() {
 
     # Trigger reload so the daemon picks up the new entry immediately.
     # v1.235 audit K9-a: a refused reload (e.g. the forward-rule STOP) is SAID, never swallowed.
-    if command -v nftban >/dev/null 2>&1; then
+    if (( _reload )) && command -v nftban >/dev/null 2>&1; then
         local _rl_err
         if ! _rl_err=$(nftban firewall reload 2>&1 >/dev/null); then
             echo "  Stored, but NOT active now: the firewall reload was refused:" >&2
@@ -1698,136 +1740,22 @@ _whitelist_session_cleanup() {
 }
 
 # =============================================================================
-# SUBCOMMAND: TAKEOVER (v1.117 — registry-backed discoverability)
+# SUBCOMMAND: TAKEOVER (v1.242, owner 2026-12-28: it only explains and refuses)
 # =============================================================================
-# Forwards to the installer's panel-auto-takeover flow. The mechanism is
-# unchanged from PR-22B; this is a discoverability surface only. The actual
-# disarm logic lives in cmd/nftban-installer + internal/installer/switchop.
 firewall_takeover() {
-    local panel_auto=false
-    local dry_run=false
+    local text="NFTBan does not take over from another firewall any more.
 
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --panel-auto-takeover) panel_auto=true; shift ;;
-            --dry-run|-n) dry_run=true; shift ;;
-            -h|--help|help)
-                cat <<'HELP_EOF'
-Usage: nftban firewall takeover [--panel-auto-takeover] [--dry-run]
-
-Disarm conflicting external firewalls (CSF/iptables/firewalld) so nftban
-can become the sole authority on this host. There is no automatic undo.
-
-Options:
-  --panel-auto-takeover   Allow detected control-panel presence
-                          (cPanel/Plesk/DirectAdmin) to auto-approve
-                          takeover. Default OFF (PR-22B gate).
-                          This is a PERMISSION flag — it permits
-                          panel-aware conflict handling.
-                          The flag does NOT itself authorize takeover.
-                          The wrapper supplies the real takeover
-                          authorization (--takeover) internally when
-                          this flag is set on a real (non-dry-run) call.
-  --dry-run, -n           Preview the takeover wrapper path only. Uses
-                          an upgrade-mode preview because the installer
-                          does not implement an honest install-mode
-                          dry-run orchestrator (v1.100 PR-22B scope).
-                          --dry-run does NOT perform conflict disarm or
-                          authority transition, and is NOT an exact
-                          simulation of the install-mode takeover phases.
-
-What this wrapper does for a real (non-dry-run) call:
-  nftban firewall takeover --panel-auto-takeover  ← supported takeover
-  is the public CLI for source-install or RPM hosts where install_state
-  AUTHORITY=AMBIGUOUS or CONFLICTS!=(empty). The wrapper invokes the
-  installer with takeover authorization to disarm detected panel /
-  external-firewall conflicts so nftban becomes the sole authority.
-
-Underlying invocation (v1.124+):
-  Real:    nftban-installer --mode=install --takeover --force [--panel-auto-takeover]
-  Dry-run: nftban-installer --mode=upgrade --dry-run [--panel-auto-takeover]
-
-Why two modes:
-  --takeover is the authorizer (cmd/nftban-installer/main.go:104-106;
-  sets NFTBAN_TAKEOVER=1; reaches switchop.DisableConflicts via the
-  authority classifier's takeover branch at phases.go:259).
-  --panel-auto-takeover (flags.go:127-128) only opts panel presence
-  into auto-approval; it does NOT itself initiate the takeover branch.
-  Both flags are passed on real runs.
-
-What disarm does:
-  - Backup first: rules, configuration and unit states, in
-    /var/lib/nftban/backup/conflicts_fix_<UTC>_takeover/
-  - Service stopped, disabled and masked
-  - CSF: csf and lfd renamed to <name>.disabled, their cron jobs removed;
-    /etc/csf is kept. Stopping CSF can also remove other iptables rules.
-
-To undo it by hand:
-  Read the RESTORE file in that backup directory. It holds the commands that
-  put the rules, the configuration and the services back. For CSF also rename
-  /usr/sbin/csf.disabled and lfd.disabled back.
-  'nftban firewall restore csf' does not do this: it refuses.
-
-Env mirror:
-  NFTBAN_PANEL_AUTO_TAKEOVER=1   useful for cloud-init / Ansible /
-                                 package %post hooks.
-
-Requires a root shell (membership of the nftban group is not enough).
-HELP_EOF
-                return 0
-                ;;
-            *)
-                echo "ERROR: Unknown takeover argument: $1" >&2
-                echo "Try 'nftban firewall takeover --help' for more information." >&2
-                return 2
-                ;;
-        esac
-    done
-
-    if [[ "$panel_auto" == "false" && "$dry_run" == "false" ]]; then
-        echo "ERROR: nftban firewall takeover requires --panel-auto-takeover or --dry-run." >&2
-        echo "  --panel-auto-takeover : opt into auto-approve on detected panel hosts (PR-22B gate)" >&2
-        echo "  --dry-run             : preview without changes" >&2
-        echo "Reference: nftban firewall takeover --help" >&2
-        return 2
-    fi
-
-    if [[ $EUID -ne 0 && "$dry_run" == "false" ]]; then
-        echo "ERROR: PolicyKit/polkit authorization failed or insufficient privileges (nftban firewall takeover changes the kernel firewall: run it from a root shell; membership of the nftban group is not enough)." >&2
-        return 1
-    fi
-
-    local installer="${NFTBAN_INSTALLER_BIN:-/usr/lib/nftban/bin/nftban-installer}"
-    if [[ ! -x "$installer" ]]; then
-        echo "ERROR: nftban-installer not found at $installer" >&2
-        echo "       Set NFTBAN_INSTALLER_BIN to override path." >&2
-        return 1
-    fi
-
-    # v1.124 fix (BUG-C / V124_TAKEOVER_CLI_GUIDANCE_AND_WRAPPER_FIX):
-    # Real takeover requires --mode=install --takeover. The --panel-auto-takeover
-    # flag is a permission (cmd/nftban-installer/flags.go:127-128), not an
-    # authorizer; the authorizer is --takeover which sets NFTBAN_TAKEOVER=1
-    # (main.go:104-106) and reaches the authority classifier's takeover branch
-    # (phases.go:259 → switchop.DisableConflicts).
-    # --force is needed because hosts arriving here typically have
-    # install_state INSTALL_STATE=COMMITTED (terminal).
-    # --mode=install --dry-run is explicitly rejected by the installer
-    # ("an honest install dry-run orchestrator is out of scope for v1.100
-    # PR-22B"), so --dry-run preview falls back to --mode=upgrade --dry-run
-    # which exercises the same preflight/plan code path.
-    # dns2 migration evidence:
-    # AUDIT_190_LIFECYCLE/DNS2_MIGRATION_EXECUTED_CLOSURE.md §4.4.
-    local args
-    if [[ "$dry_run" == "true" ]]; then
-        args=(--mode=upgrade --dry-run)
-    else
-        args=(--mode=install --takeover --force)
-    fi
-    [[ "$panel_auto" == "true" ]] && args+=(--panel-auto-takeover)
-
-    echo "Invoking installer: $installer ${args[*]}"
-    exec "$installer" "${args[@]}"
+NFTBan requires exclusive firewall management. It never stops, disables or
+changes another firewall. Please resolve the conflict manually:
+  1. See what is active:      nftban health conflicts
+  2. Make sure that you have another way in (console), then switch the other
+     firewall off with its own commands.
+  3. Activate NFTBan, as root: nftban enable"
+    case "${1:-}" in
+        -h|--help|help) printf 'Usage: nftban firewall takeover\n\n%s\n' "$text"; return 0 ;;
+    esac
+    printf '%s\n\nNothing was changed.\n' "$text" >&2
+    return 1
 }
 
 # =============================================================================
@@ -1937,14 +1865,11 @@ ENDJSON
     # Conflicts
     echo ""
     echo "Firewall Conflicts:"
-    local has_conflict=false
-    for fw in fail2ban firewalld ufw csf lfd; do
-        if systemctl is-active "${fw}.service" &>/dev/null 2>&1 || systemctl is-active "${fw}d.service" &>/dev/null 2>&1; then
-            echo "  WARNING: $fw is ACTIVE (conflicts with NFTBan)"
-            has_conflict=true
-        fi
-    done
-    [[ "$has_conflict" == "false" ]] && echo "  None detected"
+    # v1.242: the shared check. ufw.service is active also when ufw is switched off.
+    if ! nftban_fw_guide_load; then echo "  Not checked: lib/firewall_conflict_guide.sh could not be loaded"
+    elif ! nftban_fw_conflicts >/dev/null 2>&1; then echo "  Not checked: systemctl gives no answer"
+    elif [[ -n "$(nftban_fw_conflict_names)" ]]; then echo "  WARNING: $(nftban_fw_conflict_summary)"
+    else echo "  None detected"; fi
 
     echo ""
     echo "For details: nftban firewall validate --strict"
@@ -2072,6 +1997,8 @@ firewall_validate() {
             local _val_status
             _val_status=$(echo "$_val_json" | jq -r '.status' 2>/dev/null)
             echo "Validator Status: $(echo "$_val_status" | tr '[:lower:]' '[:upper:]')"
+            # v1.242: the words for a switched-off NFTBan; the exit code is the one of DOWN.
+            [[ "$_val_json" != *'"VAL-INACTIVE-001"'* ]] || echo "  Not active: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
             # v1.167 PR-2 (D): shell-side INFO filter (mirrors cmd_health.sh).
             # Default drops info-severity findings; --verbose / NFTBAN_VALIDATE_VERBOSE=1
             # shows them. Count hidden INFO so the operator knows they exist.
@@ -2453,7 +2380,7 @@ _check_nft_collisions() {
         # other managers' included; see the same warning in the rebuild path).
         if [[ "$json_mode" == "false" ]]; then
             echo "       Fix: find the owner (manager) of each table above and reconcile it"
-            echo "            with its manager; CSF/iptables/firewalld: nftban firewall takeover (backup first)."
+            echo "            with its manager; NFTBan does not change another firewall."
             echo "            Then: nftban firewall rebuild. Do NOT run 'nft flush ruleset': it deletes every table."
         fi
         return 1
@@ -2861,14 +2788,14 @@ FIREWALL_RELOAD_HELP
                 # v1.236: a reload that applied nothing (1 rejected, 3 refused) or whose outcome is
                 # unknown (2) is a FAILED reload, never rc 0 (lab2: an oversize refusal exited 0).
                 echo "ERROR: reload did not apply the NFTBan ruleset (atomic load rc=$_al_rc: 1=rejected/unchanged 2=unknown 3=refused before change)" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         else
             echo "Warning: Template validation failed, loading live config" >&2
             rm -f "$_tmp_conf"
             if [[ -f "$nftban_conf" ]] && ! _fw_atomic_load "$nftban_conf" "$quiet"; then
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         fi
@@ -2885,7 +2812,7 @@ FIREWALL_RELOAD_HELP
             elif ! _fw_atomic_load "$_tmp_conf" "$quiet"; then
                 # v1.236: one transaction with the set contents, as the template branch above.
                 echo "ERROR: reload did not apply the NFTBan ruleset" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 rm -f "$_tmp_conf"
                 return 1
             fi
@@ -2893,7 +2820,7 @@ FIREWALL_RELOAD_HELP
         else
             if ! _fw_atomic_load "$nftban_conf" "$quiet"; then
                 echo "ERROR: reload did not apply the NFTBan ruleset" >&2
-                echo "Try: nftban firewall rebuild" >&2
+                _fw_reload_next >&2
                 return 1
             fi
         fi
@@ -3234,6 +3161,27 @@ _rebuild_snapshot_full() {
     echo "$snapshot_dir"
 }
 
+# _fw_too_many_entries REFUSAL: when the load was refused for its number of entries, says what that means
+# and what helps; sets _FW_TOO_MANY=1, so that the caller does not advise a rebuild that is refused as well.
+_fw_too_many_entries() {
+    _FW_TOO_MANY=0
+    [[ "$1" =~ ([0-9]+)\ entries,\ limit\ ([0-9]+) ]] || return 0
+    _FW_TOO_MANY=1
+    local again="dpkg --configure -a"
+    command -v dpkg >/dev/null 2>&1 || again="dnf reinstall <the nftban .rpm file>"
+    echo "Too many entries for one load: ${BASH_REMATCH[1]}, the limit is ${BASH_REMATCH[2]} (bans, feeds and countries together)."
+    echo "The old rules stay active. Do not restart the server first: after a restart the lists are empty until this is repaired."
+    echo "What helps: use fewer countries (nftban geoban) or feeds (nftban feeds), then: nftban firewall rebuild"
+    echo "If an update or installation stopped here, new bans are not applied until it is finished. As root:"
+    echo "  env NFTBAN_RULESET_MAX_ELEMENTS=<number above ${BASH_REMATCH[1]}> $again"
+    echo "  The number counts for this one command. The next rebuild and the next start have the limit ${BASH_REMATCH[2]} again."
+}
+
+# _fw_reload_next: the next step after a reload that applied nothing
+_fw_reload_next() {
+    [[ "${_FW_TOO_MANY:-0}" == 1 ]] || echo "Try: nftban firewall rebuild"
+}
+
 # _fw_atomic_load <schema-file> [quiet]
 # v1.236 safety lane Stage 2, step A (design V1236_STAGE2_DESIGN_DRAFT.md §9.6/§9.7).
 # The rendered schema starts with `delete table ip/ip6 nftban` and declares every set
@@ -3320,10 +3268,14 @@ _fw_atomic_load() {
     if [[ $crc -ne 0 ]]; then
         nftban_writers_release
         echo "ERROR: ruleset content not rendered (rc=$crc): $(tail -1 "$err" 2>/dev/null) — NOTHING applied, the existing ruleset is untouched" >&2
+        _fw_too_many_entries "$(tail -1 "$err" 2>/dev/null)" >&2
         rm -rf -- "$work"
         return 3
     fi
     [[ "$quiet" == "false" ]] && echo "    $(grep -m1 '^RULESET_CONTENT' "$err" 2>/dev/null)" && grep '^RULESET_MODULES' "$err" 2>/dev/null | sed 's/^/    /'
+    local _unread
+    _unread="$(sed -n 's/^RULESET_UNREAD //p' "$err" 2>/dev/null)" || _unread=""
+    [[ -z "$_unread" ]] || echo "WARNING: a ban source could not be read (${_unread}); the network bans that are in the firewall now are kept. Correct the file, then run: nftban sync" >&2
 
     # v1.241 row 1281: fed on stdin by _fw_nft_stdin (read completely first; nothing fed on a failed read).
     _fw_nft_stdin "$out" nft -f - 2>&1 || rc=$? # nftban:held
@@ -3596,9 +3548,49 @@ delete table %s nftban
         printf '%s\n' "${_tbl["$_f"]}" >> "$candidate"
     done
 
+    # --- bans: what is in force now, not what the snapshot holds (v1.242) -------
+    # The snapshot is from before the rebuild. A ban accepted since then would be lost, a lifted one would
+    # come back. The four ban sets get the content of a reload instead (stored bans and lists, live timed
+    # bans with their remaining time), read and written in one section (as in _fw_atomic_load). When it
+    # cannot be made, the rollback itself goes first: the bans are then those of the snapshot, and it says so.
+    local _core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" _bans="$snapshot_dir/rollback_bans" _set _bans_why="" _bans_t0
+    # Taken before the render: the lifetimes in it count from here.
+    _bans_t0="$(date +%s)"
+    if [[ ! -x "$_core" ]]; then
+        _bans_why="nftban-core not found"
+    elif ! nftban_writers_acquire; then
+        _bans_why="the write section is busy"
+    elif ! "$_core" ruleset content > "$_bans.nft" 2> "$_bans.err" || ! grep -q '^RULESET_CONTENT ' "$_bans.err"; then
+        _bans_why="$(tail -n 1 "$_bans.err" 2>/dev/null)"
+        : "${_bans_why:=no content was made}"
+    else
+        # The snapshot's bans are left out. A "flush set" behind them, in the same transaction, crashes nft 1.1.5.
+        local _ban_sets=(ip.blacklist_ipv4 ip.blacklist_manual_ipv4 ip6.blacklist_ipv6 ip6.blacklist_manual_ipv6)
+        awk -v sets="$(printf ' %s ' "${_ban_sets[@]}")" '
+            skip { if (/[}][ \t]*$/) skip = 0; next }
+            /^table / { fam = $2 }
+            /^[ \t]*set [^ ]+ [{]/ { ours = index(sets, " " fam "." $2 " ") }
+            ours && /^[ \t]*elements = [{]/ { skip = !/[}][ \t]*$/; next }
+            { print }' "$candidate" > "$candidate.bans"
+        for _set in "${_ban_sets[@]}"; do
+            _f="${_set%%.*}"; _set="${_set/*./}"
+            [[ "${_tbl["$_f"]:-}" == *"set $_set {"* ]] || continue
+            grep -F "add element $_f nftban $_set {" "$_bans.nft" || true
+        done >> "$candidate.bans"
+        if _fw_nft_stdin "$candidate.bans" nft -c -f - 2>&1; then
+            mv -f -- "$candidate.bans" "$candidate"
+        else
+            _bans_why="nft refused them"
+        fi
+    fi
+    rm -f -- "$_bans.err" "$candidate.bans"
+    [[ -z "$_bans_why" ]] || echo "WARNING: the bans of the snapshot are restored; bans and unbans made since then are not in it ($_bans_why)" >&2
+
     # --- pre-validate; a failure here must not mutate anything -----------------
     # v1.241 row 1281: nft is fed on stdin by _fw_nft_stdin (in iptables_t it may not open NFTBan files).
     if ! _fw_nft_stdin "$candidate" nft -c -f - 2>&1; then
+        nftban_writers_release
+        rm -f -- "$_bans.nft"
         echo "ERROR: rollback REFUSED — snapshot candidate failed validation (nft -c)" >&2
         echo "       The firewall was NOT modified; current enforcement is unchanged." >&2
         echo "       Rejected candidate kept for inspection: $candidate" >&2
@@ -3606,7 +3598,15 @@ delete table %s nftban
     fi
 
     # --- commit as ONE transaction --------------------------------------------
-    if _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1; then
+    local _committed=0
+    _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1 || _committed=$?
+    if [[ $_committed -eq 0 && -z "$_bans_why" ]]; then
+        _bans_why="$(nftban_ban_ranges_exact "$_bans.nft" "$_bans_t0")" \
+            || echo "WARNING: neighbouring network bans can have one common lifetime after the rollback ($_bans_why)" >&2
+    fi
+    rm -f -- "$_bans.nft"
+    nftban_writers_release
+    if [[ $_committed -eq 0 ]]; then
         local _wl_why
         _wl_why="$(nftban_whitelist_exact_stored)" \
             || echo "WARNING: whitelist not written exactly after the rollback ($_wl_why); the loaded entries stay, the next 'nftban sync' corrects them" >&2
@@ -4980,15 +4980,14 @@ _firewall_rebuild_core() {
     [[ "$quiet" == "false" ]] && echo "  [8/12] Re-applying protection modules..."
     if ! systemctl is-active --quiet nftband.service 2>/dev/null; then
         [[ "$quiet" == "false" ]] && echo "    Daemon not running — attempting recovery..."
-        # Clear start-limit-hit then try to start
-        if command -v nftban_service_clear_failed &>/dev/null; then
-            nftban_service_clear_failed "nftband.service" 2>/dev/null || true
-            nftban_service_clear_failed "nftband.socket" 2>/dev/null || true
+        # Clear start-limit-hit then try to start (v1.242: or activate it through its socket)
+        if declare -F nftban_daemon_start >/dev/null 2>&1; then
+            nftban_daemon_start 2>/dev/null || true
         else
             systemctl reset-failed nftband.service 2>/dev/null || true
             systemctl reset-failed nftband.socket 2>/dev/null || true
+            systemctl start nftband.service 2>/dev/null || true
         fi
-        systemctl start nftband.service 2>/dev/null || true
         sleep 2
         if systemctl is-active --quiet nftband.service 2>/dev/null; then
             [[ "$quiet" == "false" ]] && echo "    Daemon recovered — proceeding with module re-enable"
@@ -5301,14 +5300,13 @@ _firewall_rebuild_core() {
         else
             echo "FATAL: Rollback FAILED — manual intervention required!" >&2
             echo "  Snapshot location: $snapshot_dir" >&2
-            echo "  Try: nft -f $snapshot_dir/ruleset.nft" >&2
-            echo "" >&2
-            # v1.96: Enhanced exit 3 recovery instructions (INV-RR-010)
+            # v1.96: Enhanced exit 3 recovery instructions (INV-RR-010). v1.242 (B2-056): not the whole
+            # snapshot by hand; _rebuild_rollback says why.
+            echo "  The rules that are loaded now stay." >&2
             echo "  Recovery procedure:" >&2
-            echo "    1. nft -f $snapshot_dir/ruleset.nft" >&2
-            echo "    2. nftban-validate status" >&2
-            echo "    3. nftban status" >&2
-            echo "    4. rm -f $REBUILD_RECOVERY_MARKER" >&2
+            echo "    1. nftban status" >&2
+            echo "    2. nftban firewall rebuild" >&2
+            echo "  Do not load ruleset.nft by hand: it holds the tables of all programs." >&2
             if declare -f _rebuild_marker_write &>/dev/null; then
                 _rebuild_marker_write "$FC_ROLLBACK_FAILED" "$OR_FAILED_FATAL" "$snapshot_dir" "down"
             fi
@@ -5388,6 +5386,15 @@ _firewall_rebuild_core() {
     [[ "${_REBUILD_MODULE_BOTGUARD:-}" == "${MR_FAILED:-RESTORE_FAILED}" ]] && _rebuild_failed_modules+=" botguard"
     _rebuild_failed_modules="${_rebuild_failed_modules# }"
 
+    # v1.242: the rebuild is not rolled back beside another firewall or fail2ban, but the last line then
+    # neither says PROTECTED nor "all checks passed".
+    local _final_word="${post_status^^}" _final_other=""
+    declare -F nftban_fw_guide_load >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_output.sh" 2>/dev/null || true
+    if declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load; then
+        _final_other="$(nftban_fw_conflict_summary 2>/dev/null)" || _final_other=""
+    fi
+    [[ -z "$_final_other" ]] || _final_word="RULES LOADED, NOT ALONE"
+
     case "$_final_case" in
         protected|idle)
             # v1.228.5: "all checks passed" is reserved for ACTUAL convergence. A deferred
@@ -5396,14 +5403,16 @@ _firewall_rebuild_core() {
             # is not a failure, but it is not "all checks passed" either.
             if [[ "$_final_case" != "$post_status" ]]; then
                 # v1.234.0: validator status is DEGRADED only by VAL-TIMER-001 (see above).
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} validator status; firewall checks passed; timer liveness DEFERRED to the installer${_rebuild_whitelist_converged:+ (whitelist: ${_rebuild_whitelist_converged})}"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} validator status; firewall checks passed; timer liveness DEFERRED to the installer${_rebuild_whitelist_converged:+ (whitelist: ${_rebuild_whitelist_converged})}"
             elif [[ "${_rebuild_whitelist_converged:-true}" == "deferred" ]]; then
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (schema checks passed; whitelist projection DEFERRED)"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} (schema checks passed; whitelist projection DEFERRED)"
             elif [[ -n "$_rebuild_failed_modules" ]]; then
-                [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (firewall checks passed; module re-apply FAILED: ${_rebuild_failed_modules})"
+                [[ "$quiet" == "false" ]] && echo "Final status: ${_final_word} (firewall checks passed; module re-apply FAILED: ${_rebuild_failed_modules})"
+            elif [[ -n "$_final_other" && "$quiet" == "false" ]]; then echo "Final status: ${_final_word} (the NFTBan rules passed their checks)"
             else
                 [[ "$quiet" == "false" ]] && echo "Final status: ${post_status^^} (all checks passed)"
             fi
+            [[ -z "$_final_other" || "$quiet" != "false" ]] || echo "WARNING: ${_final_other}"
             # v1.96: SUCCESS — clear any stale recovery marker
             # idle = structurally equivalent to protected (no traffic observed yet)
             declare -f _rebuild_marker_clear &>/dev/null && _rebuild_marker_clear
@@ -5767,10 +5776,7 @@ firewall_restore() {
     #   list      - Show available backups
     #   backup    - Create manual backup
     #   <file>    - Restore from specific backup file
-    #   fail2ban  - Re-enable fail2ban
-    #   csf       - Re-enable CSF
-    #   ufw       - Re-enable UFW
-    #   firewalld - Re-enable firewalld
+    #   fail2ban, csf, ufw, firewalld - refused, nothing changes
 
     local action="${1:-list}"
     shift 2>/dev/null || true
@@ -6531,6 +6537,7 @@ _firewall_record_diff() {
             local b_count c_count
             b_count=$(jq -r --arg t "$jq_key" --arg s "$set_name" '.schema.sets[$t][$s].elements // 0' "$baseline_file" 2>/dev/null)
             c_count=$(jq -r --arg t "$jq_key" --arg s "$set_name" '.schema.sets[$t][$s].elements // 0' "$current_file" 2>/dev/null)
+            nftban_uint_vars b_count c_count
             if [[ "$b_count" != "$c_count" ]]; then
                 local delta=$((c_count - b_count))
                 local sign="+"
@@ -6594,7 +6601,7 @@ Operations:
   rebuild       Rebuild schema (fix corruption, keeps IPs)
   reset         Complete reset (flush all, rebuild clean)
   restore       Restore the NFTBan rules from a backup file (list | backup | <file>)
-  takeover      Disarm conflicting external firewalls (CSF/iptables/firewalld); backup first
+  takeover      No longer available: NFTBan never changes another firewall (says what to do)
   forward       Forwarding allows for routed/container traffic
                 (status | list | allow egress|uplink|publish|route|hostzone |
                 remove | migrate)
@@ -6608,8 +6615,9 @@ Safe change (automatic rollback):
   confirm [<apply_id>]
                 Keep the pending change (test a NEW connection first)
   rollback [<apply_id>] [--abandon]
-                Roll the pending change back now; --abandon clears a FAILED rollback
-                after you recovered the ruleset by hand
+                Roll the pending change back now; --abandon (as root) clears the hold of a
+                FAILED rollback after you recovered the ruleset by hand, or a hold without
+                a record. It refuses while parts of an apply are there and says the way out
 
 Firewall authority (v1.235):
   init, reload, rebuild, reset, restore and an active render-boot run only when NFTBan
@@ -6617,11 +6625,12 @@ Firewall authority (v1.235):
   emergency bypass. They REFUSE and change nothing when:
     - NFTBan is disabled (NFTBAN_ENABLED=false) .... run 'nftban enable' first
     - the installation was refused (another firewall is active)
-                     ... as root: NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
+                     ... resolve the conflict manually, then as root:
+                         /usr/lib/nftban/bin/nftban-installer --repair
     - the last install/upgrade was interrupted or failed
                      ... as root: /usr/lib/nftban/bin/nftban-installer --repair
     - the kernel parameter nftban=disabled is set for this boot
-  'nftban status' shows the reason. 'takeover' is the approval path and is not refused.
+  'nftban status' shows the reason.
 
 Examples:
   # Validate with strict mode (recommended before enabling)
@@ -6664,8 +6673,8 @@ EXTERNAL ADMIN SSH PORT (lockout-net):
   If admin SSH arrives on a port that is an EXTERNAL redirect/NAT to the real
   sshd listener (e.g. :55000 -> :22 via firewalld/iptables-nft/provider/panel),
   nftban does NOT own that redirect: ssh_ports stays the real listener set and a
-  rebuild/takeover may transiently disrupt the external port. Before rebuild /
-  reload / takeover, nftban session-whitelists your active SSH source IP (via the
+  rebuild may transiently disrupt the external port. Before rebuild /
+  reload, nftban session-whitelists your active SSH source IP (via the
   IPC whitelist-session path) so SSH survives by IP regardless of the port.
     - Declare the external port for a precise warning:
         export NFTBAN_EXTERNAL_ADMIN_SSH_PORTS=55000
@@ -6675,7 +6684,7 @@ EXTERNAL ADMIN SSH PORT (lockout-net):
   the NAT — keep the redirect in the host firewall layer.
 
 CTRL+C / INTERRUPTION:
-  Do NOT interrupt rebuild, reset, restore, reload, or takeover with
+  Do NOT interrupt rebuild, reset, restore or reload with
   Ctrl+C once execution has started. These operations apply nft rulesets
   in stages; an interrupted run can leave the kernel between rulesets
   with partial protection. If a recovery is needed after an interruption,
@@ -6684,7 +6693,7 @@ CTRL+C / INTERRUPTION:
 
 REQUIRES:
   Elevated privileges for mutating subcommands:
-    rebuild, reset, restore, reload, takeover, record --write.
+    rebuild, reset, restore, reload, record --write.
 
   Users in the nftban group may be authorized through PolicyKit/polkit
   rules for supported NFTBan operations.
@@ -6746,7 +6755,7 @@ What 'restore <firewall>' does (as of v1.229.x):
   non-zero exit rather than silently changing behaviour.
 
   To go back to another firewall by hand, use the RESTORE file of the backup
-  that the takeover wrote: /var/lib/nftban/backup/conflicts_fix_*_takeover/RESTORE
+  that a takeover of an older version wrote: /var/lib/nftban/backup/conflicts_fix_*_takeover/RESTORE
 
 EOF
 }
@@ -6803,7 +6812,7 @@ Examples:
   fi
 
 See also:
-  nftban health conflicts    - Detect and fix conflicting firewalls
+  nftban health conflicts    - Detect conflicting firewalls (NFTBan does not change them)
   nftban firewall rebuild    - Rebuild schema (keeps bans; whitelist reloaded from whitelist.d, runtime-only entries dropped)
   nftban firewall reset      - Complete reset (flush all data)
 

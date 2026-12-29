@@ -24,6 +24,9 @@ RequiresMountsFor=/etc/nftban /var/lib/nftban /usr/lib/nftban
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# v1.242: no ProtectSystem= or ReadOnlyPaths= here. This runs before the network, and if systemd could not
+# prepare such a view that early, the unit would not start and the host would boot without its bans.
+# It writes its record in /run/nftban-writers.
 ExecStart=/usr/lib/nftban/helpers/nftban-boot-early.sh content
 
 [Install]

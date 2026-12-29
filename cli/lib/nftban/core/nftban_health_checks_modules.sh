@@ -32,6 +32,10 @@ set -Eeuo pipefail
 [[ -n "${_NFTBAN_HEALTH_CHECKS_MODULES_LOADED:-}" ]] && return 0
 _NFTBAN_HEALTH_CHECKS_MODULES_LOADED=1
 
+# nftban_uint_vars: a number read from a file is checked before it is used (v1.242)
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_uint_vars >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # LOAD SHARED LIBRARIES
 # =============================================================================
@@ -90,7 +94,7 @@ nftban_health_check_modules() {
     # not enforced, or an authority that cannot be decided is a WARNING with its reason key.
     local _fa _fa_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fa_reasons=""
     if [[ -x "$_fa_core" ]]; then
-        if _fa=$("$_fa_core" feeds effective 2>/dev/null) && [[ -n "$_fa" ]]; then
+        if _fa=$("$_fa_core" feeds effective --kernel 2>/dev/null) && [[ -n "$_fa" ]]; then
             _fa_reasons=$(jq -r '(.reasons // []) as $r | (.texts // []) as $t | range(0; $r | length) | "[\($r[.])] \($t[.])"' <<<"$_fa" 2>/dev/null || true)
             # v1.238 part B3: the refresh state from the one reader (nftban-core feeds status):
             # failed downloads, stale/missing snapshots, the API key, the last full sync. Expiry
@@ -106,10 +110,11 @@ nftban_health_check_modules() {
             # the authority above says which feeds SHOULD be loaded ("enforced" = enabled feeds whose
             # file holds >=1 entry); only the kernel says what IS loaded. Feeds enforced while
             # blacklist_ipv4 + blacklist_ipv6 hold 0 elements = feed protection silently gone.
-            # Only "0 vs more than 0" is judged: these sets also hold geoban/country ranges and the
-            # interval sets merge/overlap CIDRs, so the kernel count never equals the feed entry
-            # count exactly and no ratio is claimed. Counted with nftban_nft_count_set_elements
-            # (nft -j, lib/nft_schema.sh); UNKNOWN (kernel unreadable) is never reported as OK.
+            # The set size is judged only as "0 vs more than 0": these sets also hold geoban/country
+            # ranges and the interval sets merge/overlap CIDRs. v1.242: the stored entries themselves
+            # are looked up in the kernel by nftban-core (.kernel, per family); less than half of them
+            # present is CRITICAL (same rule: evaluateFeedsKernelParity, module_health.go). Set size
+            # from nftban_nft_count_set_elements (nft -j, lib/nft_schema.sh); UNKNOWN (kernel unreadable) is never reported as OK.
             local _fk_enf _fk_v4=UNKNOWN _fk_v6=UNKNOWN _fk_sum=UNKNOWN
             _fk_enf=$(jq -r '(.enforced // []) | length' <<<"$_fa" 2>/dev/null || true)
             if [[ "$_fk_enf" =~ ^[1-9][0-9]*$ ]]; then
@@ -126,6 +131,14 @@ nftban_health_check_modules() {
                     module_issues+=("Feeds: UNKNOWN: $_fk_enf feed(s) enforced, but the kernel blacklist sets could not be read (blacklist_ipv4 = $_fk_v4, blacklist_ipv6 = $_fk_v6), so feed loading is NOT confirmed")
                     NFTBAN_HEALTH_WARNINGS+=("Feeds: kernel blacklist sets unreadable — feed loading NOT confirmed")
                     [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+                else
+                    local _fk_low
+                    _fk_low=$(jq -r '(.kernel // {}) | to_entries[] | select(.value.loaded * 2 < .value.stored)
+                        | "only \(.value.loaded) of \(.value.stored) stored IP\(.key) feed entries are in the kernel"' <<<"$_fa" 2>/dev/null || true)
+                    if [[ -n "$_fk_low" ]]; then
+                        module_issues+=("Feeds: CRITICAL: ${_fk_low//$'\n'/; }. The other feed addresses are NOT blocked. Next: nftban sync")
+                        status=$HEALTH_CRITICAL
+                    fi
                 fi
             fi
         else
@@ -551,11 +564,9 @@ nftban_health_check_botguard() {
     # Check HTTP Bot Guard module health
     # Validates: config exists, directories exist, permissions, crawler configs, daemon integration
     # Returns: 0=OK, 1=Warning, 2=Error
-    # Auto-fix: Creates missing dirs with correct ownership
 
     local status=$HEALTH_OK
     local botguard_issues=()
-    local auto_fixed=0
 
     local config_dir="${NFTBAN_CONFIG_DIR:-/etc/nftban}"
     local botguard_conf="$config_dir/conf.d/botguard/main.conf"
@@ -580,59 +591,26 @@ nftban_health_check_botguard() {
         status=$HEALTH_WARNING
     fi
 
-    # Check data directory (auto-fix if root)
-    if [[ ! -d "$botguard_data" ]]; then
-        if [[ $EUID -eq 0 ]]; then
-            mkdir -p "$botguard_data" && chown nftban:nftban "$botguard_data" && chmod 750 "$botguard_data"
-            botguard_issues+=("Data directory created (auto-fix): $botguard_data")
-            ((auto_fixed++))
-        else
-            botguard_issues+=("Data directory missing: $botguard_data")
-            botguard_issues+=("FIX: mkdir -p $botguard_data && chown nftban:nftban $botguard_data && chmod 750 $botguard_data")
+    # Data and log directory. v1.242: a check only reports; the repair works on the entered directory.
+    local bg_dir bg_what bg_owner
+    for bg_what in Data Log; do
+        if [[ "$bg_what" == Data ]]; then bg_dir="$botguard_data"; else bg_dir="$botguard_log"; fi
+        if [[ -L "$bg_dir" ]]; then
+            botguard_issues+=("$bg_what directory is a link: $bg_dir (a real directory is required)")
             status=$HEALTH_WARNING
-        fi
-    else
-        # Verify ownership
-        local owner
-        owner=$(stat -c '%U:%G' "$botguard_data" 2>/dev/null || echo "unknown")
-        if [[ "$owner" != "nftban:nftban" ]]; then
-            if [[ $EUID -eq 0 ]]; then
-                chown nftban:nftban "$botguard_data" && chmod 750 "$botguard_data"
-                botguard_issues+=("Data directory ownership fixed (auto-fix): $botguard_data")
-                ((auto_fixed++))
-            else
-                botguard_issues+=("Data directory wrong ownership: $botguard_data (is $owner, expected nftban:nftban)")
+        elif [[ ! -d "$bg_dir" ]]; then
+            botguard_issues+=("$bg_what directory missing: $bg_dir")
+            botguard_issues+=("FIX: nftban health fix directories")
+            status=$HEALTH_WARNING
+        else
+            bg_owner=$(stat -c '%U:%G' "$bg_dir" 2>/dev/null || echo "unknown")
+            if [[ "$bg_owner" != "nftban:nftban" ]]; then
+                botguard_issues+=("$bg_what directory wrong ownership: $bg_dir (is $bg_owner, expected nftban:nftban)")
+                botguard_issues+=("FIX: nftban permissions enforce")
                 status=$HEALTH_WARNING
             fi
         fi
-    fi
-
-    # Check log directory (auto-fix if root)
-    if [[ ! -d "$botguard_log" ]]; then
-        if [[ $EUID -eq 0 ]]; then
-            mkdir -p "$botguard_log" && chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-            botguard_issues+=("Log directory created (auto-fix): $botguard_log")
-            ((auto_fixed++))
-        else
-            botguard_issues+=("Log directory missing: $botguard_log")
-            botguard_issues+=("FIX: mkdir -p $botguard_log && chown nftban:nftban $botguard_log && chmod 750 $botguard_log")
-            status=$HEALTH_WARNING
-        fi
-    else
-        # Verify ownership
-        local owner
-        owner=$(stat -c '%U:%G' "$botguard_log" 2>/dev/null || echo "unknown")
-        if [[ "$owner" != "nftban:nftban" ]]; then
-            if [[ $EUID -eq 0 ]]; then
-                chown nftban:nftban "$botguard_log" && chmod 750 "$botguard_log"
-                botguard_issues+=("Log directory ownership fixed (auto-fix): $botguard_log")
-                ((auto_fixed++))
-            else
-                botguard_issues+=("Log directory wrong ownership: $botguard_log (is $owner, expected nftban:nftban)")
-                status=$HEALTH_WARNING
-            fi
-        fi
-    fi
+    done
 
     # Check if enabled - verify sets exist when enabled
     local enabled="false"
@@ -927,8 +905,8 @@ nftban_health_check_communication() {
     local spool_dir="${NFTBAN_MAIL_SPOOL_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/mailspool}"
     local depth=0 oldest_age=0
     if [[ -d "$spool_dir" ]]; then
-        depth=$(find "$spool_dir" -name "*.mail" -type f 2>/dev/null | wc -l)
-        local _m; _m=$(find "$spool_dir" -name "*.mail" -type f -printf '%T@\n' 2>/dev/null | sort -n | head -n1)
+        depth=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f 2>/dev/null | wc -l)
+        local _m; _m=$(find "$spool_dir" -mindepth 2 -maxdepth 2 -name "meta.sh" -type f -printf '%T@\n' 2>/dev/null | sort -rn | tail -n1)
         [[ -n "$_m" ]] && oldest_age=$(( $(date +%s) - ${_m%.*} ))
     fi
     if [[ "${depth:-0}" -ge "$spool_warn_depth" && "${depth:-0}" -gt 0 ]]; then
@@ -941,6 +919,7 @@ nftban_health_check_communication() {
     local lf_ts ls_ts
     lf_ts=$(cat "${counters}/mail_last_failure_ts" 2>/dev/null || echo 0)
     ls_ts=$(cat "${counters}/mail_last_success_ts" 2>/dev/null || echo 0)
+    nftban_uint_vars lf_ts ls_ts
     if [[ "${lf_ts:-0}" -gt 0 && "${lf_ts:-0}" -ge "${ls_ts:-0}" ]]; then
         local age=$(( $(date +%s) - lf_ts ))
         if [[ "$age" -le "$lastfail_warn_age" ]]; then
@@ -1236,6 +1215,11 @@ _nftban_health_botscan_web_expected() {
 # Args: health_state timer last. Return 0 and print the state; 1 = not one of these states.
 _nftban_health_botscan_neutral() {
     local hs="$1" timer="$2" last="$3" run since up age st
+    # v1.242: a stopped timer is a fault only while NFTBan is switched on.
+    if [[ "$timer" != "active" ]] && declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        printf 'not running: NFTBan is switched off'
+        return 0
+    fi
     [[ "$timer" == "active" ]] || return 1
     IFS=' ' read -r run _ _ < <(_nftban_health_botscan_run_staleness "$last")
     if [[ "$hs" == NO_INPUT_* && "$run" == "FRESH" ]]; then
@@ -1283,6 +1267,24 @@ _nftban_health_botscan_mode_error() {
         return 0
     fi
     printf 'CONFIG ERROR: invalid BOTSCAN_ACTION_MODE="%s" in %s (accepted: alert, ban, both) — BotScan does NOT ban' "$_v" "$_s"
+}
+
+# v1.242: why the coverage is degraded, in one text shared with 'nftban status' and 'nftban botscan
+# status' (core/nftban_botscan_adaptive.sh nftban_botscan_state_reason). Args: health_state
+# [cause]. Prints "cause; effect; next: action", or the cause alone. Read in a subshell: the module sets
+# readonly paths.
+_nftban_health_botscan_cause() {
+    local r="" c="" e="" n=""
+    r="$(
+        # shellcheck source=/dev/null
+        declare -F nftban_botscan_state_reason >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_botscan_adaptive.sh" 2>/dev/null
+        nftban_botscan_state_reason "$1" "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null
+    )" || r=""
+    IFS=$'\t' read -r c e n <<< "$r" || true
+    if [[ -z "$c" ]]; then printf 'some sources not scanned'
+    elif [[ "${2:-}" == "cause" ]]; then printf '%s' "$c"
+    else printf '%s; %s; next: %s' "$c" "$e" "$n"; fi
 }
 
 _nftban_health_render_botscan() {
@@ -1403,9 +1405,9 @@ _nftban_health_render_botscan() {
         verdict="ENABLED but NOT SCANNING — last scan was $(_nftban_health_botscan_age_human "$_bs_age") ago (stale; no run within ${_NFTBAN_BOTSCAN_STALE_CYCLES} scan cycles / ${_bs_age_thr}s)"
     elif [[ "$hs" == DEGRADED_* || "$hs" == NO_INPUT_* ]]; then
         if [[ "$_bs_enf" == "PROVEN" ]]; then
-            verdict="ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
+            verdict="ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement PROVEN by durable ban evidence"
         else
-            verdict="ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement UNPROVEN (no ban evidence recorded — not the same as proven absent)"
+            verdict="ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement UNPROVEN (no ban evidence recorded — not the same as proven absent)"
         fi
     elif [[ "$timer" != "active" ]]; then
         verdict="ENABLED but timer ${timer} — not scanning on schedule"
@@ -1493,6 +1495,7 @@ nftban_health_check_botscan() {
         elif _bs_neutral=$(_nftban_health_botscan_neutral "$hs" "$timer" "$last"); then
             # v1.241 UX-12: not OK and not a malfunction. UNKNOWN is not counted as a warning.
             NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner enabled · ${_bs_neutral}"
+            NFTBAN_HEALTH_UNKNOWN_EXPECTED="${NFTBAN_HEALTH_UNKNOWN_EXPECTED:-} botscan"
             status=${HEALTH_UNKNOWN:-6}
         elif [[ "$hs" == "UNKNOWN" ]]; then
             # v1.231.0 P0-C (G-05) — see the renderer above. UNKNOWN is what the
@@ -1523,9 +1526,9 @@ nftban_health_check_botscan() {
             [[ -s "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl" ]] && _bs_enf2="PROVEN"
             [[ "$hs" == NO_INPUT_* ]] && _bs_web=$(_nftban_health_botscan_web_expected)
             if [[ "$_bs_enf2" == "PROVEN" ]]; then
-                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement PROVEN by durable ban evidence"
+                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement PROVEN by durable ban evidence"
             else
-                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED (some sources not scanned); enforcement UNPROVEN (no ban evidence recorded)"
+                NFTBAN_HEALTH_ISSUES["botscan"]="HTTP Exploit Scanner ENABLED · ${hs} — COVERAGE DEGRADED ($(_nftban_health_botscan_cause "$hs")); enforcement UNPROVEN (no ban evidence recorded)"
             fi
             [[ -n "$_bs_web" ]] && NFTBAN_HEALTH_ISSUES["botscan"]+="; no web access log found, but ${_bs_web}"
             status=$HEALTH_WARNING
@@ -1566,7 +1569,7 @@ nftban_health_check_botscan() {
 
 export -f _nftban_health_botscan_facts _nftban_health_botscan_collect _nftban_health_render_botscan nftban_health_check_botscan _nftban_health_botscan_mode_error
 export -f _nftban_health_botscan_stale_threshold _nftban_health_botscan_run_staleness _nftban_health_botscan_age_human
-export -f _nftban_health_botscan_web_expected _nftban_health_botscan_neutral
+export -f _nftban_health_botscan_web_expected _nftban_health_botscan_neutral _nftban_health_botscan_cause
 export -f nftban_health_check_communication _health_eval_communication_component
 export -f nftban_health_check_modules nftban_health_check_geoip
 export -f nftban_health_check_geoban nftban_health_check_databases

@@ -30,12 +30,11 @@ const (
 	// Fresh means no conflicting firewalls — clean slate.
 	Fresh Decision = "FRESH"
 
-	// Takeover means conflicts exist but takeover is approved
-	// (via env var, --takeover flag, or panel auto-approve when explicitly
-	// enabled by --panel-auto-takeover).
+	// Takeover is only read from the state file of a version before v1.242. No run decides it
+	// any more: NFTBan never takes over from another firewall.
 	Takeover Decision = "TAKEOVER"
 
-	// Abort means conflicts exist and takeover is not approved.
+	// Abort means another firewall is active or starts at boot.
 	Abort Decision = "ABORT"
 
 	// Ambiguous means the host is in a half-installed / crashed state —

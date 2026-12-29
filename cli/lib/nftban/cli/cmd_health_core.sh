@@ -31,6 +31,9 @@ set -Eeuo pipefail
 [[ -n "${_CMD_HEALTH_CORE_LOADED:-}" ]] && return 0
 _CMD_HEALTH_CORE_LOADED="true"
 
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
+
 # =============================================================================
 # COMMAND: check
 # =============================================================================
@@ -42,7 +45,6 @@ _CMD_HEALTH_CORE_LOADED="true"
 nftban_health_write_status_cache() {
     local result="${1:-}"
     local cache_dir="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/health"
-    local _hc_tmp="${cache_dir}/health_status.cache.tmp"
     local _hc_val
     case "$result" in
         0) _hc_val="PROTECTED" ;;
@@ -50,10 +52,8 @@ nftban_health_write_status_cache() {
         2) _hc_val="ERROR" ;;
         *) _hc_val="UNKNOWN" ;;
     esac
-    mkdir -p "$cache_dir" 2>/dev/null || true
-    { printf '%s\n' "$_hc_val" > "$_hc_tmp"; } 2>/dev/null || return 0
-    chmod 644 "$_hc_tmp" 2>/dev/null || true
-    mv -f "$_hc_tmp" "${cache_dir}/health_status.cache" 2>/dev/null || true
+    nftban_make_dir "$cache_dir" || true
+    nftban_put_line "${cache_dir}/health_status.cache" "$_hc_val" 022 || true
 }
 
 nftban_health_cmd_check() {
@@ -157,8 +157,13 @@ nftban_health_cmd_check() {
 
     # Write health status to cache file (for banner display)
     if [[ $cache_status -eq 1 ]]; then
-        # (nftban_health_cache_write never existed; the direct write was always the path taken.)
-        nftban_health_write_status_cache "$result"
+        # v1.242: clean, but a protection in use was not checked: UNKNOWN, not PROTECTED.
+        if [[ $result -eq 0 && ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+            nftban_health_write_status_cache unknown
+        else
+            # (nftban_health_cache_write never existed; the direct write was always the path taken.)
+            nftban_health_write_status_cache "$result"
+        fi
     fi
 
     # Render results (unless quiet)
@@ -209,12 +214,25 @@ nftban_health_cmd_brief() {
     local total_checks="${NFTBAN_HEALTH_TOTAL_CHECKS:-0}"
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
-    local ok_count=$((total_checks - error_count - warning_count))
+    # v1.242: a check without a result has not passed.
+    local unknown_count="${NFTBAN_HEALTH_UNKNOWN_COUNT:-0}" _unk=""
+    local not_checked="${NFTBAN_HEALTH_NOTCHECKED_NAMES:-}"
+    local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
+    [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
 
-    local info_count=$((warning_count + error_count))
-    if [[ $error_count -gt 0 ]]; then
-        echo "ERROR | ${ok_count} checks passed | ${error_count} errors, ${warning_count} warnings"
+    # v1.242: a protection in use that was not checked: the word is UNKNOWN; exit codes unchanged.
+    [[ -z "$not_checked" ]] || _unk=", not checked: ${not_checked// /, }"
+
+    local info_count=$((warning_count + error_count)) _nb=""
+    # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+    if [[ $error_count -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        # Switched off by the administrator: the exit code is the same, the words are not an alarm.
+        [[ "$_nb" != disabled ]] || { echo "NOT ACTIVE | ${NFTBAN_OFF_TEXT:-NFTBan is switched off} | ${warning_count} warnings${_unk}"; return 1; }
+        echo "WARNING | ${ok_count} checks passed | ${warning_count} warnings${_unk} | NEW BANS ARE NOT APPLIED (${_nb}), see nftban status"
+        return 1
+    elif [[ $error_count -gt 0 ]]; then
+        echo "ERROR | ${ok_count} checks passed | ${error_count} errors, ${warning_count} warnings${_unk}"
         return 2
     elif [[ $warning_count -gt 0 ]]; then
         # v1.235 (BUG-HEALTH-BRIEF-NAMES-METRICS-INACTIVE-FROM-A-RETIRED-UNIT): the
@@ -228,12 +246,14 @@ nftban_health_cmd_brief() {
         local reasons="${NFTBAN_HEALTH_WARNING_NAMES:-}"
         reasons="${reasons// /, }"
         [[ -n "$reasons" ]] || reasons="unnamed"
-        echo "OK | ${ok_count} checks passed | ${info_count} info (${reasons})"
+        if [[ -n "$not_checked" ]]; then echo "UNKNOWN | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"
+        else echo "OK | ${ok_count} checks passed | ${info_count} info (${reasons})${_unk}"; fi
         # v1.39.0: --strict makes warnings fail
         [[ $strict_mode -eq 1 ]] && return 1
         return 0
     else
-        echo "OK | ${total_checks} checks passed | 0 info"
+        if [[ -n "$not_checked" ]]; then echo "UNKNOWN | ${ok_count} checks passed | 0 info${_unk}"
+        else echo "OK | ${ok_count} checks passed | 0 info${_unk}"; fi
         return 0
     fi
 }
@@ -257,6 +277,14 @@ nftban_health_cmd_summary() {
     # Run all checks (capture result)
     local result=0
     nftban_health_check_all >/dev/null 2>&1 || result=$?
+
+    # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+    local _nb=""
+    if [[ ${NFTBAN_HEALTH_ERROR_COUNT:-0} -eq 0 ]] && _nb=$(nftban_no_new_bans_reason); then
+        [[ "$_nb" != disabled ]] || { echo "Health: NOT ACTIVE: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}, ${NFTBAN_HEALTH_WARNING_COUNT:-0} warnings"; return 1; }
+        echo "Health: WARNING (NEW BANS ARE NOT APPLIED: ${_nb}; ${NFTBAN_HEALTH_WARNING_COUNT:-0} warnings), see nftban status"
+        return 1
+    fi
 
     # v1.37.1: render_summary now returns 0=OK/WARNING, 2=ERROR
     nftban_health_render_summary
@@ -530,7 +558,7 @@ nftban_health_cmd_fix() {
             # If whitelist is not synced FIRST, the admin gets locked out.
             #
             # CORRECT ORDER:
-            # 1. Conflicting firewalls: disable firewalld/fail2ban; report UFW and CSF with the takeover command; no package removal (v1.241 row 1248)
+            # 1. Other firewalls and fail2ban: only named, never changed (v1.242)
             # 2. Fix directories (needed for whitelist sync)
             # 3. Fix permissions (needed for nftables access)
             # 4. Fix whitelist (MUST be BEFORE nftables creates DROP chains)
@@ -539,56 +567,19 @@ nftban_health_cmd_fix() {
             # 7. Fix everything else
             # =================================================================
 
-            # v1.48.0: conflicting firewalls. v1.241 row 1248: UFW is reported, never removed.
-            echo "[1/9] Conflicting firewalls (no package is removed)..."
-            if command -v apt-get &>/dev/null; then
-                # Debian/Ubuntu. v1.241 row 1248 (owner 2026-12-20): health fix never removes
-                # UFW or any other package (it ran `apt-get remove -y ufw`). It reports the
-                # conflict and names the explicit takeover, which backs up and asks first.
-                if command -v ufw &>/dev/null; then
-                    if systemctl is-active --quiet ufw 2>/dev/null; then
-                        echo "  ⚠ UFW is active: its rules are applied in addition to NFTBan's (a packet dropped by either is dropped)"
-                        echo "    Not changed here. To hand the firewall over to NFTBan (backs up, asks, then disables UFW and any other running conflicting firewall):"
-                        echo "    nftban health conflicts --fix"
-                    else
-                        echo "  ✓ UFW is installed but not active: no conflict (left as is)"
-                    fi
+            # v1.242 (owner 2026-12-29): other firewalls and fail2ban are named, never changed.
+            local _hf_conflicts=unknown
+            echo "[1/9] Other firewalls and fail2ban (only named, never changed)..."
+            if nftban_fw_guide_load; then
+                _hf_conflicts="$(nftban_fw_conflict_names)" || _hf_conflicts=unknown
+                if [[ -n "$_hf_conflicts" ]]; then
+                    echo "  ⚠ $(nftban_fw_conflict_summary)"
+                    echo "    NFTBan did not change them."
+                else
+                    echo "  ✓ None is active or starts at boot"
                 fi
-            elif command -v dnf &>/dev/null; then
-                # RHEL/Fedora
-                systemctl disable --now firewalld 2>/dev/null && echo "  ✓ Disabled firewalld" || true
-            fi
-            systemctl disable --now fail2ban 2>/dev/null && echo "  ✓ Disabled fail2ban" || true
-            # v1.241 row 1248 (owner 2026-12-20): CSF/LFD is NOT disabled here any more. The old
-            # `csf -x` + systemctl stop/disable wrote no restore record, and on DirectAdmin
-            # custombuild can re-arm CSF. The existing reversible path is `nftban firewall takeover`
-            # (installer switchop: DirectAdmin `build set csf no`, csf -> csf.disabled, restore
-            # record). Report the state (no vendor binary is run) and print that command.
-            if command -v csf &>/dev/null || [[ -f /etc/csf/csf.conf ]]; then
-                if ! declare -F _nftban_csf_activity >/dev/null 2>&1 || ! declare -F nftban_detect_panel >/dev/null 2>&1; then
-                    # shellcheck source=/dev/null
-                    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_firewall_conflicts.sh" 2>/dev/null || true
-                fi
-                local _csf_state="cannot-verify" _csf_panel="none"
-                declare -F _nftban_csf_activity >/dev/null 2>&1 && _csf_state="$(_nftban_csf_activity)"
-                declare -F nftban_detect_panel >/dev/null 2>&1 && _csf_panel="$(nftban_detect_panel 2>/dev/null)"
-                case "$_csf_state" in
-                    not-active) echo "  ✓ CSF is installed but not active: no conflict (left as is)" ;;
-                    *)
-                        if [[ "$_csf_state" == active ]]; then
-                            echo "  ⚠ CSF is active (csf/lfd): its rules are applied in addition to NFTBan's"
-                        else
-                            echo "  ? CSF is installed; its state cannot be verified (systemd did not answer)"
-                        fi
-                        echo "    Not changed here. To hand it over (backup first, CSF binary renamed, config kept;"
-                        echo "    undo by hand, see the RESTORE file in the backup that the takeover prints):"
-                        if [[ -n "$_csf_panel" && "$_csf_panel" != none ]]; then
-                            echo "    nftban firewall takeover --panel-auto-takeover   (control panel: $_csf_panel)"
-                        else
-                            echo "    nftban firewall takeover"
-                        fi
-                        ;;
-                esac
+            else
+                echo "  ? Not checked: lib/firewall_conflict_guide.sh could not be loaded"
             fi
 
             echo ""
@@ -612,7 +603,9 @@ nftban_health_cmd_fix() {
             # v1.48.0: Centralized ghost table cleanup (replaces hardcoded list)
             echo ""
             echo "[5/9] Cleaning ghost nftables tables..."
-            if declare -f nftban_cleanup_ghost_tables &>/dev/null; then
+            if [[ -n "$_hf_conflicts" ]]; then
+                echo "  Skipped: a table can belong to the other firewall (see [1/9])"
+            elif declare -f nftban_cleanup_ghost_tables &>/dev/null; then
                 nftban_cleanup_ghost_tables
             else
                 # Fallback if function not loaded
@@ -771,10 +764,7 @@ nftban_health_cmd_nagios() {
     local error_count="${NFTBAN_HEALTH_ERROR_COUNT:-0}"
     local warning_count="${NFTBAN_HEALTH_WARNING_COUNT:-0}"
     # v1.241 UX-12: a check without a result (HEALTH_UNKNOWN) is not a problem and has not passed.
-    local unknown_count=0 _r _unk=""
-    for _r in "${NFTBAN_HEALTH_RESULTS[@]}"; do
-        [[ "$_r" == "${HEALTH_UNKNOWN:-6}" ]] && unknown_count=$((unknown_count + 1))
-    done
+    local unknown_count="${NFTBAN_HEALTH_UNKNOWN_COUNT:-0}" _unk=""
     [[ $unknown_count -gt 0 ]] && _unk=", ${unknown_count} without a result"
     local ok_count=$((total_checks - error_count - warning_count - unknown_count))
     [[ $ok_count -lt 0 ]] && ok_count=0
@@ -792,6 +782,7 @@ nftban_health_cmd_nagios() {
         ban_count=$(nftban_count_sum "${_e4##* }" "${_e6##* }")
     fi
     [[ "$ban_count" =~ ^[0-9]+$ ]] || ban_count=U
+    local _nb=""
 
     # Perfdata format: label=value[;warn;crit;min;max]
     local perfdata="checks=${total_checks} ok=${ok_count} warnings=${warning_count} errors=${error_count} bans=${ban_count}"
@@ -799,9 +790,18 @@ nftban_health_cmd_nagios() {
     if [[ $error_count -gt 0 ]]; then
         echo "CRITICAL - NFTBan: ${error_count} errors, ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 2
+    elif _nb=$(nftban_no_new_bans_reason); then
+        # v1.242 (QA3-083): a host that refuses every new ban is not OK.
+        [[ "$_nb" != disabled ]] || { echo "WARNING - NFTBan: NOT ACTIVE, ${NFTBAN_OFF_TEXT:-NFTBan is switched off}, ${warning_count} warnings | ${perfdata}"; return 1; }
+        echo "WARNING - NFTBan: NEW BANS ARE NOT APPLIED (${_nb}), ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
+        return 1
     elif [[ $warning_count -gt 0 ]]; then
         echo "WARNING - NFTBan: ${warning_count} warnings of ${total_checks} checks | ${perfdata}"
         return 1
+    elif [[ ${NFTBAN_HEALTH_NOTCHECKED_COUNT:-0} -gt 0 ]]; then
+        # v1.242: the word is UNKNOWN; the exit code stays 0, as before.
+        echo "UNKNOWN - NFTBan: ${ok_count} checks passed, not checked: ${NFTBAN_HEALTH_NOTCHECKED_NAMES// /, } | ${perfdata}"
+        return 0
     else
         echo "OK - NFTBan: $((total_checks - unknown_count)) checks passed${_unk} | ${perfdata}"
         return 0

@@ -476,7 +476,7 @@ check_ledger() {
 
     # 3c — statuses this guard cannot decide
     not_yet_verified "ledger rows above STATICALLY_REACHABLE (FIXTURE_PROVEN / TRAFFIC_PROVEN / SUSTAINED) cannot be confirmed statically" \
-        "on a live target: nftban portscan mode set suricata && nftban portscan check && nft list set ip nftban portscan_offenders"
+        "on a live target: nftban portscan mode set suricata && nftban portscan check --ban && nft list set ip nftban portscan_offenders"
 }
 
 # =============================================================================

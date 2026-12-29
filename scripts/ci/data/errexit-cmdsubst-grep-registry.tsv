@@ -21,7 +21,6 @@
 cli/lib/nftban/cli/cmd_health_analysis.sh	DEBT	UNTRIAGED-v1235-H1	match=$(grep -iE "^[[:space:]]*${directive}[[:space:]]" "$f" 2>/dev/null | awk '{print $2}' | tail -n1)
 cli/lib/nftban/cli/cmd_status.sh	DEBT	UNTRIAGED-v1235-H1	authority=$(grep '^AUTHORITY=' "$state_file" 2>/dev/null | head -1 | cut -d= -f2-)
 cli/lib/nftban/cli/cmd_status.sh	DEBT	UNTRIAGED-v1235-H1	conflicts=$(grep '^CONFLICTS=' "$state_file" 2>/dev/null | head -1 | cut -d= -f2-)
-cli/lib/nftban/cli/cmd_status.sh	DEBT	UNTRIAGED-v1235-H1	source_index_count=$(echo "$si_resp" | grep -o '"count":[0-9]*' | head -1 | cut -d: -f2)
 cli/lib/nftban/cli/cmd_status.sh	DEBT	UNTRIAGED-v1235-H1	_json_auth_state=$(grep '^AUTHORITY=' "$_json_auth_file" 2>/dev/null | head -1 | cut -d= -f2-)
 cli/lib/nftban/cli/cmd_status.sh	DEBT	UNTRIAGED-v1235-H1	_json_auth_conflicts=$(grep '^CONFLICTS=' "$_json_auth_file" 2>/dev/null | head -1 | cut -d= -f2-)
 cli/lib/nftban/core/nftban_health_checks_config.sh	DEBT	UNTRIAGED-v1235-H1	first_data_line=$(grep -v '^[[:space:]]*#\|^[[:space:]]*$' "$conf_file" 2>/dev/null | head -1)

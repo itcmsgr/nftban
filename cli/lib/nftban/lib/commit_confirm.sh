@@ -18,10 +18,15 @@
 
 [[ -n "${_NFTBAN_COMMIT_CONFIRM_LOADED:-}" ]] && return 0 2>/dev/null || true
 _NFTBAN_COMMIT_CONFIRM_LOADED=1
+# v1.242: systemd starts this library itself (nftban-commit-confirm-boot.service); same locale as env.sh.
+export LC_ALL=C.UTF-8
 
 # v1.236: the rollback transaction goes through the write boundary.
 # shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
 source "${BASH_SOURCE[0]%/*}/nft_writers.sh"
+# The kinds of a hold and their texts. Without it every hold is "unknown": refused, never removed.
+# shellcheck source=/usr/lib/nftban/lib/lifecycle_facts.sh
+source "${BASH_SOURCE[0]%/*}/lifecycle_facts.sh" 2>/dev/null || true
 
 CC_STATE_DIR="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
 CC_RECORD="${CC_STATE_DIR}/commit-confirm.state"
@@ -237,10 +242,33 @@ cc_unlock() { flock -u 9 2>/dev/null || true; exec 9>&-; return 0; }
 
 cc_status() { cc_get status; }
 
+# What the hold is, and the way out of it (texts: lifecycle_facts.sh).
+_cc_hold_say() { "nftban_cc_hold_$1" "$2" "$(cc_get apply_id)" 2>/dev/null || printf 'a rollback hold is set'; }
+_cc_hold_way() {
+    case "$1" in
+        failed|pending|stale|no-record) echo "  Next, as root: $(_cc_hold_say next "$1")" ;;
+        *)
+            echo "  The way out, as root:"
+            echo "    1. nftban disable all    Without --flush-rules: the loaded rules stay. It ends with exit code 1 and a warning"
+            echo "                             about the boot rules. That is expected here."
+            echo "    2. nftban enable         It loads the rules again."
+            echo "    3. Confirm it with the command that enable prints. Without that the rules are rolled back."
+            echo "  Do not restart the server between these steps: until enable has ended, no NFTBan rule loads at a boot." ;;
+    esac
+    return 0
+}
+
 # Refusal used by every rule-loading path while a rollback has failed (owner D10:
 # no silent change of the kernel state that recovery depends on).
+_cc_hold_kind() { local k; k="$(nftban_cc_hold_kind "$CC_STATE_DIR" 2>/dev/null)" || k=unknown; printf '%s' "${k:-unknown}"; }
 cc_refuse_if_rollback_failed() {
-    [[ -e "$CC_FAILED_MARK" ]] || return 0
+    local kind; kind="$(_cc_hold_kind)"
+    [[ "$kind" != none ]] || return 0
+    if [[ "$kind" != failed ]]; then
+        echo "REFUSED: $1: $(_cc_hold_say text "$kind"); the current kernel state is kept." >&2
+        _cc_hold_way "$kind" >&2
+        return 1
+    fi
     echo "REFUSED: $1: a commit-confirm ROLLBACK FAILED (apply $(cc_get apply_id)); the current kernel state is kept for recovery." >&2
     echo "  Reason: $(cc_get error)" >&2
     echo "  Recover: 'nftban firewall rollback $(cc_get apply_id)' (retry), or from the console" >&2
@@ -257,7 +285,7 @@ cc_apply_begin() {
     command -v flock >/dev/null 2>&1 && command -v systemd-run >/dev/null 2>&1 \
         || { echo "REFUSED: rebuild --confirm needs flock and systemd-run" >&2; return 1; }
     cc_lock || { echo "REFUSED: commit-confirm lock busy" >&2; return 1; }
-    if [[ -e "$CC_FAILED_MARK" ]]; then cc_unlock; cc_refuse_if_rollback_failed "rebuild --confirm"; return 1; fi
+    if [[ "$(_cc_hold_kind)" != none ]]; then cc_unlock; cc_refuse_if_rollback_failed "rebuild --confirm"; return 1; fi
     if [[ "$(cc_status)" == "pending" ]]; then
         echo "REFUSED: apply $(cc_get apply_id) is still pending (deadline $(cc_utc "$(cc_get deadline_epoch)")). Confirm or roll it back first:" >&2
         echo "  nftban firewall confirm $(cc_get apply_id)    |    nftban firewall rollback $(cc_get apply_id)" >&2
@@ -324,23 +352,34 @@ cc_apply_begin() {
         fi
         printf '%s\t%s\t%s\n' "$_p" "$_b" "$_c" >> "$CC_WORK/changeset"
     done < "$CC_WORK/changeset.all"
+    # v1.242: the firewalls that 'nftban enable' switched off for this apply; every rollback starts them again.
+    local prev_fw="${NFTBAN_PREVIOUS_FIREWALLS:-}"
+    if ! _cc_previous_firewalls_valid "$prev_fw"; then
+        echo "REFUSED: the state of the earlier firewall could not be recorded" >&2
+        rm -rf "$CC_WORK"; cc_unlock; return 1
+    fi
     now=$(cc_now); deadline=$(( now + grace ))
     cc_write_record "apply_id=$id" "status=pending" "deadline_epoch=$deadline" "grace=$grace" \
-        "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "candidate_projection_sha=" "confirm_requested=" "conflicts=" \
+        "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "candidate_projection_sha=" "confirm_requested=" "conflicts=" "previous_firewalls=$prev_fw" \
         || { rm -rf "$CC_WORK"; cc_unlock; return 1; }
     # ARM before any change: the deadline rollback AND its bounded retries (v1.239.1, see
     # _cc_arm_retry). A failure to arm any of them aborts with nothing changed.
     # v1.239.1: systemd-run's own error is kept (it used to go to /dev/null).
     local _arm_err _k
     # v1.241 row 1313: the rollback units run with the nftban group (CC_ROLLBACK_GROUP), see cc_restore_changeset.
-    if ! _arm_err=$(systemd-run --quiet --property="$CC_ROLLBACK_GROUP" --unit="nftban-commit-rollback-${id}" --on-active="${grace}s" \
+    # v1.242: systemd runs the start of the earlier firewall after the rollback program, see cc_previous_firewalls_after.
+    local _post=()
+    [[ -z "$prev_fw" ]] || _post=(--property="ExecStopPost=/bin/bash -c \". ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh && cc_previous_firewalls_after $id\"")
+    local CC_TIMER
+    _cc_timer_in "$grace"
+    if ! _arm_err=$(systemd-run --quiet --property="$CC_ROLLBACK_GROUP" "${_post[@]}" --unit="nftban-commit-rollback-${id}" "${CC_TIMER[@]}" \
             --timer-property=AccuracySec=1s --description="NFTBan commit-confirm rollback for apply ${id}" \
             "$CC_NFTBAN_BIN" firewall rollback "$id" --auto 2>&1 >/dev/null); then
         echo "REFUSED: the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
         rm -f "$CC_RECORD"; rm -rf "$CC_WORK"; cc_unlock; return 1
     fi
     for (( _k = 1; _k <= CC_RETRY_MAX; _k++ )); do
-        if ! _arm_err=$(_cc_arm_retry "$id" "$_k" "$grace" 2>&1 >/dev/null); then
+        if ! _arm_err=$(_cc_arm_retry "$id" "$_k" "$grace" "${_post[@]}" 2>&1 >/dev/null); then
             echo "REFUSED: retry ${_k}/${CC_RETRY_MAX} of the automatic rollback could not be armed (systemd-run failed: $(_cc_oneline "$_arm_err")); nothing was changed." >&2
             _cc_stop_rollback_timers "$id"
             rm -f "$CC_RECORD"; rm -rf "$CC_WORK"; cc_unlock; return 1
@@ -648,16 +687,32 @@ _cc_restore_list() {
 # protection): the rollback keeps them as they are NOW, not as they were before the apply.
 CC_RUNTIME_SETS="blacklist_manual_ipv4 blacklist_manual_ipv6 http_bot_ban http_bot_ban6 http_bot_emergency http_bot_emergency6 campaign_prefix_ipv4"
 
+# _cc_ban_ranges_now <file>: v1.242: blacklist_ipv4/_ipv6 hold the stored ranges (feeds, countries, files)
+# and the timed network bans. Their content is made as for a reload, from the restored configuration:
+# stored ranges and live timed bans with their remaining time. No file = not possible (reason on stdout).
+_cc_ban_ranges_now() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" why=""
+    if [[ ! -x "$core" ]]; then why="nftban-core not found"
+    elif ! "$core" ruleset content > "$1" 2> "$1.err" || ! grep -q '^RULESET_CONTENT ' "$1.err"; then why="$(_cc_oneline "$(tail -n 1 "$1.err" 2>/dev/null)")"; fi
+    rm -f "$1.err"
+    [[ -z "$why" ]] || { rm -f "$1"; printf '%s' "$why"; }
+}
+
 # _cc_rollback_lists_tx: the pre-apply tables with today's runtime sets, for the ONE rollback transaction.
 # The old elements of a runtime set are left out of the dump. A 'flush set' after the table is created in
 # the same file is not an option: nft 1.0.9 crashes on it (measured on Rocky 9.8, 2026-12-22).
 _cc_rollback_lists_tx() {
-    local fam set els now_f path el eset line op left adds="" skip=" " old_ifs="$IFS"
+    local fam set els now_f path el eset line op left adds="" skip=" " old_ifs="$IFS" ranges=""
+    [[ ! -s "$CC_WORK/.ranges" ]] || ranges="blacklist_ipv4 blacklist_ipv6"
     IFS=' '
-    for set in $CC_RUNTIME_SETS; do
+    for set in $CC_RUNTIME_SETS $ranges; do
         fam=ip; [[ "$set" == *6 ]] && fam=ip6
         awk -v t="table $fam nftban" -v s="$set" 'index($0, "table ") == 1 { in_t = (index($0, t) == 1) } in_t && $1 == "set" && $2 == s { f = 1 } END { exit !f }' \
             "$CC_WORK/kernel-before.nft" || continue
+        if [[ -n "$ranges" && "$set" == blacklist_ipv[46] ]]; then
+            skip+="$set "; adds+="$(grep -F "add element $fam nftban $set {" "$CC_WORK/.ranges" || true)"$'\n'
+            continue
+        fi
         now_f=$(nft list set "$fam" nftban "$set" 2>/dev/null) || continue
         els=$(printf '%s\n' "$now_f" | tr '\n\t' '  ' | sed -n 's/.*elements = {\([^}]*[^ }][^}]*\)}.*/\1/p')
         skip+="$set "
@@ -682,6 +737,7 @@ _cc_rollback_lists_tx() {
         path="./${path#"$CC_CONFIG"/}"
         while IFS=$'\t' read -r el fam set _ line; do
             [[ "${1:-}" == no-whitelist && "$set" == whitelist_* ]] && continue
+            [[ -n "$ranges" && "$set" == blacklist_ipv[46] ]] && continue   # already in the content above
             if [[ "$line" == *EXPIRES_AT=* ]]; then
                 left="${line#*EXPIRES_AT=}"; left=$(date -u -d "${left%%[[:space:]]*}" +%s 2>/dev/null) || continue
                 left=$((left - $(cc_now))); (( left > 0 )) || continue
@@ -754,6 +810,23 @@ CC_RETRY_MAX=5
 CC_ROLLBACK_GROUP="SupplementaryGroups=nftban"
 CC_RETRY_INTERVAL=60
 
+# v1.242: the time of a one-time rollback unit, as the systemd-run option in CC_TIMER. 'systemctl daemon-reload'
+# (every package installation runs it) starts an --on-active countdown again from zero, so the time is counted
+# from the boot: a reload has nothing to start again and a changed clock does not move it. Rounded up, never
+# early. /proc/timer_list has the clock that systemd uses; /proc/uptime also counts a suspend. In a container
+# systemd counts the boot from its own start: there the wall clock is used. One option only: a timer with two
+# of them runs its program twice.
+_cc_timer_in() {  # seconds from now
+    local up=""
+    CC_TIMER=()
+    if ! systemd-detect-virt --quiet --container 2>/dev/null; then
+        up=$(awk '/^now at [0-9]+ nsecs/ { printf "%d", $3 / 1000000000 + 1; exit }' /proc/timer_list 2>/dev/null) || up=""
+        [[ "$up" =~ ^[0-9]+$ ]] || up=$(awk '{ printf "%d", $1 + 1; exit }' /proc/uptime 2>/dev/null) || up=""
+    fi
+    if [[ "$up" =~ ^[0-9]+$ ]]; then CC_TIMER=(--on-boot="$(( up + $1 ))s")
+    else CC_TIMER=(--on-calendar="$(date -u -d "@$(( $(cc_now) + $1 + 1 ))" '+%Y-%m-%d %H:%M:%S UTC')"); fi
+}
+
 # v1.239.1 (S1-retry, lab 2026-12-04): the v1.239.0 retry was armed by the FAILED attempt itself,
 # i.e. by `systemd-run` called from inside the rollback unit. On EL9 that unit runs confined
 # (/usr/sbin/nftban = nftband_exec_t -> nftband_t) and systemd refuses it: "Failed to start
@@ -766,11 +839,11 @@ CC_RETRY_INTERVAL=60
 # A retry acts only while ITS apply is still pending (owner rule 2026-11-30, unchanged); confirm,
 # a finished rollback and an abort stop them; one that still fires changes nothing.
 # stdout/stderr are systemd-run's own.
-_cc_arm_retry() {  # apply_id k grace
-    local id="$1" k="$2" grace="$3"
-    systemd-run --quiet --property="$CC_ROLLBACK_GROUP" --unit="nftban-commit-rollback-${id}-retry${k}" \
-        --on-active="$(( grace + k * (CC_RETRY_INTERVAL + 60) ))s" \
-        --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
+_cc_arm_retry() {  # apply_id k grace [more systemd-run options]
+    local id="$1" k="$2" grace="$3" CC_TIMER
+    _cc_timer_in "$(( grace + k * (CC_RETRY_INTERVAL + 60) ))"
+    systemd-run --quiet --property="$CC_ROLLBACK_GROUP" "${@:4}" --unit="nftban-commit-rollback-${id}-retry${k}" \
+        "${CC_TIMER[@]}" --timer-property=AccuracySec=1s --setenv="_NFTBAN_CC_ROLLBACK_ATTEMPT=${k}" \
         --description="NFTBan commit-confirm rollback for apply ${id} (retry ${k}/${CC_RETRY_MAX})" \
         "$CC_NFTBAN_BIN" firewall rollback "$id" --auto
 }
@@ -879,10 +952,78 @@ _cc_whitelist_exact() {
     return 1
 }
 
+# _cc_previous_firewalls_valid <list>: empty, or only known firewall names with their state.
+_cc_previous_firewalls_valid() {
+    local one='(firewalld|ufw|iptables|ip6tables):(enabled|disabled):active'
+    [[ -z "$1" || "$1" =~ ^$one(,$one)*$ ]]
+}
+
+# _cc_start_previous_firewalls <mode>: v1.242. The rollback took the NFTBan rules back; the firewalls that
+# this apply had switched off (trusted record) are started again, also when a file of the rollback is
+# still in conflict, because the kernel has no rules of the apply any more. rc 1 = not all are active.
+_cc_start_previous_firewalls() {
+    local out rc=0 old_ifs="$IFS"
+    [[ -n "$CC_PREVIOUS_FW" ]] || return 0
+    if ! declare -F _nftban_restore_firewalls >/dev/null 2>&1; then
+        # shellcheck source=/usr/lib/nftban/lib/service_control.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+    fi
+    if ! _cc_previous_firewalls_valid "$CC_PREVIOUS_FW"; then
+        out="The record of the earlier firewall is not a valid list; nothing was started. Start the earlier firewall by hand."; rc=1
+    elif ! declare -F _nftban_restore_firewalls >/dev/null 2>&1; then
+        out="Previous firewall NOT started again: $CC_PREVIOUS_FW (service library not loaded). Start it by hand."; rc=1
+    else
+        IFS=,
+        # shellcheck disable=SC2206  # closed word list, checked above
+        _NFTBAN_FW_DISABLED=($CC_PREVIOUS_FW)
+        IFS="$old_ifs"
+        out="$(_nftban_restore_firewalls "$1" 2>&1)" || rc=1
+    fi
+    printf '%s\n' "$out"
+    # The checked result, for 'nftban status' and the record.
+    if cc_lock; then
+        [[ "$1" == --boot ]] || cc_set previous_firewall_due ""
+        cc_set previous_firewall_result "$(_cc_oneline "$(sed 's/^[^A-Za-z]*//; /^Starting the previous/d' <<<"$out")")"
+        cc_unlock
+    fi
+    # At boot the start is only requested. The same step runs again when the services are up: it checks,
+    # writes the result and tries once more.
+    if [[ "$1" == --boot ]]; then
+        # In the background: this runs before sysinit.target, the timer starts after it, and systemd-run waits
+        # for the timer also with --no-block. In the foreground the boot would wait for ever.
+        local CC_TIMER
+        _cc_timer_in 60
+        ( systemd-run --quiet --unit="nftban-previous-firewall-check" "${CC_TIMER[@]}" \
+            --description="NFTBan: check the earlier firewall after the rollback at boot" /bin/bash -c \
+            ". ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/commit_confirm.sh && cc_previous_firewalls_after $(cc_get apply_id)" \
+            || logger -t nftban -p auth.crit "commit-confirm rollback: the later check of the earlier firewall could not be planned" ) </dev/null >/dev/null 2>&1 &
+    fi
+    if (( rc )); then logger -t nftban -p auth.crit "commit-confirm rollback: $(_cc_oneline "$out")" 2>/dev/null || true
+    else logger -t nftban -p auth.notice "commit-confirm rollback: $(_cc_oneline "$out")" 2>/dev/null || true; fi
+    return "$rc"
+}
+
+# cc_previous_firewalls_after <apply_id|--boot>: run by systemd as the last step of the deadline unit, of its
+# retries and of the boot unit. The rollback program itself runs there in a domain that must not start
+# units (SELinux on EL9). It starts only what the trusted record names, and only when the rollback has
+# marked it as due: never after a confirm, a deferred decision or a refused rollback.
+cc_previous_firewalls_after() {
+    local mode="--auto"
+    [[ -r "$CC_RECORD" ]] || return 0
+    if [[ "$1" == --boot ]]; then mode="--boot"; elif [[ "$1" != "$(cc_get apply_id)" ]]; then return 0; fi
+    [[ "$(cc_get previous_firewall_due)" == "$(cc_get apply_id)" ]] || return 0
+    if ! cc_inputs_trusted record; then
+        echo "The earlier firewall was NOT started: the record is not trusted (${CC_UNTRUSTED_WHY})." >&2
+        return 1
+    fi
+    CC_PREVIOUS_FW="$(cc_get previous_firewalls)"
+    _cc_start_previous_firewalls "$mode"
+}
+
 # nftban firewall rollback <apply_id> [--auto|--boot]   (--enable: called by `nftban enable` only)
 cc_rollback() {
     local id="${1:-}" mode="${2:-manual}" rc=0
-    CC_RESTART_DAEMON=""
+    CC_RESTART_DAEMON="" CC_PREVIOUS_FW=""
     if [[ "$mode" != "--boot" && "$mode" != "--enable" && -z "${NFTBAN_NFTLOCK_HELD:-}" ]] && ! _cc_nftlock_take; then
         if [[ "$mode" == "--auto" ]]; then
             _cc_rollback_lock_busy "$id" "nft operations lock busy (a rebuild or reconciliation is still running)" && return 0
@@ -893,6 +1034,8 @@ cc_rollback() {
     fi
     _cc_rollback_locked "$id" "$mode" || rc=$?
     _cc_nftlock_drop
+    # --auto and --boot: systemd does it after this program (cc_previous_firewalls_after).
+    [[ "$mode" != manual ]] || _cc_start_previous_firewalls "$mode" || rc=1
     # The daemon re-reads the restored configuration; after the nft lock is released, because the
     # daemon's start-up reconciliation takes that lock too.
     if [[ -n "$CC_RESTART_DAEMON" ]] && systemctl is-active --quiet nftband.service 2>/dev/null; then
@@ -999,13 +1142,29 @@ _cc_rollback_locked() {
         # If the kernel refuses that addition, the pre-apply tables alone are loaded, as before v1.241.
         # nft can refuse a stored and a timed neighbour added in one file ("File exists", 1.0.9): the
         # whitelist additions alone are then left to the exact write below, so the bans stay.
+        # v1.242: read and written in one section, so no ban of the daemon falls between the two.
+        local ranges_why="" ranges_t0 exact_why
+        ranges_t0=$(cc_now)   # before the render: the lifetimes in it count from here
+        rm -f "$CC_WORK/.ranges"
+        if nftban_writers_acquire 2>"$tx.err"; then ranges_why="$(_cc_ban_ranges_now "$CC_WORK/.ranges")"
+        else ranges_why="$(_cc_oneline "$(cat "$tx.err" 2>/dev/null)")"; fi
         if { { cat "$tx.head"; _cc_rollback_lists_tx; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >"$tx.err" 2>&1; }; then :
         elif { { cat "$tx.head"; _cc_rollback_lists_tx no-whitelist; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >/dev/null 2>&1; }; then wl_left=1
+        elif [[ -s "$CC_WORK/.ranges" ]] && { rm -f "$CC_WORK/.ranges"; { cat "$tx.head"; _cc_rollback_lists_tx no-whitelist; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >/dev/null 2>&1; }; then
+            wl_left=1; ranges_why="$(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
         else
             lists_note="Bans and unbans made during the confirmation window could not be kept in the kernel; entries stored in files return with the next sync. Check: nftban list banned. Reason: $(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
             err=$(nftban_nft_write -f "$tx" 2>&1) || tx_failed=1
         fi
-        rm -f "$tx.head" "$tx.lists" "$tx.err"
+        # .ranges is still there: its content was made and nothing in the chain above gave it up.
+        if [[ -s "$CC_WORK/.ranges" && -z "$lists_note" && -z "$tx_failed" ]]; then
+            exact_why="$(nftban_ban_ranges_exact "$CC_WORK/.ranges" "$ranges_t0")" \
+                || logger -t nftban -p daemon.warning "commit-confirm rollback: neighbouring network bans can have one common lifetime ($exact_why)" 2>/dev/null || true
+        fi
+        nftban_writers_release
+        [[ -z "$ranges_why" || -n "$lists_note" ]] \
+            || lists_note="Timed bans of networks are those from before the apply: the ones made or lifted during the confirmation window could not be kept. Check: nftban list banned. Reason: $ranges_why"
+        rm -f "$tx.head" "$tx.lists" "$tx.err" "$CC_WORK/.ranges"
         if [[ -n "$tx_failed" ]]; then
             rm -f "$tx"
             # Owner D10: KEEP the current kernel state + ALARM. Never auto-delete protection.
@@ -1036,6 +1195,11 @@ _cc_rollback_locked() {
         rm -f "$tx"
         _cc_whitelist_exact "$conflicts" || [[ -z "$wl_left" ]] \
             || lists_note="Whitelist entries added during the confirmation window could not be kept in the kernel; the stored ones return with the next sync. Check: nftban whitelist verify."
+    fi
+    # The NFTBan rules of this apply are out of the kernel now (at boot: they were never loaded).
+    if [[ "$mode" != "--enable" ]]; then
+        CC_PREVIOUS_FW="$(cc_get previous_firewalls)"
+        [[ -z "$CC_PREVIOUS_FW" ]] || cc_set previous_firewall_due "$rec_id"
     fi
     # 3. Projection: it was never published; make sure it is the baseline's. (--enable: not here;
     #    enable publishes the projection of the restored configuration itself.)
@@ -1153,18 +1317,62 @@ cc_boot() {
     cc_rollback "$(cc_get apply_id)" --boot
 }
 
-# Explicit abandon of a failed rollback (operator decision after recovery).
+# Removes the hold: the name only, no link is followed. Says so and returns 1 when it is still there.
+_cc_remove_hold() {
+    rm -f -- "$CC_FAILED_MARK" 2>/dev/null
+    [[ -e "$CC_FAILED_MARK" || -L "$CC_FAILED_MARK" ]] || return 0
+    echo "ERROR: the hold could not be removed and stays: $CC_FAILED_MARK" >&2
+    return 1
+}
+_cc_firewall_now() { local s; s="$("$CC_NFTBAN_BIN" status --brief 2>/dev/null </dev/null 9>&-)" || true; printf '%s' "${s:-UNKNOWN (not read; see: nftban status)}"; }
+
+# A hold without a record and without a trace of an apply (lock held by the caller): the facts of the file
+# go to the journal and the screen, then its name is removed. No rule, no record and no unit is changed.
+_cc_abandon_no_record() {
+    local facts
+    facts="$(TZ=UTC LC_ALL=C stat -c '%F, owner %U:%G, mode %a, %s bytes, changed %y' -- "$CC_FAILED_MARK" 2>/dev/null)" || facts="owner, mode, size and time could not be read"
+    echo "Hold: $(_cc_hold_say text no-record)."
+    echo "  File: $CC_FAILED_MARK ($facts)"
+    echo "  Firewall before: $(_cc_firewall_now)"
+    logger -t nftban -p auth.warning "NFTBan rollback hold without a record removed by the operator: $CC_FAILED_MARK ($facts)" 2>/dev/null || true
+    _cc_remove_hold || return 1
+    echo "Removed. No firewall rule was changed."
+    echo "  Firewall now: $(_cc_firewall_now)"
+    echo "  Services that were held do not start by themselves. See: nftban status"
+}
+
+# Explicit abandon of a failed rollback (operator decision after recovery). By hand only: no unit, timer,
+# repair or package script calls it (tests/rollback_hold_abandon_v1242_test.sh).
 cc_abandon() {
-    local id="${1:-}"
-    cc_lock || return 1
+    local id="${1:-}" kind rc=0
+    [[ "$EUID" == "$(_cc_uid)" ]] || { echo "ERROR: nftban firewall rollback --abandon works only as root; nothing was changed." >&2; return 1; }
+    cc_lock || { echo "ERROR: commit-confirm lock busy; nothing was changed. Try again." >&2; return 1; }
+    kind="$(_cc_hold_kind)"
+    case "$kind" in
+        none|failed|stale) ;;
+        no-record)
+            if [[ -n "$id" ]]; then
+                echo "REFUSED: there is no record of an apply, so the ID $id cannot be checked. Nothing was changed." >&2
+                echo "  Next, as root: nftban firewall rollback --abandon" >&2
+                cc_unlock; return 1
+            fi
+            _cc_abandon_no_record || rc=1
+            cc_unlock; return "$rc" ;;
+        *)
+            echo "REFUSED: $(_cc_hold_say text "$kind"). The hold stays and nothing was changed." >&2
+            [[ "$kind" != traces ]] || nftban_cc_hold_traces "$CC_STATE_DIR" | sed 's/^/  Found: /' >&2
+            _cc_hold_way "$kind" >&2
+            cc_unlock; return 1 ;;
+    esac
     # v1.239: the lock-busy hold (_cc_rollback_lock_busy) is written without the lock; a confirm or
     # rollback that held it may finish afterwards and leave the record confirmed/rolled-back with the
     # marker still present. That hold is stale: clear it here, so no file has to be removed by hand.
     local st smsg; st="$(cc_status)"
     # Only a RESOLVED record makes the hold stale. A marker beside a still-pending record means the hold
     # was interrupted before its record writes: the change is live and unreverted, so the hold stays.
-    if [[ -e "$CC_FAILED_MARK" && ( "$st" == "confirmed" || "$st" == "rolled-back" || "$st" == "abandoned" ) ]]; then
-        rm -f "$CC_FAILED_MARK"; cc_unlock
+    if [[ "$kind" == stale ]]; then
+        _cc_remove_hold || { cc_unlock; return 1; }
+        cc_unlock
         _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"
         smsg="Cleared a stale rollback-failed hold for apply $(cc_get apply_id): the record shows ${st:-no status}; normal operation may resume."
         logger -t nftban -p auth.warning "$smsg" 2>/dev/null || true
@@ -1175,7 +1383,8 @@ cc_abandon() {
         echo "Nothing to abandon." >&2; cc_unlock; return 1
     fi
     cc_set status abandoned; cc_set at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    rm -f "$CC_FAILED_MARK"; cc_unlock
+    _cc_remove_hold || { cc_unlock; return 1; }
+    cc_unlock
     # v1.241 (RC1 pre-staging O4): an abandoned apply is resolved: its remaining retry timers are stopped
     # (they used to stay armed and fire as no-ops) and the failed state of its rollback units cleared.
     _cc_stop_rollback_timers "$(cc_get apply_id)"; _cc_reset_failed_units "$(cc_get apply_id)"

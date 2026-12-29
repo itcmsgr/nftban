@@ -72,6 +72,9 @@ fi
 # (unchanged), exactly as the installed library has it.
 cp "$(dirname "$IPC_LIB")/nft_writers.sh" "$SBX/nft_writers.sh" || {
     echo "  [FAIL] could not place nft_writers.sh beside the synthesised library"; exit 1; }
+# v1.242: and log_append.sh, which writes the marker.
+cp "$(dirname "$IPC_LIB")/log_append.sh" "$SBX/log_append.sh" || {
+    echo "  [FAIL] could not place log_append.sh beside the synthesised library"; exit 1; }
 
 # Each arm runs in a SUBSHELL with its own library, so old and new never coexist.
 # The stub transport RECORDS every request, so "was IPC actually sent" is counted,

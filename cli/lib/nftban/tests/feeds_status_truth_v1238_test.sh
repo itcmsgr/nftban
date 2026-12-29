@@ -99,6 +99,16 @@ jq -e . >/dev/null 2>&1 <<<"$j" && ok "valid JSON" || no "invalid JSON" "$j"
 [[ "$(jq -c '.enabled_feeds[0] | [.entries, .selected_source, .last_successful_refresh, .last_failed_attempt.reason, .next_scheduled_refresh]' <<<"$j")" == "[3,\"$W/etc/nftban.conf.local\",\"2026-11-23T03:26:38Z\",\"http 503\",\"Tue 2026-11-24 03:31:12 UTC (daily feeds timer)\"]" ]] \
   && ok "per feed: entries, selected_source, refresh record" || no "per-feed JSON" "$(jq -c '.enabled_feeds[0]' <<<"$j")"
 
+echo "=== v1.242: a damaged list is not called enforced or consistent ==="
+enf(){ run _nftban_feeds_enforcement_text "$1"; }
+out=$(enf '{"state":"CONSISTENT","enforced":["tor_exits"]}')
+[[ "$out" == "TOR_EXITS enforced (CONSISTENT)" ]] && ok "no damage: as before" || no "no damage" "$out"
+out=$(enf '{"state":"CONSISTENT","enforced":["tor_exits"],"damaged":["tor_exits"]}')
+[[ "$out" == "TOR_EXITS DAMAGED (stored list broken or incomplete)" ]] && ok "damaged feed: DAMAGED, no 'enforced', no CONSISTENT" || no "damaged feed" "$out"
+out=$(enf '{"state":"CONSISTENT","enforced":["spamhaus_drop","tor_exits"],"damaged":["tor_exits"]}')
+[[ "$out" == "SPAMHAUS_DROP enforced; TOR_EXITS DAMAGED (stored list broken or incomplete)" ]] && ok "the other feed stays enforced" || no "two feeds" "$out"
+[[ "$(jq -c '.authority.damaged' <<<"$j")" == "[]" ]] && ok "JSON: authority.damaged" || no "authority.damaged" "$(jq -c .authority <<<"$j")"
+
 echo "=== selection read-back ==="
 out=$(run _nftban_feeds_selection_readback TOR_EXITS true); rc=$?
 [[ $rc -eq 0 && "$out" == *"Selection saved: FEED_TOR_EXITS_ENABLED=\"true\" (effective, from $W/etc/nftban.conf.local)"* ]] && ok "read-back: 'Selection saved' with the effective file" || no "read-back ok" "$out"

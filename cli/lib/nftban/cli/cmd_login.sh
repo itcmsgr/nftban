@@ -164,7 +164,7 @@ nftban_login_cmd_status() {
         esac
     else
         echo "⚠️  Daemon: nftband not running (login monitoring inactive)"
-        echo "   Start with: systemctl start nftband"
+        echo "   Start with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
     fi
 
     echo ""
@@ -271,8 +271,12 @@ _nftban_login_ban_rule_lines() {
     # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
     echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
     echo "  then it expires). Mail login bans never make a ban permanent."
+    # v1.242 (QA3-077): measured, SSH counts log lines, not attempts. The points are not changed.
+    echo "  One wrong SSH password counts more than once, because each log line counts:"
+    echo "  one wrong password in a connection 30, three in one connection 50, one with an"
+    echo "  unknown user when the client closes the connection itself 50."
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
-        echo "  Example: $(( (thr + 9) / 10 )) wrong SSH passwords from one IP within a few minutes → ban."
+        [[ "$thr" -gt 50 ]] || echo "  So the first SSH ban can come at the first or second connection, also after one single attempt."
         echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
@@ -570,7 +574,7 @@ nftban_login_cmd_install() {
         echo "✅ nftband daemon is running (loginmon module active)"
     else
         echo "⚠️  nftband daemon is not running"
-        echo "   Start it with: systemctl start nftband"
+        echo "   Start it with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
     fi
 
     echo ""
@@ -633,7 +637,7 @@ _nftban_login_apply_daemon_state() {
             return 0
         fi
         echo "ERROR: saved LOGIN_ENABLED=\"true\", but nftband is not running — login monitoring is NOT active." >&2
-        echo "       Start it: systemctl start nftband" >&2
+        echo "       Start it: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')" >&2
         return 1
     fi
     local i raw st=""
@@ -1308,7 +1312,8 @@ CONF
 
         if [[ $EUID -eq 0 ]]; then
             echo "   Attempting to start nftband..."
-            if systemctl start nftband.service 2>/dev/null; then
+            # v1.242: 'systemctl start' also returns 0 when the unit refuses to run (no firewall authority).
+            if systemctl start nftband.service 2>/dev/null && systemctl is-active --quiet nftband.service; then
                 echo "   ✅ nftband started"
                 ((issues_fixed++)) || true
             else
@@ -1368,6 +1373,10 @@ nftban_login_cmd_restart() {
     echo "================================================="
     echo ""
 
+    if declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+        echo "ERROR: nftband was not restarted: ${NFTBAN_OFF_TEXT:-NFTBan is switched off}" >&2
+        return 1
+    fi
     if ! systemctl is-active --quiet nftband.service 2>/dev/null && \
        ! systemctl is-enabled --quiet nftband.service 2>/dev/null; then
         echo "ERROR: nftband daemon not installed." >&2
@@ -1413,6 +1422,9 @@ nftban_login_cmd_mode() {
         echo "  digest    - Collect alerts and send daily summary only"
         echo "  both      - Send realtime alerts AND include in daily digest"
         echo ""
+        echo "NFTBan starts no service that sends these emails. The mode is used only while"
+        echo "'nftban login run' runs. Detection and bans: nftban login status"
+        echo ""
         echo "Digest Settings:"
         echo "  Schedule: Daily at $digest_time (with daily report)"
         echo "  File: $digest_file"
@@ -1440,18 +1452,8 @@ nftban_login_cmd_mode() {
     echo "✅ Login alert mode set to: $mode"
     echo ""
 
-    case "$mode" in
-        realtime)
-            echo "Emails will be sent immediately when alerts are triggered."
-            ;;
-        digest)
-            echo "Alerts will be collected and sent as a daily digest."
-            echo "Digest is sent with the daily report (nftban report run daily)."
-            ;;
-        both)
-            echo "Realtime emails will be sent AND alerts included in daily digest."
-            ;;
-    esac
+    echo "NFTBan starts no service that sends these emails. The mode is used only while"
+    echo "'nftban login run' runs."
 
     # Restart daemon if running (to pick up config change)
     if systemctl is-active --quiet nftband.service 2>/dev/null; then
@@ -1682,6 +1684,11 @@ BAN THRESHOLDS:
       IP_RETENTION_DURATION=24h   # how long an idle IP is remembered
     Example: a failed wp-login.php POST adds 20 points, so 3 failures
     before decay (60 points) reach THRESHOLD_TEMP_BAN.
+    SSH: each log line counts, so one attempt counts more than once. One wrong
+    password in a connection gives 30 points, three in one connection 50, and
+    one with an unknown user 50 when the client closes the connection itself.
+    The first SSH ban can come at the first or second connection. Whitelist
+    your own address first: nftban whitelist add --static <address>
     Only login attempts count: lost-password, reset and register requests
     to wp-login.php do not. A confirmed successful login (WordPress, SSH,
     DirectAdmin, Roundcube, Dovecot) clears that IP's score, at most once
@@ -1752,8 +1759,6 @@ DAEMON (loginmon module):
     Logs:    journalctl -u nftband -f
 
 For more information: https://github.com/itcmsgr/nftban/wiki/CLI-Commands-Reference
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 

@@ -8,7 +8,7 @@
 // meta:package="main"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-05-27"
-// meta:description="nftban-core verify-rules subcommand: recompute the canonical nftban ruleset fingerprint and compare to the captured baseline. Reports OK/MISMATCH/BASELINE_MISSING/NFT_UNAVAILABLE with exit codes (OK/BASELINE_MISSING=0, MISMATCH=2, NFT_UNAVAILABLE=3). With --capture, (re)captures the baseline from the live ruleset — intended ONLY for the trusted apply/rebuild completion path, never auto-run on a mismatch."
+// meta:description="nftban-core verify-rules subcommand: recompute the canonical nftban ruleset fingerprint and compare to the captured baseline. Reports OK/MISMATCH/BASELINE_MISSING/BASELINE_OUTDATED/NFT_UNAVAILABLE with exit codes (OK/BASELINE_MISSING=0, MISMATCH=2, NFT_UNAVAILABLE=3, BASELINE_OUTDATED=4); a MISMATCH names the first changed line. With --capture, (re)captures the baseline from the live ruleset — intended ONLY for the trusted apply/rebuild completion path, never auto-run on a mismatch."
 // meta:input="--capture (optional)"
 // meta:output="status line + exit code"
 // meta:depends="context,fmt,os,time,internal/rulefp"
@@ -37,6 +37,7 @@ const (
 	verifyExitOK             = 0
 	verifyExitMismatch       = 2
 	verifyExitNFTUnavailable = 3
+	verifyExitOutdated       = 4 // nothing was verified: the baseline cannot be compared
 )
 
 // cmdVerifyRules implements `nftban-core verify-rules [--capture]`.
@@ -61,7 +62,7 @@ func cmdVerifyRules(args []string) int {
 		return verifyExitOK
 	}
 
-	status, expected, actual, err := rulefp.VerifyLive(ctx, rulefp.BaselineFile)
+	status, expected, actual, diff, err := rulefp.VerifyLive(ctx, rulefp.BaselineFile)
 	switch status {
 	case rulefp.StatusOK:
 		fmt.Println("verify-rules: OK — live ruleset matches the captured baseline")
@@ -70,9 +71,15 @@ func cmdVerifyRules(args []string) int {
 		// Advisory, not a tamper signal: no baseline captured yet.
 		fmt.Println("verify-rules: BASELINE_MISSING — no baseline captured yet (run 'nftban firewall rebuild' to capture)")
 		return verifyExitOK
+	case rulefp.StatusBaselineOutdated:
+		fmt.Println("verify-rules: BASELINE_OUTDATED — the baseline was written by another NFTBan version and cannot be compared; the rules were NOT verified. The baseline must be captured again: 'nftban firewall rebuild'")
+		return verifyExitOutdated
 	case rulefp.StatusMismatch:
 		fmt.Printf("verify-rules: MISMATCH — live ruleset DIFFERS from the baseline (possible rule injection / chain-policy flip)\n")
 		fmt.Printf("  expected (baseline): %s\n  actual   (live):     %s\n", expected, actual)
+		if diff != nil {
+			fmt.Printf("  first difference in: %s\n    baseline: %s\n    live:     %s\n", diff.Where, orNone(diff.Baseline), orNone(diff.Live))
+		}
 		return verifyExitMismatch
 	case rulefp.StatusNFTUnavailable:
 		fmt.Fprintf(os.Stderr, "verify-rules: NFT_UNAVAILABLE — could not read the live ruleset: %v\n", err)
@@ -81,4 +88,11 @@ func cmdVerifyRules(args []string) int {
 		fmt.Fprintf(os.Stderr, "verify-rules: unexpected status %q\n", status)
 		return verifyExitNFTUnavailable
 	}
+}
+
+func orNone(line string) string {
+	if line == "" {
+		return "(no line: the ruleset ends here)"
+	}
+	return line
 }

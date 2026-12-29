@@ -179,11 +179,14 @@ type SyncStats struct {
 	IPsUnchanged int
 	IPsReplaced  int  // UpsertPermanentElements: timed element made permanent (audit H11)
 	IPsInvalid   int  // UpsertPermanentElements: not a single IP of the set's family (skipped)
-	Converged    bool // UpsertPermanentElements: the final read showed every wanted key permanent
+	IPsUnbanned  int  // UpsertPermanentElements: unbanned since the sync began, so left out (v1.242)
+	Converged    bool // UpsertPermanentElements: every wanted key was found permanent at the end
 	TotalDesired int
 	TotalCurrent int
 	Duration     time.Duration
 	Error        error
+
+	unseen [][]byte // UpsertPermanentElements: keys the final read did not show as permanent
 }
 
 // SyncSetToNFT performs differential sync of a set

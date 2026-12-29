@@ -36,7 +36,8 @@ nftban_detect_ssh_ports() {
     # command substitution that may exit non-zero is guarded.
     local out=""
     if [[ -x "$NFTBAN_SSH_DETECT_BIN" ]]; then
-        out=$("$NFTBAN_SSH_DETECT_BIN" 2>/dev/null) || out=""
+        # v1.242: stderr is kept: it says which listeners could not be explained.
+        out=$("$NFTBAN_SSH_DETECT_BIN") || out=""
         if [[ -n "$out" ]]; then
             printf '%s\n' "$out"
             return 0
@@ -100,6 +101,13 @@ _nftban_ssh_detect_fallback() {
         #    local-address field; works for 0.0.0.0:22 and [::]:55000.
         ss -tlnp 2>/dev/null | awk '
             /sshd/ {
+                n = split($4, a, ":");
+                if (a[n] ~ /^[0-9]+$/) print a[n];
+            }'
+        # v1.242: the same by systemd unit; a service often may not see process names, and with
+        # socket activation (ssh.socket) systemd itself holds the port.
+        ss -tln --cgroup 2>/dev/null | awk '
+            $NF ~ /^cgroup:.*\/(ssh|sshd|openssh|openssh-server)(@[^\/]*)?\.(service|socket)$/ {
                 n = split($4, a, ":");
                 if (a[n] ~ /^[0-9]+$/) print a[n];
             }'

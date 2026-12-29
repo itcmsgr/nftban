@@ -17,8 +17,10 @@ declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_wri
 set -Eeuo pipefail
 
 # Prevent double-loading
-[[ -n "${NFTBAN_PRO_LOADED:-}" ]] && return 0
-readonly NFTBAN_PRO_LOADED=1
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${NFTBAN_PRO_LOADED:-}" ]] \
+    && declare -F nftban_pro_consent_effective >/dev/null && return 0
+[[ -n "${NFTBAN_PRO_LOADED:-}" ]] || readonly NFTBAN_PRO_LOADED=1
 
 # =============================================================================
 # CONFIGURATION
@@ -34,6 +36,7 @@ fi
 : "${NFTBAN_PRO_REMOTE_WRITE_URL:=https://pro.nftban.com/api/v1/write}"
 : "${NFTBAN_PRO_INVENTORY_URL:=https://pro.nftban.com/api/v1/inventory}"
 : "${NFTBAN_PRO_STATUS_URL:=https://pro.nftban.com/api/v1/enroll/status}"
+: "${NFTBAN_PRO_HEALTH_URL:=https://pro.nftban.com/api/v1/health}"
 
 # Local paths
 : "${NFTBAN_PRO_TOKEN_FILE:=/etc/nftban/pro.token}"
@@ -74,11 +77,13 @@ nftban_pro_ensure_server_id() {
         if [[ -f /etc/machine-id ]]; then
             machine_id=$(cat /etc/machine-id | head -c 16)
         else
-            machine_id=$(head -c 16 /dev/urandom | xxd -p)
+            machine_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         fi
 
         local random_suffix
-        random_suffix=$(head -c 4 /dev/urandom | xxd -p)
+        # v1.242: od is always installed, xxd is not; without it the random part was empty.
+        random_suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') || random_suffix=""
+        [[ "$random_suffix" =~ ^[0-9a-f]{8}$ ]] || return 1
 
         server_id="${machine_id}-${random_suffix}"
 
@@ -624,6 +629,247 @@ EOF
 }
 
 # =============================================================================
+# HEALTH REPORT (v1.242, PRO step 1)
+# =============================================================================
+# One POST of the approved profile (exporters/nftban_export_profile_pro.sh, version 2: 22 fields,
+# no hostname) to the PRO portal. Wire contract: PRO_HEALTH_INGEST_CONTRACT_v1.md section 7.
+#   - consent and token first; without them nothing is built and nothing is sent
+#   - delivered = HTTP 200 AND "stored": true or "duplicate": true in the body
+#   - the same report is repeated only for 429, 5xx and "no answer" (timeout, DNS, TLS, network)
+#   - no queue: the report lives in memory; the next run builds a new one
+# The last result is display state. It is written by the nftban account (the unit, or runuser for a
+# root caller) in its own licence directory, so root never writes there and treats it as untrusted.
+: "${NFTBAN_PRO_HEALTH_RESULT_FILE:=${NFTBAN_PRO_LICENSE_DIR}/health_last.json}"
+
+# The sender has no firewall rights. A caller that is not root reads the document that
+# nftban-firewall-validate.service (root) has just written for the nftban group; the sender's unit
+# starts that service before every run. Prints the document, or fails: a missing, old, replaced or
+# unreadable document is "not established" and is never sent.
+_nftban_pro_health_snapshot() {
+    local f="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json" owner mtime now doc
+    [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
+    IFS=' ' read -r owner mtime < <(stat -c '%u %Y' -- "$f" 2>/dev/null) || return 1
+    now=$(date +%s)
+    [[ "$owner" == 0 && "$mtime" =~ ^[0-9]+$ ]] || return 1
+    (( now - mtime <= 120 && mtime - now <= 5 )) || return 1
+    doc=$(cat -- "$f" 2>/dev/null) || return 1
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$doc" || return 1
+    printf '%s\n' "$doc"
+}
+
+# Always sourced in the caller's shell: the field list is an array and does not reach a child shell.
+_nftban_pro_health_profile() {
+    # shellcheck source=../exporters/nftban_export_profile_pro.sh
+    source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/exporters/nftban_export_profile_pro.sh" && return 0
+    echo "ERROR: the PRO profile is not installed; no report was built" >&2
+    return 1
+}
+
+# nftban_pro_health_report: prints the exact body that is sent (one line of JSON).
+# Needs _nftban_pro_health_profile first, as nftban_pro_health_report_ok does.
+nftban_pro_health_report() {
+    local doc=""
+    if [[ $EUID -ne 0 ]] && ! doc=$(_nftban_pro_health_snapshot); then
+        echo "ERROR: no firewall check result of the last 2 minutes; no report was built. Next: nftban firewall validate, then try again" >&2
+        return 1
+    fi
+    nftban_pro_profile_build "$doc"
+}
+
+# nftban_pro_health_report_ok <body>: exactly the profile's fields; every value null or a string of
+# 1 to 128 characters; server_id and observed_at established.
+nftban_pro_health_report_ok() {
+    local fields
+    fields=$(nftban_pro_profile_fields) || return 1
+    [[ "$(jq --arg f "$fields" '
+        type == "object" and (keys == ($f | split("\n") | sort))
+        and all(.[]; . == null or (type == "string" and length > 0 and length <= 128))
+        and .server_id != null and .observed_at != null' 2>/dev/null <<<"$1")" == true ]]
+}
+
+# https only. http is accepted only for the loopback address (it never leaves this host).
+_nftban_pro_health_url_ok() {
+    [[ "$1" =~ ^https://[^[:space:]]+$ || "$1" =~ ^http://(127\.0\.0\.1|\[::1\])(:[0-9]+)?/[^[:space:]]*$ ]]
+}
+
+# nftban_pro_health_field <field>: one checked field of the last result, or nothing.
+nftban_pro_health_field() {
+    local v re
+    case "$1" in
+        attempted_at|observed_at|last_accepted_at) re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,18}(Z|[+-][0-9]{2}:[0-9]{2})$' ;;
+        result)     re='^(accepted|duplicate|refused|unconfirmed|retry|no_answer|not_built)$' ;;
+        http_code)  re='^[0-9]{3}$' ;;
+        hold_until) re='^[1-9][0-9]{0,11}$' ;;
+        error)      re='^[a-z0-9_]{1,40}$' ;;
+        *) return 0 ;;
+    esac
+    v=$(NFTBAN_PRO_LICENSE_FILE="$NFTBAN_PRO_HEALTH_RESULT_FILE" nftban_pro_license_field "$1" "")
+    [[ "$v" =~ $re ]] && printf '%s\n' "$v"
+    return 0
+}
+
+# _nftban_pro_health_record <result> <http code> <error> <observed_at> <hold until>
+_nftban_pro_health_record() {
+    local now last="" owner rec d="$NFTBAN_PRO_LICENSE_DIR"
+    now=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    case "$1" in accepted|duplicate) last="$now" ;; *) last=$(nftban_pro_health_field last_accepted_at) ;; esac
+    rec=$(jq -cn --arg a "$now" --arg r "$1" --arg c "$2" --arg e "$3" --arg o "$4" --arg h "$5" --arg l "$last" \
+        '{attempted_at:$a,result:$r,http_code:$c,error:$e,observed_at:$o,hold_until:$h,last_accepted_at:$l}') || return 1
+    [[ -d "$d" && ! -L "$d" ]] || return 1
+    if [[ $EUID -ne 0 ]]; then
+        [[ -w "$d" ]] || return 1
+        printf '%s\n' "$rec" | _nftban_pro_license_dir_write "$NFTBAN_PRO_HEALTH_RESULT_FILE"
+        return
+    fi
+    owner=$(stat -c '%U' -- "$d") || return 1
+    [[ "$owner" != root && "$owner" != UNKNOWN ]] || return 1
+    printf '%s\n' "$rec" | (cd / && runuser -u "$owner" -- env NFTBAN_PRO_LICENSE_DIR="$d" bash -c \
+        "$(declare -f _nftban_pro_license_dir_write)"'; _nftban_pro_license_dir_write "$1"' _ "$NFTBAN_PRO_HEALTH_RESULT_FILE")
+}
+
+# nftban_pro_health_text <result> <http code> <error>: the one wording of a result.
+nftban_pro_health_text() {
+    local d=""
+    [[ -n "$2" && "$2" != 000 ]] && d="HTTP $2"
+    [[ -n "$3" ]] && d="${d:+$d, }$3"
+    case "$1" in
+        accepted)    echo "accepted by the portal" ;;
+        duplicate)   echo "accepted (the portal already had this report)" ;;
+        refused)     echo "refused by the portal ($d)" ;;
+        unconfirmed) echo "not confirmed: the answer does not say that the report was stored ($d)" ;;
+        retry)       echo "not accepted: the portal is busy or has a problem ($d)" ;;
+        no_answer)   echo "no answer from the portal ($d)" ;;
+        not_built)   echo "no report: the firewall state could not be read completely" ;;
+        *)           echo "unknown" ;;
+    esac
+}
+
+# nftban_pro_health_next <result> <http code> <error>: the next step for the operator.
+nftban_pro_health_next() {
+    case "$1:$2:$3" in
+        accepted:*|duplicate:*) echo "none" ;;
+        refused:401:*) echo "the portal does not accept the token; install a valid one: nftban pro enroll --token-file <file>" ;;
+        refused:403:server_inactive) echo "activate this server in the portal" ;;
+        refused:403:*) echo "the token belongs to another server; install the token of this server: nftban pro enroll --token-file <file>" ;;
+        refused:422:observed_at*) echo "check the clock of this server: timedatectl" ;;
+        refused:422:unsupported_profile_version) echo "update NFTBan: nftban update check" ;;
+        refused:404:*|refused:3??:*|unconfirmed:*) echo "check the address NFTBAN_PRO_HEALTH_URL in /etc/nftban/nftban.conf; if it is right, tell NFTBan support" ;;
+        refused:*) echo "tell NFTBan support; the next report is sent as usual" ;;
+        retry:*) echo "none; the next report is sent as usual" ;;
+        no_answer:*:tls) echo "check the clock (timedatectl) and the CA certificates of this server" ;;
+        no_answer:*) echo "check outgoing HTTPS from this server to the portal; the next report is sent as usual" ;;
+        not_built:*) echo "nftban health check" ;;
+        *) echo "nftban pro health submit" ;;
+    esac
+}
+
+# nftban_pro_health_send [attempts]: builds one report and sends it.
+#   0 delivered   1 not delivered   3 no consent or no usable token (nothing built, nothing sent)
+#   4 not sent now (another send is running, or the portal asked to wait)
+# A subshell: the lock, the scratch files and the shell options end with it.
+nftban_pro_health_send() (
+    set +e; trap - ERR
+    LC_ALL=C
+    attempts="${1:-1}"; url="$NFTBAN_PRO_HEALTH_URL"
+
+    nftban_pro_consent_given || exit 3
+    if [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" || -L "$NFTBAN_PRO_TOKEN_FILE" || ! -r "$NFTBAN_PRO_TOKEN_FILE" ]]; then
+        echo "ERROR: no readable token at $NFTBAN_PRO_TOKEN_FILE; nothing sent. Next: nftban pro enroll" >&2; exit 3
+    fi
+    # One send at a time. flock on the token file itself: it is root-owned, both callers can read it,
+    # and no lock file is needed in a directory the service account owns.
+    exec {lock}<"$NFTBAN_PRO_TOKEN_FILE" || exit 3
+    if ! flock -n "$lock"; then
+        echo "INFO: another PRO health report is being sent now; nothing sent"; exit 4
+    fi
+    token=$(tr -d '\r\n' <"$NFTBAN_PRO_TOKEN_FILE")
+    if [[ -z "$token" || "$token" == *[![:graph:]]* ]]; then
+        echo "ERROR: the token in $NFTBAN_PRO_TOKEN_FILE is empty or not valid; nothing sent. Next: nftban pro enroll" >&2; exit 3
+    fi
+    if ! _nftban_pro_health_url_ok "$url"; then
+        echo "ERROR: NFTBAN_PRO_HEALTH_URL must be an https:// address; nothing sent" >&2; exit 1
+    fi
+    now=$(date +%s); hold=$(nftban_pro_health_field hold_until)
+    # A hold is never longer than 15 minutes, so a larger value is not ours.
+    if [[ -n "$hold" ]] && (( hold > now && hold <= now + 900 )); then
+        echo "INFO: the portal asked to wait until $(date -d "@$hold" '+%H:%M:%S'); nothing sent"; exit 4
+    fi
+
+    _nftban_pro_health_profile || exit 1
+    if ! body=$(nftban_pro_health_report) || ! nftban_pro_health_report_ok "$body"; then
+        _nftban_pro_health_record not_built "" "" "" "" || true
+        echo "ERROR: $(nftban_pro_health_text not_built "" ""); nothing sent. Next: $(nftban_pro_health_next not_built "" "")" >&2
+        exit 1
+    fi
+    { read -r sid; read -r observed; read -r ver; } < <(jq -r '.server_id, .observed_at, (.nftban_version // "unknown")' <<<"$body")
+
+    trap 'rm -f "${hdr:-}" "${ans:-}" "${ans_h:-}"' EXIT
+    # The token is only in this 0600 file (curl -H @file), never on a command line.
+    if ! hdr=$(nftban_mktemp nftban_pro_hdr) || ! ans=$(nftban_mktemp nftban_pro) || ! ans_h=$(nftban_mktemp nftban_pro); then
+        echo "ERROR: no scratch file could be created; nothing sent" >&2; exit 1
+    fi
+    printf '%s\n' "Authorization: Bearer $token" "Content-Type: application/json" \
+        "X-NFTBan-Server-Id: $sid" "X-NFTBan-Profile-Version: $NFTBAN_PRO_PROFILE_VERSION" \
+        "X-NFTBan-Sender: nftban-pro-sender/$ver" >"$hdr" || exit 1
+
+    limit=20
+    [[ "$NFTBAN_PRO_TIMEOUT" =~ ^[1-9]$|^1[0-9]$ ]] && limit="$NFTBAN_PRO_TIMEOUT"
+    proto="=https"; [[ "$url" == http://* ]] && proto="=http"
+    n=0
+    while :; do
+        n=$((n + 1))
+        # Consent or the token can be withdrawn while a repeat is waiting.
+        if (( n > 1 )) && { ! nftban_pro_consent_given || [[ ! -f "$NFTBAN_PRO_TOKEN_FILE" ]]; }; then exit 3; fi
+        : >"$ans"; : >"$ans_h"; err=""; wait_s=0
+        # -q: no ~/.curlrc (it could turn certificate checks off). No redirects are followed.
+        code=$(printf '%s' "$body" | curl -q -s --proto "$proto" --connect-timeout 10 --max-time "$limit" \
+            --max-filesize 65536 -X POST -H @"$hdr" --data-binary @- -D "$ans_h" -o "$ans" -w '%{http_code}' "$url" 2>/dev/null)
+        rc=$?
+        if (( rc != 0 )) || [[ ! "$code" =~ ^[1-5][0-9][0-9]$ ]]; then
+            result=no_answer; code=000
+            case "$rc" in
+                6) err=dns ;; 7) err=connection ;; 28) err=timeout ;;
+                35|51|53|54|58|59|60|64|66|77|80|83|90|91) err=tls ;; *) err=network ;;
+            esac
+        else
+            [[ "$code" == 200 ]] || err=$(jq -r 'if type == "object" then (.error // "" | tostring) else "" end' "$ans" 2>/dev/null)
+            [[ "$err" =~ ^[a-z0-9_]{1,40}$ ]] || err=""
+            case "$code" in
+                # The printed value, not the exit code: jq 1.6 (Enterprise Linux 9) "succeeds" on an empty body.
+                200) if [[ "$(jq '.duplicate == true' "$ans" 2>/dev/null)" == true ]]; then result=duplicate
+                     elif [[ "$(jq '.stored == true' "$ans" 2>/dev/null)" == true ]]; then result=accepted
+                     else result=unconfirmed; fi ;;
+                429|5??) result=retry
+                     wait_s=$(sed -nE 's/^retry-after:[[:space:]]*0*([0-9]{1,9})[[:space:]]*$/\1/Ip' "$ans_h" | tail -n 1)
+                     wait_s="${wait_s:-0}" ;;
+                *) result=refused ;;
+            esac
+        fi
+        case "$result" in retry|no_answer) ;; *) break ;; esac
+        (( n < attempts )) || break
+        # Backoff 30 s, 60 s, each with up to half more as jitter; Retry-After wins when longer.
+        # Longer than 90 s: stop, because a newer report is ready soon.
+        pause=$(( 30 * n + RANDOM % (15 * n + 1) ))
+        (( wait_s > pause )) && pause=$wait_s
+        (( pause <= 90 )) || break
+        echo "INFO: PRO health report: $(nftban_pro_health_text "$result" "$code" "$err"); same report again in $pause s"
+        sleep "$pause"
+    done
+
+    hold=""
+    if [[ "$result" == retry ]] && (( wait_s > 0 )); then
+        (( wait_s > 900 )) && wait_s=900
+        hold=$(( $(date +%s) + wait_s ))
+    fi
+    _nftban_pro_health_record "$result" "$code" "$err" "$observed" "$hold" \
+        || echo "WARNING: the result could not be saved for 'nftban pro status'" >&2
+    text="PRO health report of $observed: $(nftban_pro_health_text "$result" "$code" "$err")"
+    case "$result" in accepted|duplicate) echo "OK: $text"; exit 0 ;; esac
+    echo "ERROR: $text. Next: $(nftban_pro_health_next "$result" "$code" "$err")" >&2
+    exit 1
+)
+
+# =============================================================================
 # LICENSE MANAGEMENT
 # =============================================================================
 
@@ -951,7 +1197,7 @@ CONFEOF
     current_id=$(grep -oP 'COMMUNITY_STATS_ID="\K[^"]+' "$NFTBAN_COMMUNITY_CONF" 2>/dev/null || true)
     if [[ -z "$current_id" ]]; then
         local new_id
-        new_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || head -c 16 /dev/urandom | xxd -p)
+        new_id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         sed -i "s|COMMUNITY_STATS_ID=\"\"|COMMUNITY_STATS_ID=\"$new_id\"|" "$NFTBAN_COMMUNITY_CONF"
     fi
 
@@ -1382,7 +1628,8 @@ nftban_community_build_payload_v3() {
             grep -qE '^table [a-z0-9]+ nftban$' < <(printf '%s\n' "$_nt" 2>/dev/null) && nft_present=true || nft_present=false
         fi
     fi
-    failed_units=$(systemctl --failed --no-legend 2>/dev/null | grep -c nftban 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
+    # v1.242: by unit name; a foreign unit with "nftban" in its description was counted too.
+    failed_units=$(systemctl list-units --failed --no-legend --plain 'nftban*' 2>/dev/null | grep -c '^nftban' 2>/dev/null); failed_units=${failed_units//[^0-9]/}; failed_units=${failed_units:-0}
 
     # --- config-flag helpers (read enable state only; never send values) ---
     local cdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d"
@@ -1634,6 +1881,16 @@ export -f nftban_pro_consent_state
 export -f nftban_pro_consent_given
 export -f nftban_pro_record_consent
 export -f nftban_pro_submit_inventory
+export -f _nftban_pro_health_snapshot
+export -f _nftban_pro_health_profile
+export -f nftban_pro_health_report
+export -f nftban_pro_health_report_ok
+export -f _nftban_pro_health_url_ok
+export -f nftban_pro_health_field
+export -f _nftban_pro_health_record
+export -f nftban_pro_health_text
+export -f nftban_pro_health_next
+export -f nftban_pro_health_send
 export -f nftban_pro_check_license
 export -f nftban_pro_license_field
 export -f _nftban_pro_license_dir_write
@@ -1649,3 +1906,5 @@ export NFTBAN_PRO_DATA_DIR
 export NFTBAN_PRO_INVENTORY_FILE
 export NFTBAN_PRO_REMOTE_WRITE_URL
 export NFTBAN_PRO_INVENTORY_URL
+export NFTBAN_PRO_HEALTH_URL
+export NFTBAN_PRO_HEALTH_RESULT_FILE

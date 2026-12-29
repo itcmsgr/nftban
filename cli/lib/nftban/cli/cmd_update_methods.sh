@@ -44,7 +44,7 @@ _get_latest_release() {
     # Returns: version string (e.g., "1.3.0")
 
     local response
-    response=$(curl -sLf --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" "$GITHUB_API" 2>/dev/null) || {
+    response=$(curl -sLf --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" --max-time 60 "$GITHUB_API" 2>/dev/null) || {
         echo "unknown"
         return 1
     }
@@ -122,7 +122,7 @@ _download_package() {
             pkg_filename=$(basename "$url")
             tmp_dir=$(dirname "$output")
 
-            if curl -fsSL "${release_url}/SHA256SUMS" -o "${tmp_dir}/SHA256SUMS" 2>/dev/null; then
+            if curl -fsSL --connect-timeout "${NFTBAN_TIMEOUT_MEDIUM:-30}" --max-time 60 "${release_url}/SHA256SUMS" -o "${tmp_dir}/SHA256SUMS" 2>/dev/null; then
                 local expected_hash actual_hash
                 # C11 fix: anchor grep to exact filename to prevent substring matches (M38)
                 expected_hash=$(grep -E "^[0-9a-f]+[[:space:]]+\*?${pkg_filename}$" "${tmp_dir}/SHA256SUMS" | awk '{print $1}')
@@ -176,6 +176,10 @@ _update_same_version_installed() {
         name=$(dpkg-deb -f "$f" Package 2>/dev/null) || return 1
         want=$(dpkg-deb -f "$f" Version 2>/dev/null) || return 1
         have=$(dpkg-query -W -f '${Version}' "$name" 2>/dev/null) || return 1
+        # v1.242: not for a package that waits for its configure step (its installer failed). There,
+        # apt-get install --reinstall <file> stops with "Internal Error, No file name for ..." and
+        # never starts the installer; a plain install finishes the package.
+        case "$(dpkg-query -W -f '${db:Status-Abbrev}' "$name" 2>/dev/null)" in i[UFWt]*) return 1 ;; esac
     else
         name=$(rpm -qp --qf '%{NAME}' "$f" 2>/dev/null) || return 1
         want=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$f" 2>/dev/null) || return 1
@@ -205,6 +209,34 @@ _update_reinstall_happened() {
 # UPDATE METHODS
 # =============================================================================
 
+# Return codes of the two package methods: 0 = installed; 1 = the package manager ran and failed;
+# 3 = refused before any package change; 4 (v1.242) = there was no usable package (latest version,
+# download, checksum or package check failed), so the package manager was never started;
+# 5 (v1.242) = the package files are installed, but the NFTBan installer in the package step failed.
+
+# _update_failed_installer_exit <package manager output>: prints the exit of the NFTBan installer and
+# returns 0 when the package step failed because of it. 0, 1 and 14 are results of a finished run
+# (packaging/deb/postinst, RPM post scriptlet).
+_update_failed_installer_exit() {
+    local n
+    n=$(sed -n 's/.*NFTBAN_PACKAGE_INSTALLER_EXIT=\([0-9][0-9]*\).*/\1/p' <<< "$1" | tail -n 1)
+    case "$n" in ''|0|1|14) return 1 ;; esac
+    printf '%s\n' "$n"
+}
+
+# _update_too_many_entries: returns 0, with the reason and the next step, when the package step (RPM) ended
+# because the firewall would hold too many entries. A repair without a change ends in the same way.
+_update_too_many_entries() {
+    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" state why
+    state="$(nftban_install_state_field "$f" INSTALL_STATE)" || return 1
+    why="$(nftban_install_state_field "$f" FAILURE_REASON)" || return 1
+    [[ "$state" == FAILED_REBUILD && "$why" == *"too many entries for one load"* ]] || return 1
+    _update_log ERROR "Update did NOT complete: the package files are installed, but the NFTBan installer stopped"
+    echo "  Reason: $why"
+    _update_log INFO "Next, as root: env NFTBAN_RULESET_MAX_ELEMENTS=<number> dnf reinstall <the nftban .rpm file>"
+    _update_log INFO "With fewer countries or feeds: the same command without the number"
+}
+
 _update_via_rpm() {
     # Update using RPM package from GitHub
     # Args: $1 = version (optional, defaults to latest)
@@ -218,21 +250,21 @@ _update_via_rpm() {
         _update_log ERROR "Cannot install RPM package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -244,20 +276,20 @@ _update_via_rpm() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid RPM
     if ! rpm -qp "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid RPM package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and
@@ -342,21 +374,21 @@ _update_via_deb() {
         _update_log ERROR "Cannot install DEB package on this system"
         _update_log INFO "System package manager: $sys_pkg"
         _update_log INFO "Use 'nftban update' for auto-detection"
-        return 1
+        return 4
     fi
 
     if [[ -z "$version" ]]; then
         version=$(_get_latest_release)
         if [[ "$version" == "unknown" ]]; then
             _update_log ERROR "Failed to get latest version from GitHub"
-            return 1
+            return 4
         fi
     fi
 
     local url
     url=$(_get_package_url "$version")
     if [[ $? -ne 0 ]] || [[ -z "$url" ]]; then
-        return 1
+        return 4
     fi
 
     local pkg_name tmp_dir tmp_file
@@ -368,20 +400,20 @@ _update_via_deb() {
     # Download
     if ! _download_package "$url" "$tmp_file"; then
         rm -rf "$tmp_dir"
-        return 1
+        return 4
     fi
 
     # Verify it's a valid DEB
     if ! dpkg-deb --info "$tmp_file" &>/dev/null; then
         _update_log ERROR "Invalid DEB package (corrupted download?)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # VALIDATION: Check package compatibility with system
     if ! _validate_package_for_system "$tmp_file"; then
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
-        return 1
+        return 4
     fi
 
     # v1.234: preflight the payload for restrictions NFTBan does not own and
@@ -414,6 +446,9 @@ _update_via_deb() {
     export DEBIAN_FRONTEND=noninteractive
 
     # apt install ./file.deb automatically resolves dependencies
+    # v1.242 UPDATE-06: `</dev/null` on every apt-get here. With a terminal as its input, apt puts
+    # that terminal in raw mode while dpkg runs; the progress lines we print meanwhile then lose
+    # their carriage return and run down the screen as a staircase.
     # v1.241 (BUG-UPDATE-DEB-FORCE-CONFNEW-REPLACES-OPERATOR-EDITED-CONFFILES, owner 2026-12-20
     # "keep the user's file"): --force-confdef --force-confold, never --force-confnew. Measured on
     # Debian 13 (v1.240.0 -> repack with two changed conffiles): confnew replaced an operator-edited
@@ -432,7 +467,7 @@ _update_via_deb() {
         else
             _update_log INFO "Force mode: using apt install with --allow-downgrades"
         fi
-        apt_result=$(apt-get install -y "${_reinstall_opt[@]}" --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y "${_reinstall_opt[@]}" --allow-downgrades -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             if [[ "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
                 rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -443,7 +478,7 @@ _update_via_deb() {
             return 0
         }
     else
-        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1) && {
+        apt_result=$(apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1) && {
             echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
             _update_log OK "DEB installed successfully"
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
@@ -453,13 +488,25 @@ _update_via_deb() {
 
     # Installation failed - try to fix broken packages
     echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
-    _update_log WARN "apt install failed, attempting to fix dependencies..."
-    # v1.241: the dependency fix can configure a pending nftban-core too, so it answers a conffile
-    # question the same way (keep the edited file), never hanging on a prompt.
-    apt-get --fix-broken install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" 2>&1 | while IFS= read -r line; do echo "    $line"; done
+    # v1.242: not when the NFTBan installer itself failed. There is no dependency to fix, and each
+    # apt-get call below would run the installer one more time.
+    local installer_exit
+    if ! installer_exit=$(_update_failed_installer_exit "$apt_result"); then
+        _update_log WARN "apt install failed, attempting to fix dependencies..."
+        # v1.241: the dependency fix can configure a pending nftban-core too, so it answers a conffile
+        # question the same way (keep the edited file), never hanging on a prompt.
+        apt_result=$(apt-get --fix-broken install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" </dev/null 2>&1) || true
+        echo "$apt_result" | while IFS= read -r line; do echo "    $line"; done
+        installer_exit=$(_update_failed_installer_exit "$apt_result") || installer_exit=""
+    fi
+    if [[ -n "$installer_exit" ]]; then
+        _update_log ERROR "The package files are installed, but the NFTBan installer failed (installer exit ${installer_exit})"
+        rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
+        return 5
+    fi
 
     # Retry after fixing
-    if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" 2>&1; then
+    if apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "$tmp_file" </dev/null 2>&1; then
         _update_log OK "DEB installed successfully (after dependency fix)"
         rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
         return 0

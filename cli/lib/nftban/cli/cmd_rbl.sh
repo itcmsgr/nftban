@@ -95,12 +95,11 @@ fi
 nftban_cmd_rbl_help() {
     # Show RBL command help
 
-    # v1.220.3 (BUG-RBL-HELP-STALE-VERSION): render the real running version in
-    # the banner instead of the frozen literal "v1.0.0".
+    # v1.242: section title only; the version is in the shared banner.
     # v1.237 (BUG-CLI-HELP-PRINTS-LITERAL-NFTBAN_LOG_DIR): the body is an UNQUOTED heredoc so
     # ${NFTBAN_LOG_DIR} prints the resolved path. Other $, ` and \ in the body are escaped.
     printf '╔══════════════════════════════════════════════════════════════════╗\n'
-    printf '║%-66s║\n' "         NFTBan v${NFTBAN_VERSION:-?} - RBL Monitoring"
+    printf '║                          RBL Monitoring                          ║\n'
     printf '╚══════════════════════════════════════════════════════════════════╝\n'
     cat <<EOF
 
@@ -662,7 +661,7 @@ nftban_cmd_rbl_check() {
                     first_reason=$(echo "$results" | grep "Reason:" | head -n1 | sed 's/.*Reason: //' || true)
                     if [[ "${NFTBAN_RBL_ALERT_ON_NEW_LISTING:-YES}" == "YES" ]]; then
                         if nftban_rbl_check_new_listing "$check_ip" "listed"; then
-                            nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_tag"
+                            nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_tag" || true
                         fi
                     fi
                 fi
@@ -772,7 +771,7 @@ nftban_cmd_rbl_server() {
 
     # Get server hostname
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
     [[ $quiet -eq 0 ]] && echo "Server: $hostname"
     [[ $quiet -eq 0 ]] && echo ""
 
@@ -819,7 +818,12 @@ nftban_cmd_rbl_server() {
     # explicit exclusion reason otherwise (e.g. a local resolver answering the hostname
     # with 127.0.1.1 must be shown but NOT RBL-checked). Dedup vs self happens below.
     [[ $quiet -eq 0 ]] && echo "━━━ Hostname Resolution ━━━"
-    local _hn_ip _hn_scope
+    local _hn_ip _hn_scope _hn_ips
+    # v1.242: no answer (or no 'host' command) is not an error of this command, and it is not "not listed".
+    _hn_ips=$(host "$hostname" 2>/dev/null | awk '/has (IPv6 )?address/ {print $NF}') || true
+    if [[ -z "$_hn_ips" && $quiet -eq 0 ]]; then
+        echo "  UNKNOWN: no address found for $hostname (no DNS answer, or the command 'host' is not installed)"
+    fi
     while IFS= read -r _hn_ip; do
         [[ -z "$_hn_ip" ]] && continue
         if nftban_hostaddr_is_public "$_hn_ip"; then
@@ -832,7 +836,7 @@ nftban_cmd_rbl_server() {
             # Drop any stale cache entry for a candidate that is no longer admitted.
             nftban_rbl_cache_purge "$_hn_ip" >/dev/null 2>&1 || true
         fi
-    done < <(host "$hostname" 2>/dev/null | grep -E "has (IPv6 )?address" | awk '{print $NF}')
+    done <<< "$_hn_ips"
     [[ $quiet -eq 0 ]] && echo ""
 
     # Dedup by address — same IP from multiple sources yields ONE RBL check.
@@ -920,7 +924,7 @@ nftban_cmd_rbl_server() {
                     local first_rbl first_reason
                     first_rbl=$(echo "$results" | grep "LISTED:" | head -n1 | awk '{print $3}' || true)
                     first_reason=$(echo "$results" | grep "Reason:" | head -n1 | sed 's/.*Reason: //' || true)
-                    nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_source"
+                    nftban_rbl_send_alert "$check_ip" "$first_rbl" "$first_reason" "$ip_source" || true
                 fi
             fi
             nftban_rbl_update_state "$check_ip" "listed" || save_failed=1
@@ -1334,18 +1338,20 @@ nftban_cmd_rbl_alert() {
     echo "  IP: $ip"
     echo "  RBL: $rbl"
     echo "  Reason: $reason"
-    echo "  Email: ${NFTBAN_RBL_ALERT_EMAIL:-not configured}"
+    # The same recipient rule as the real alert (nftban_rbl_send_alert).
+    local email="${NFTBAN_RBL_ALERT_EMAIL:-${NFTBAN_MAIL_RECIPIENT:-}}" rc=0
+    echo "  Email: ${email:-not configured}"
     echo ""
 
-    if [[ -z "${NFTBAN_RBL_ALERT_EMAIL:-}" ]]; then
-        echo "ERROR: NFTBAN_RBL_ALERT_EMAIL not configured" >&2
-        echo "Set in: /etc/nftban/conf.d/rbl/main.conf" >&2
-        return 1
-    fi
-
-    nftban_rbl_send_alert "$ip" "$rbl" "$reason" "$tag"
-
-    echo "✅ Test alert sent to: ${NFTBAN_RBL_ALERT_EMAIL}"
+    nftban_rbl_send_alert "$ip" "$rbl" "$reason" "$tag" || rc=$?
+    case "$rc" in
+        0) echo "✅ Test alert handed to the mail system for: $email (check the mailbox)" ;;
+        3) echo "Not sent: the same alert ($ip, $rbl) went out in the last 12 hours. Use another --rbl name to test again." >&2; return 1 ;;
+        4) echo "ERROR: no mail recipient configured" >&2
+           echo "Set one with: nftban mail setup   (or NFTBAN_RBL_ALERT_EMAIL in /etc/nftban/conf.d/rbl/main.conf.local)" >&2
+           return 1 ;;
+        *) echo "ERROR: the test alert was not sent. Check the mail setup: nftban mail test" >&2; return 1 ;;
+    esac
 }
 
 nftban_cmd_rbl_critical() {
@@ -1392,11 +1398,9 @@ EOF
         fi
 
         # Update or add the setting
-        if grep -q "^NFTBAN_RBL_CRITICAL_IPS=" "$local_conf" 2>/dev/null; then
-            sed -i "s|^NFTBAN_RBL_CRITICAL_IPS=.*|NFTBAN_RBL_CRITICAL_IPS=\"$new_value\"|" "$local_conf"
-        else
-            echo "NFTBAN_RBL_CRITICAL_IPS=\"$new_value\"" >> "$local_conf"
-        fi
+        # shellcheck source=/usr/lib/nftban/lib/nftban_config_kv.sh
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+        nftban_config_kv_set "$local_conf" NFTBAN_RBL_CRITICAL_IPS "$new_value" every
     }
 
     case "$subcmd" in
@@ -1463,6 +1467,12 @@ EOF
                 return 1
             fi
 
+            # The list is stored as IP:TAG,IP:TAG between quotation marks.
+            if [[ "$tag" == *[[:cntrl:]\"\'\\\$\`,:]* ]]; then
+                echo "ERROR: Invalid tag: use letters, digits, hyphens and underscores. Nothing was changed." >&2
+                return 1
+            fi
+
             # F-RBL-1 (validate at config boundary): RBL/DNSBL reputation applies only
             # to public routable addresses — refuse a non-public critical IP at add time.
             if declare -F nftban_hostaddr_is_public >/dev/null 2>&1 && ! nftban_hostaddr_is_public "$ip"; then
@@ -1498,7 +1508,7 @@ EOF
             fi
 
             # Write to .conf.local (never modifies package defaults)
-            _set_critical_ips "$new_ips"
+            _set_critical_ips "$new_ips" || return 1
 
             local severity
             severity=$(nftban_rbl_get_severity "$tag" 2>/dev/null || echo "medium")
@@ -1544,7 +1554,7 @@ EOF
             new_ips=$(echo "$current_ips" | sed "s/${ip}:[^,]*,*//g" | sed 's/,$//' | sed 's/^,//')
 
             # Write to .conf.local (never modifies package defaults)
-            _set_critical_ips "$new_ips"
+            _set_critical_ips "$new_ips" || return 1
 
             echo "✅ Removed critical IP: $ip"
             echo "Config: ${local_conf}"
@@ -1730,7 +1740,7 @@ nftban_cmd_rbl_watchlist() {
 
                     # Send alert if requested
                     if [[ $alert -eq 1 ]]; then
-                        local alert_email="${notify_email:-${NFTBAN_RBL_ALERT_EMAIL:-}}"
+                        local alert_email="${notify_email:-${NFTBAN_RBL_ALERT_EMAIL:-${NFTBAN_MAIL_RECIPIENT:-}}}"
                         if [[ -n "$alert_email" ]]; then
                             # Extract first RBL and reason for alert
                             local first_rbl
@@ -1743,7 +1753,7 @@ nftban_cmd_rbl_watchlist() {
                             # asked whether the listing was new, so it never alerted.)
                             if [[ ! "$_wl_prev" =~ $_wl_listed_re ]]; then
                                 NFTBAN_RBL_ALERT_EMAIL="$alert_email" \
-                                    nftban_rbl_send_alert "$ip" "$first_rbl" "$first_reason" "watchlist"
+                                    nftban_rbl_send_alert "$ip" "$first_rbl" "$first_reason" "watchlist" || true
                             fi
                         fi
                     fi

@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="HEALTH-FINGERPRINT-ADVICE-ERASES-UNMANAGED-RULES (v1.241 WI-05, register row 589). nftban_health_check_ruleset_fingerprint (core/nftban_health_checks_security.sh) advised 'nftban firewall rebuild' on a MISMATCH without saying that a rebuild replaces the nftban tables. Drives the REAL check with a stub nftban-core. Arms: F1 verify-rules exit 2 -> one WARNING that keeps 'Inspect first with nftban-core verify-rules', says 'rules NFTBan did not create are removed' and names 'nftban firewall forward status' + 'nftban firewall forward migrate'; F2 (negative) exit 0 -> OK, no warning; F3 exit 0 + BASELINE_MISSING -> the baseline warning, unchanged; F4 (negative) exit 3 -> no finding; F5 read-only: the stub records only 'verify-rules' (no --capture, no rebuild). Negative control: on a reference tree with the old text (FP_REF_ROOT), F1 fails. In-memory/hermetic, no traffic/firewall change."
+# meta:description="HEALTH-FINGERPRINT-ADVICE-ERASES-UNMANAGED-RULES (v1.241 WI-05, register row 589). nftban_health_check_ruleset_fingerprint (core/nftban_health_checks_security.sh) advised 'nftban firewall rebuild' on a MISMATCH without saying that a rebuild replaces the nftban tables. Drives the REAL check with a stub nftban-core. Arms: F1 verify-rules exit 2 -> one WARNING that keeps 'Inspect first with nftban-core verify-rules', says 'rules NFTBan did not create are removed' and names 'nftban firewall forward status' + 'nftban firewall forward migrate'; F2 (negative) exit 0 -> OK, no warning; F3 exit 0 + BASELINE_MISSING -> the baseline warning, unchanged; F4 (negative) exit 3 -> no finding; F6 (v1.242, FLEET-01) exit 4 + BASELINE_OUTDATED -> one WARNING 'baseline must be captured again', not verified, no MISMATCH; F5 read-only: the stub records only 'verify-rules' (no --capture, no rebuild). Negative control: on a reference tree with the old text (FP_REF_ROOT), F1 fails. In-memory/hermetic, no traffic/firewall change."
 # meta:input="cli/lib/nftban/core/nftban_health_checks_security.sh"
 # meta:output="Pass/fail assertions; exit 0 on all-pass"
 # meta:depends="bash,mktemp"
@@ -88,6 +88,10 @@ r="$(fp "$REPO" 0 "BASELINE_MISSING")"
 
 r="$(fp "$REPO" 3 "NFT_UNAVAILABLE")"
 [[ "$r" == *"RES=0 NW=0"* ]] && ok "F4 (negative) NFT_UNAVAILABLE -> no finding" || no "F4" "$(tr '\n' '|' <<<"$r")"
+
+r="$(fp "$REPO" 4 "BASELINE_OUTDATED")"
+[[ "$r" == *"RES=1 NW=1"* && "$r" == *"baseline must be captured again"*"were NOT verified"*"rules NFTBan did not create are removed"* && "$r" != *MISMATCH* && "$r" != *"rule injection"* ]] \
+    && ok "F6 (v1.242) BASELINE_OUTDATED -> one WARNING: capture again, nothing verified, no MISMATCH" || no "F6" "$(tr '\n' '|' <<<"$r")"
 
 calls="$(sort -u "$SB/calls" 2>/dev/null)"
 [[ "$calls" == "verify-rules" ]] && ok "F5 read-only: only 'verify-rules' was called" || no "F5" "calls: $(tr '\n' '|' <<<"$calls")"

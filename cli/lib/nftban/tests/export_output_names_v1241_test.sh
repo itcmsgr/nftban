@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-22"
-# meta:description="v1.241 owner decision D18. The REAL nftban stats export and nftban report generate commands in a sandbox. N: a bad name (space, other extension, leading dot or hyphen, newline, over 128 characters), a path outside the approved directory, a parent path, an existing file and an existing link are each rejected with a reason, exit non-zero, and no file appears or changes. U: --unsafe-allow-tmp is refused by both commands. P: a good name, a full path in the approved directory and an empty name are written there, 0640. L: the report writer never writes through a link: a link at the final name is replaced and its target keeps its content, a reports directory that is a link is refused in a log directory that other accounts can write, and a failed build leaves the previous report and no temporary file. A: the audit line never follows a link. Sandbox only; no firewall change."
+# meta:description="v1.241 owner decision D18. The REAL nftban stats export and nftban report generate commands in a sandbox. N: a bad name (space, other extension, leading dot or hyphen, newline, over 128 characters), a path outside the approved directory, a parent path, an existing file and an existing link are each rejected with a reason, exit non-zero, and no file appears or changes. U: --unsafe-allow-tmp is refused by both commands. P: a good name, a full path in the approved directory and an empty name are written there, 0640. S: two runs in the same second write two files. L: the report writer never writes through a link: a link at the final name is replaced and its target keeps its content, a reports directory that is a link is refused in a log directory that other accounts can write, and a failed build leaves the previous report and no temporary file. A: the audit line never follows a link. Sandbox only; no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_stats.sh,cli/lib/nftban/cli/cmd_report.sh,cli/lib/nftban/core/nftban_path_security.sh,cli/lib/nftban/core/nftban_stats_format.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,mktemp,find,grep,sha256sum,stat"
@@ -97,6 +97,17 @@ for cmd in stats report; do
         [[ -z "$(find "$dir" -name '.*' -type f)" ]] && ok "P $cmd $f: no temporary left" || no "P $cmd $f: temporary left"
     done
 done
+
+echo "=== S. v1.242: two runs in the same second give two files, no refusal and no overwrite ==="
+mkdir -p "$W/clock"; printf '#!/bin/sh\n[ "$*" = "+%%Y%%m%%d-%%H%%M%%S" ] && { echo 20260101-000000; exit 0; }\nexec "%s" "$@"\n' "$(command -v date)" > "$W/clock/date"; chmod 755 "$W/clock/date"
+OLD_PATH="$PATH"; export PATH="$W/clock:$PATH"
+for cmd in stats report; do
+    dir="$E"; [[ "$cmd" == report ]] && dir="$R"
+    reset; run "$cmd" --format json; r1=$?; run "$cmd" --format json; r2=$?
+    n=$(find "$dir" -maxdepth 1 -name 'report-20260101-000000*.json' | wc -l)
+    [[ "$r1 $r2 $n" == "0 0 2" ]] && ok "S $cmd: both runs written" || no "S $cmd: both runs written" "rc=$r1,$r2 files=$n $(head -n 2 "$W/out" | tr '\n' '|')"
+done
+export PATH="$OLD_PATH"
 
 echo "=== L. the report writer never writes through a link ==="
 html() { # html <output>: the real HTML writer with the shipped template

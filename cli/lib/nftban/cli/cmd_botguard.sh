@@ -462,7 +462,7 @@ _nftban_botguard_enable() {
         if [[ "$restart_ok" == "true" ]]; then
             echo "Daemon restarted — Bot Guard is now active."
         else
-            echo "Note: nftband not running. Start with: systemctl start nftband"
+            echo "Note: nftband not running. Start with: $(nftban_daemon_start_hint 2>/dev/null || echo 'systemctl start nftband')"
         fi
     fi
 }
@@ -627,7 +627,11 @@ _nftban_botguard_status() {
             echo ""
             echo "    ❌ UNKNOWN = the set could not be read from nftables."
             echo "       This is NOT the same as an empty set; no count was taken."
-            echo "       FIX: systemctl restart nftband"
+            if declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+                echo "       ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
+            else
+                echo "       FIX: systemctl restart nftband"
+            fi
         fi
         echo ""
         echo "  Config:             $_BOTGUARD_CONF"
@@ -971,7 +975,11 @@ _nftban_botguard_stats() {
                 echo ""
                 echo "  ❌ UNKNOWN = the set could not be read from nftables."
                 echo "     This is NOT the same as an empty set; no count was taken."
-                echo "     FIX: systemctl restart nftband"
+                if declare -F nftban_switched_off >/dev/null 2>&1 && nftban_switched_off; then
+                    echo "     ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
+                else
+                    echo "     FIX: systemctl restart nftband"
+                fi
                 break
             fi
         done

@@ -122,6 +122,16 @@ _nftban_stats_temporary_counts() {
     echo "$v4 $v6 $t"
 }
 
+# _nftban_stats_json_sum COUNT...: the sum as a JSON value; null when one of the counts is not known.
+_nftban_stats_json_sum() {
+    local t=0 v
+    for v in "$@"; do
+        [[ "$v" =~ ^[0-9]+$ ]] || { echo null; return 0; }
+        t=$((t + v))
+    done
+    echo "$t"
+}
+
 nftban_stats_cmd_comms() {
     # A2b: central-comms counters from A2a-produced mail.prom (read-only; no new source).
     local prom="${NFTBAN_MAIL_METRICS_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/metrics/mail.prom}"
@@ -434,20 +444,20 @@ nftban_stats_cmd_dashboard() {
 
                 # Whitelist from centralized function
                 local wl_counts
-                wl_counts=$(nftban_nft_count_whitelist 2>/dev/null || echo "0 0 0")
+                wl_counts=$(nftban_nft_count_whitelist 2>/dev/null || echo "UNKNOWN UNKNOWN UNKNOWN")
                 whitelist_v4=$(echo "$wl_counts" | cut -d' ' -f1)
                 whitelist_v6=$(echo "$wl_counts" | cut -d' ' -f2)
             else
                 # jq not available - use line-based centralized functions
                 local bl_counts wl_counts
-                bl_counts=$(nftban_nft_count_blacklist 2>/dev/null || echo "0 0 0")
-                wl_counts=$(nftban_nft_count_whitelist 2>/dev/null || echo "0 0 0")
+                bl_counts=$(nftban_nft_count_blacklist 2>/dev/null || echo "UNKNOWN UNKNOWN UNKNOWN")
+                wl_counts=$(nftban_nft_count_whitelist 2>/dev/null || echo "UNKNOWN UNKNOWN UNKNOWN")
                 black_v4=$(echo "$bl_counts" | cut -d' ' -f1)
                 black_v6=$(echo "$bl_counts" | cut -d' ' -f2)
                 whitelist_v4=$(echo "$wl_counts" | cut -d' ' -f1)
                 whitelist_v6=$(echo "$wl_counts" | cut -d' ' -f2)
-                temp_v4=0
-                temp_v6=0
+                temp_v4=UNKNOWN   # this path does not read the manual sets
+                temp_v6=UNKNOWN
             fi
 
             # Note: In v1.0, feeds/geoban are consolidated into blacklist by nftban-core
@@ -464,15 +474,15 @@ nftban_stats_cmd_dashboard() {
             whitelist_v6=0
 
             if declare -f nftban_stats_count_active_bans >/dev/null 2>&1; then
-                local total_bans
-                total_bans=$(nftban_stats_count_active_bans 2>/dev/null || echo "0")
+                local total_active   # total_bans is the number of log lines
+                total_active=$(nftban_stats_count_active_bans 2>/dev/null || echo UNKNOWN)
                 # Cannot break down without JSON - use total for v4
-                black_v4="$total_bans"
+                black_v4="$total_active"
             fi
 
             if declare -f nftban_stats_count_whitelist >/dev/null 2>&1; then
                 local total_wl
-                total_wl=$(nftban_stats_count_whitelist 2>/dev/null || echo "0")
+                total_wl=$(nftban_stats_count_whitelist 2>/dev/null || echo UNKNOWN)
                 whitelist_v4="$total_wl"
             fi
 
@@ -512,12 +522,16 @@ nftban_stats_cmd_dashboard() {
         # v1.241 IFS sweep: the producer prints "<v4> <v6> <total>"; split on spaces here (strict IFS has none).
         IFS=$' \t\n' read -r temp_v4 temp_v6 total_temp <<<"$(_nftban_stats_temporary_counts)"
 
-        # Calculate totals
-        local total_black=$((${black_v4} + ${black_v6}))
-        local total_feed=$((${feed_v4} + ${feed_v6}))
-        local total_geoban=$((${geoban_v4} + ${geoban_v6}))
-        local total_whitelist=$((${whitelist_v4} + ${whitelist_v6}))
-        active_bans=$((${manual_v4} + ${manual_v6} + ${total_black} + ${total_feed} + ${total_geoban}))
+        # Calculate totals. v1.242: a count that could not be read is null in the JSON, and so is every
+        # sum with it. The arithmetic here took the word UNKNOWN for a variable name, and the command failed.
+        local total_black total_feed total_geoban total_whitelist
+        total_black=$(_nftban_stats_json_sum "$black_v4" "$black_v6")
+        total_feed=$(_nftban_stats_json_sum "$feed_v4" "$feed_v6")
+        total_geoban=$(_nftban_stats_json_sum "$geoban_v4" "$geoban_v6")
+        total_whitelist=$(_nftban_stats_json_sum "$whitelist_v4" "$whitelist_v6")
+        active_bans=$(_nftban_stats_json_sum "$manual_v4" "$manual_v6" "$total_black" "$total_feed" "$total_geoban")
+        black_v4=$(_nftban_stats_json_sum "$black_v4"); black_v6=$(_nftban_stats_json_sum "$black_v6")
+        whitelist_v4=$(_nftban_stats_json_sum "$whitelist_v4"); whitelist_v6=$(_nftban_stats_json_sum "$whitelist_v6")
 
         # Get top data
         local top_ips="[]"
@@ -671,7 +685,7 @@ nftban_stats_cmd_dashboard() {
                     period: {since: $since, until: $until},
                     summary: {
                         total_bans: ($total_bans | tonumber),
-                        active_bans: ($active_bans | tonumber),
+                        active_bans: ($active_bans | tonumber? // null),
                         total_countries: ($total_countries | tonumber)
                     },
                     breakdown: {
@@ -681,9 +695,9 @@ nftban_stats_cmd_dashboard() {
                             ipv6: ($temp_v6 | tonumber? // null)
                         },
                         blacklist: {
-                            total: ($total_black | tonumber),
-                            ipv4: ($black_v4 | tonumber),
-                            ipv6: ($black_v6 | tonumber)
+                            total: ($total_black | tonumber? // null),
+                            ipv4: ($black_v4 | tonumber? // null),
+                            ipv6: ($black_v6 | tonumber? // null)
                         },
                         feeds: {
                             total: ($total_feed | tonumber),
@@ -697,9 +711,9 @@ nftban_stats_cmd_dashboard() {
                             countries_blocked: ($geoban_countries | tonumber)
                         },
                         whitelist: {
-                            total: ($total_whitelist | tonumber),
-                            ipv4: ($whitelist_v4 | tonumber),
-                            ipv6: ($whitelist_v6 | tonumber)
+                            total: ($total_whitelist | tonumber? // null),
+                            ipv4: ($whitelist_v4 | tonumber? // null),
+                            ipv6: ($whitelist_v6 | tonumber? // null)
                         }
                     },
                     portscan: {

@@ -801,7 +801,7 @@ _nftban_mac_posture() {
             enforce)
                 _mac_emit "apparmor|PASS|enforcing|AppArmor enforcing|AppArmor profile '${aa_profile}' is loaded and enforcing." ;;
             complain)
-                _mac_emit "apparmor|WARN|complain|AppArmor complain-only|AppArmor profile '${aa_profile}' is loaded in complain mode (not enforcing). Enforce with: aa-enforce /etc/apparmor.d/usr.lib.nftban.bin.nftband" ;;
+                _mac_emit "apparmor|WARN|complain|AppArmor complain-only|AppArmor profile '${aa_profile}' is loaded in complain mode (it only logs). This is the shipped state. Leave it so: enforce mode is not tested, and new bans can fail." ;;
             loaded)
                 _mac_emit "apparmor|PASS|enforcing|AppArmor loaded|AppArmor profile '${aa_profile}' is loaded." ;;
             *)

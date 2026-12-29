@@ -46,7 +46,7 @@ for b in jq cp stat; do command -v "$b" >/dev/null || { echo "  NOT_EXECUTED: $b
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 cp -r "$ROOT/cli/lib/nftban" "$W/lib"
 mkdir -p "$W/lib/bin" "$W/etc" "$W/data" "$W/state" "$W/log" "$W/run" "$W/cache" "$W/stub"
-printf 'INSTALL_STATE=COMMITTED\n' > "$W/state/install_state"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$W/state/install_state"
 
 # Validator stub: a protected document, rc 0 (the verdict input is fixed; only the dirs vary).
 cat > "$W/doc.json" <<'DOC'

@@ -28,12 +28,16 @@ reports that outbound notifications cannot be delivered.
 nftban mail setup you@example.com
 ```
 
-This writes the recipient to `mail.conf.local` (your durable override). Add `--all` to route all
-alert categories to that address, and `--test` to send a test message as part of setup:
+This writes the recipient to `mail.conf.local` (your durable override). Add `--all` to
+also switch on the daily report by email (`nftban-report-daily.timer`, settings in
+`stats.conf.local`), and `--test` to send a test message as part of setup. NFTBan sends no
+email for a critical health result, for a ban or for a login:
 
 ```
 nftban mail setup you@example.com --all --test
 ```
+
+On Enterprise Linux with SELinux enforcing the email of the daily report is not delivered in v1.242.
 
 To review the current mail configuration without changing it:
 

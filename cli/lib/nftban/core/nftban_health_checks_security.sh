@@ -121,6 +121,18 @@ nftban_file_perms() {
 # NFTABLES SECURITY CHECKS
 # =============================================================================
 
+# v1.242 HEALTH-NO-ROOT-READINESS: rc 0 when this account is not allowed to read the kernel ruleset.
+# Only a refused read: an empty or damaged ruleset stays a finding of the checks.
+_nftban_health_kernel_refused() {
+    [[ $EUID -ne 0 ]] || return 1
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nft_probe.sh" >/dev/null 2>&1 || true
+    declare -F nftban_nft_probe_table >/dev/null 2>&1 || return 1
+    nftban_nft_probe_table ip nftban health >/dev/null 2>&1 || true
+    [[ "${NFTBAN_NFT_PROBE_CLASS:-}" == PERMISSION_DENIED ]]
+}
+_NFTBAN_HEALTH_REFUSED_TEXT="UNKNOWN: this account cannot read the kernel ruleset, so this was NOT checked (as root: nftban health diagnostics)"
+
 nftban_health_check_nftables_security() {
     # Check for security vulnerabilities in nftables configuration
     # Specifically: CVE-2025-NFTBAN-001 (inet filter bypass)
@@ -128,6 +140,12 @@ nftban_health_check_nftables_security() {
 
     local status=$HEALTH_OK
     local security_issues=()
+
+    if _nftban_health_kernel_refused; then
+        NFTBAN_HEALTH_ISSUES["nftables_security"]="$_NFTBAN_HEALTH_REFUSED_TEXT"
+        NFTBAN_HEALTH_RESULTS["nftables_security"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
+    fi
 
     # Check for legacy inet filter table (CVE-2025-NFTBAN-001)
     if nft list table inet filter &>/dev/null 2>&1; then
@@ -301,11 +319,13 @@ nftban_health_check_protection() {
     local protection_issues=()
     local protection_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/protection.json"
 
-    if [[ -f "$protection_file" ]]; then
+    local feeds_skipped geoban_skipped reason timestamp
+    IFS=' ' read -r feeds_skipped geoban_skipped < <(nftban_protection_skips "$protection_file") || true
+    if [[ "$feeds_skipped" != "true" && "$feeds_skipped" != "false" ]]; then
+        status=${HEALTH_UNKNOWN:-6}   # v1.242: this read as "not triggered"
+        protection_issues+=("UNKNOWN: memory protection state: $protection_file could not be read")
+    elif [[ -f "$protection_file" ]]; then
         # Protection is active - feeds or geoban were skipped
-        local feeds_skipped geoban_skipped reason timestamp
-        feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null)
-        geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null)
         reason=$(jq -r '.reason // "Unknown"' "$protection_file" 2>/dev/null)
         timestamp=$(jq -r '.timestamp // "Unknown"' "$protection_file" 2>/dev/null)
 
@@ -389,15 +409,12 @@ nftban_health_check_memory_protection() {
     # =========================================================================
     if [[ -f "$protection_file" ]]; then
         local feeds_skipped geoban_skipped reason timestamp
+        IFS=' ' read -r feeds_skipped geoban_skipped < <(nftban_protection_skips "$protection_file") || true
 
         if command -v jq >/dev/null 2>&1; then
-            feeds_skipped=$(jq -r '.feeds_skipped // false' "$protection_file" 2>/dev/null)
-            geoban_skipped=$(jq -r '.geoban_skipped // false' "$protection_file" 2>/dev/null)
             reason=$(jq -r '.reason // "Unknown"' "$protection_file" 2>/dev/null)
             timestamp=$(jq -r '.timestamp // "Unknown"' "$protection_file" 2>/dev/null)
         else
-            feeds_skipped="unknown"
-            geoban_skipped="unknown"
             reason="unknown"
             timestamp="unknown"
         fi
@@ -417,6 +434,8 @@ nftban_health_check_memory_protection() {
             mp_issues+=("   Reason: $reason")
             mp_issues+=("   Since: $timestamp")
             [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        elif [[ "$feeds_skipped" != "false" ]]; then
+            mp_issues+=("Protection State: UNKNOWN ($protection_file could not be read)")
         else
             mp_issues+=("Protection State: Not triggered")
         fi
@@ -427,7 +446,8 @@ nftban_health_check_memory_protection() {
     # =========================================================================
     # 3. Permanent Ban Stats (from permanent_bans.json or daemon IPC)
     # =========================================================================
-    local total_bans=0 protected_bans=0 evictable_bans=0
+    # v1.242: empty = not read yet; a value that nobody could read is printed as UNKNOWN, not 0.
+    local total_bans="" protected_bans="" evictable_bans=""
 
     # Try IPC first (more accurate, includes runtime state)
     if [[ -S "$socket_path" ]] && command -v socat >/dev/null 2>&1; then
@@ -438,27 +458,29 @@ nftban_health_check_memory_protection() {
             local ban_success
             ban_success=$(echo "$ban_response" | jq -r '.success // false' 2>/dev/null)
             if [[ "$ban_success" == "true" ]]; then
-                total_bans=$(echo "$ban_response" | jq -r '.data.total // 0' 2>/dev/null)
-                protected_bans=$(echo "$ban_response" | jq -r '.data.protected // 0' 2>/dev/null)
-                evictable_bans=$(echo "$ban_response" | jq -r '.data.evictable // 0' 2>/dev/null)
+                total_bans=$(echo "$ban_response" | jq -r '.data.total // empty' 2>/dev/null)
+                protected_bans=$(echo "$ban_response" | jq -r '.data.protected // empty' 2>/dev/null)
+                evictable_bans=$(echo "$ban_response" | jq -r '.data.evictable // empty' 2>/dev/null)
             fi
         fi
     fi
 
     # Fall back to reading the file directly if IPC failed
-    if [[ $total_bans -eq 0 ]] && [[ -f "$permanent_bans_file" ]]; then
-        if command -v jq >/dev/null 2>&1; then
-            total_bans=$(jq -r '.bans | length // 0' "$permanent_bans_file" 2>/dev/null)
-            protected_bans=$(jq -r '[.bans[] | select(.protected == true)] | length // 0' "$permanent_bans_file" 2>/dev/null)
+    if [[ -z "$total_bans" || "$total_bans" == 0 ]]; then
+        IFS=' ' read -r total_bans protected_bans < <(nftban_permanent_ban_counts "$permanent_bans_file") || true
+        [[ "$total_bans" == 0 ]] && evictable_bans=0
+        if [[ "$total_bans" =~ ^[1-9] ]]; then
             # Evictable = not protected and older than 30 days
             local now_ts thirty_days_ago
             now_ts=$(nftban_timestamp_unix)
             thirty_days_ago=$((now_ts - 30*24*60*60))
             evictable_bans=$(jq -r --argjson cutoff "$thirty_days_ago" \
                 '[.bans[] | select(.protected != true) | select((.added_at | fromdateiso8601 // 0) < $cutoff)] | length // 0' \
-                "$permanent_bans_file" 2>/dev/null) || evictable_bans=0
+                "$permanent_bans_file" 2>/dev/null) || evictable_bans=""
         fi
     fi
+    [[ "$protected_bans" =~ ^[0-9]+$ ]] || protected_bans=UNKNOWN
+    [[ "$evictable_bans" =~ ^[0-9]+$ ]] || evictable_bans=UNKNOWN
 
     mp_issues+=("Permanent Bans: Total=$total_bans, Protected=$protected_bans, Evictable=$evictable_bans")
 
@@ -535,6 +557,17 @@ nftban_health_check_polkit() {
                     polkit_rules_dir="$_alt_dir"
                     break
                 fi
+            done
+        fi
+
+        # The rules directory is closed for other accounts on some systems: not seen is not missing.
+        if [[ $EUID -ne 0 && ! -f "${polkit_rules_dir}/10-nftban-systemd.rules" ]]; then
+            local _pd
+            for _pd in "$polkit_rules_dir" /usr/share/polkit-1/rules.d /etc/polkit-1/rules.d; do
+                [[ -d "$_pd" && ! -x "$_pd" ]] || continue
+                NFTBAN_HEALTH_ISSUES["polkit"]="UNKNOWN: this account cannot read $_pd, so the polkit rules were NOT checked (as root: nftban health diagnostics)"
+                NFTBAN_HEALTH_RESULTS["polkit"]=${HEALTH_UNKNOWN:-6}
+                return "${HEALTH_UNKNOWN:-6}"
             done
         fi
 
@@ -982,6 +1015,12 @@ nftban_health_check_nft_schema() {
         fi
     fi
 
+    if _nftban_health_kernel_refused; then
+        NFTBAN_HEALTH_ISSUES["nft_schema"]="$_NFTBAN_HEALTH_REFUSED_TEXT"
+        NFTBAN_HEALTH_RESULTS["nft_schema"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
+    fi
+
     local errors=0
 
     # 1. Validate tables exist
@@ -1164,7 +1203,10 @@ nftban_health_check_set_sizes() {
 #   >=80% fill  WARNING   (near-capacity)
 #   dynamic set with NO timeout  WARNING  (unbounded legacy limiter — the
 #   runtime did not converge to the bounded v1.228.6 definitions; a rebuild
-#   recreates them)
+#   recreates them; its fill level is reported too), except a connection-count set (ct count): its entries end
+#   with the connections, the shipped rules define it without a timeout on
+#   purpose (lib/nftban_connlimit.sh) and a rebuild would create the same set.
+#   Its fill level is checked like every other limiter. (v1.242, FLEET-10)
 # Measurement: `nft -j` ONLY (text parsing measured false zeros on 5/9 hosts).
 # One JSON dump per family — never a per-set enumeration loop.
 
@@ -1177,14 +1219,20 @@ _NFTBAN_LIMITER_FAIL_OPEN="syn_prefix_meter_v6 ddos_prefix_syn ddos_prefix_syn6 
 
 nftban_health_check_limiter_capacity() {
     local status=$HEALTH_OK
-    local limiter_issues=()
+    local limiter_issues=() usage=""
+    # One line per limiter for the renderers: "FAMILY SET ENTRIES SIZE PERCENT" (v1.242).
+    export NFTBAN_HEALTH_LIMITER_USAGE=""
 
-    if ! command -v nft &>/dev/null || ! command -v python3 &>/dev/null; then
-        NFTBAN_HEALTH_RESULTS["limiter_capacity"]=$status
-        return $status
-    fi
+    # v1.242: a limiter that was not measured is UNKNOWN; this said OK.
+    local _tool
+    for _tool in nft jq; do
+        command -v "$_tool" &>/dev/null && continue
+        NFTBAN_HEALTH_ISSUES["limiter_capacity"]="UNKNOWN: limiter capacity was not checked: $_tool is not installed"
+        NFTBAN_HEALTH_RESULTS["limiter_capacity"]=${HEALTH_UNKNOWN:-6}
+        return "${HEALTH_UNKNOWN:-6}"
+    done
 
-    local family line _dump _rc
+    local family line _dump _rc _out
     for family in ip ip6; do
         # One netlink dump for the whole table. A FAILED dump is not an empty
         # one: `nft` exits non-zero both when the table is genuinely absent and
@@ -1204,57 +1252,57 @@ nftban_health_check_limiter_capacity() {
             continue
         fi
 
+        # No answer from jq tells us NOTHING about occupancy: it is UNKNOWN, not healthy limiters.
+        # A document that is not an nft dump is an error in the program below, not an empty answer.
+        _out=$(printf '%s' "$_dump" | jq -nr --arg family "$family" --arg fail_open "$_NFTBAN_LIMITER_FAIL_OPEN" '
+def ct_count: any(.[]?; type == "object" and has("ct count"));
+def has_flag($f): (.flags // []) | if type == "array" then any(.[]; . == $f) else tostring | contains($f) end;
+(input | .nftables | if type == "array" then . else error("no nftables array") end) as $objects
+# set name -> one entry per rule that fills it: is it a ct count rule?
+# (nft 1.0.2 does not print the statement of such a rule: null)
+| (reduce ($objects[] | .rule?.expr[]? | objects | .set? | objects) as $w ({};
+    .[$w.set // "" | tostring | ltrimstr("@")] += [($w.stmt // []) | if length > 0 then ct_count else null end])) as $fed
+| ($fail_open | split(" ")) as $open
+| $objects[] | .set? | objects
+# Identify a limiter SEMANTICALLY, by the properties that make it one: a
+# capacity cap plus per-element expiry. Do NOT gate on the "dynamic" flag
+# token — nft 1.0.2 omits it from "nft -j list sets" output (measured on
+# srv3, where 13 correctly-bounded limiters reported flags=["timeout"]).
+# Gating on the token made every limiter invisible on that version, which
+# is the blindness this check was written to end.
+| (.name // "?") as $name | (.size // 0) as $size | (.elem // []) as $elems | ($elems | length) as $count
+| ((.timeout // 0) != 0 or has_flag("timeout")) as $has_timeout
+| $fed[$name] as $rules
+| select(has_flag("dynamic") or $rules != null or ($size > 0 and $has_timeout))
+# The entries say what they are on every nft version; an empty set is judged by the rules that fill it.
+| (if $count > 0 then all($elems[]; type == "object" and ((.elem? // {}) | type == "object" and has("ct count")))
+   else $rules != null and all($rules[]; . == true) end) as $conn
+| (if $conn then "connections close" elif $has_timeout then "entries expire" else "a rebuild" end) as $until
+# no timeout, no entries, and no rule says what would fill it: no state
+| select($has_timeout or $conn or $count > 0 or ($rules != null and all($rules[]; . != null)))
+| (if $has_timeout or $conn then empty
+   else "WARNING: \($family) \($name) is a dynamic limiter WITHOUT timeout (unbounded legacy state, \($count) entries) — run: nftban firewall rebuild" end),
+  (if $size > 0 then
+     ($count * 100 / $size | floor) as $pct | "\($family) \($name) at \($count)/\($size) (\($pct)%)" as $at
+     | "USAGE:\($family) \($name) \($count) \($size) \($pct)",
+       # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
+       # at capacity the rule does not match and traffic continues.
+       (if $pct >= 95 and any($open[]; . == $name) then
+          "WARNING: \($at) — coverage reduced — new sources are not recorded until \($until); traffic is not affected"
+        elif $pct >= 95 then "CRITICAL: \($at) — SATURATED: new sources take the fallthrough verdict until \($until)"
+        elif $pct >= 80 then "WARNING: \($at) — near capacity" else empty end)
+   else empty end)
+' 2>/dev/null) || _out="UNKNOWN: $family limiter occupancy could not be measured (unparseable nft JSON) — capacity is NOT established"
+
         while IFS= read -r line; do
-            [[ -n "$line" ]] && limiter_issues+=("$line")
-        done < <(printf '%s' "$_dump" | python3 -c '
-import json, sys
-family = sys.argv[1]
-fail_open = set(sys.argv[2].split()) if len(sys.argv) > 2 else set()
-try:
-    doc = json.load(sys.stdin)
-    objects = doc["nftables"]
-except Exception as e:
-    # A dump we cannot parse tells us NOTHING about occupancy. Reporting no
-    # issues here would render an unparseable ruleset as healthy limiters.
-    print(f"UNKNOWN: {family} limiter occupancy could not be measured "
-          f"(unparseable nft JSON: {type(e).__name__}) — capacity is NOT established")
-    sys.exit(0)
-for obj in objects:
-    s = obj.get("set")
-    if not s:
-        continue
-    # Identify a limiter SEMANTICALLY, by the properties that make it one: a
-    # capacity cap plus per-element expiry. Do NOT gate on the "dynamic" flag
-    # token — nft 1.0.2 omits it from `nft -j list sets` output (measured on
-    # srv3, where 13 correctly-bounded limiters reported flags=["timeout"]).
-    # Gating on the token made every limiter invisible on that version, which
-    # is the blindness this check was written to end.
-    flags = s.get("flags") or []
-    size = s.get("size") or 0
-    has_timeout = bool(s.get("timeout")) or "timeout" in flags
-    if "dynamic" not in flags and not (size and has_timeout):
-        continue
-    name = s.get("name", "?")
-    elems = s.get("elem") or []
-    count = len(elems)
-    if not has_timeout:
-        print(f"WARNING: {family} {name} is a dynamic limiter WITHOUT timeout "
-              f"(unbounded legacy state, {count} entries) — run: nftban firewall rebuild")
-        continue
-    if size:
-        pct = count * 100 // size
-        if pct >= 95 and name in fail_open:
-            # FAIL_OPEN_VISIBLE (scripts/ci/data/nft-limiter-capacity-policy.tsv):
-            # at capacity the rule does not match and traffic continues.
-            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — coverage reduced — "
-                  f"new sources are not recorded until entries expire; traffic is not affected")
-        elif pct >= 95:
-            print(f"CRITICAL: {family} {name} at {count}/{size} ({pct}%) — SATURATED: "
-                  f"new sources take the fallthrough verdict until entries expire")
-        elif pct >= 80:
-            print(f"WARNING: {family} {name} at {count}/{size} ({pct}%) — near capacity")
-' "$family" "$_NFTBAN_LIMITER_FAIL_OPEN" 2>/dev/null)
+            if [[ "$line" == USAGE:* ]]; then
+                usage+="${line#USAGE:}"$'\n'
+            elif [[ -n "$line" ]]; then
+                limiter_issues+=("$line")
+            fi
+        done <<<"$_out"
     done
+    NFTBAN_HEALTH_LIMITER_USAGE="$usage"
 
     if [[ ${#limiter_issues[@]} -gt 0 ]]; then
         local issue
@@ -1285,38 +1333,68 @@ for obj in objects:
 # =============================================================================
 # BOOT SAFETY CHECK (v1.50.0)
 # =============================================================================
-# Verifies /etc/nftban/nftables.conf is placeholder-free and nft-valid.
-# If placeholders remain, nftables.service boot/restart fails → no firewall.
+# Verifies that the file nftables.service loads at boot (generated/nftban-boot.nft, named by the
+# include line of internal/installer/render/sysconf.go) is placeholder-free and nft-valid.
+# If it is not, nftables.service boot/restart fails → no firewall.
+# v1.242: up to v1.241 this read /etc/nftban/nftables.conf, which nothing loads at boot since
+# v1.229.13. Path, state and validation come from lib/boot_projection.sh. A file that this
+# account cannot read (the daily check runs as nftban) or validate is HEALTH_UNKNOWN, never OK.
 
 nftban_health_check_boot_safety() {
     local status=$HEALTH_OK
     local boot_issues=()
-    local nftban_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/nftables.conf"
+    local boot_file="" boot_state="unknown" _lib="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib"
 
-    if [[ ! -f "$nftban_conf" ]]; then
-        boot_issues+=("WARNING: NFTBan config not found: $nftban_conf")
-        status=$HEALTH_WARNING
-    else
-        # Check for unrendered placeholders (boot-fatal)
-        if grep -qE '__SSH_PORT__|__CT_LIMIT_' "$nftban_conf" 2>/dev/null; then
-            boot_issues+=("CRITICAL: Live config contains unrendered placeholders — boot will fail!")
-            boot_issues+=("  └─ File: $nftban_conf")
-            local _placeholders
-            _placeholders=$(grep -oE '__[A-Z_]+__' "$nftban_conf" 2>/dev/null | sort -u | tr '\n' ' ' || true)
-            boot_issues+=("  └─ Found: ${_placeholders}")
-            boot_issues+=("  └─ FIX: nftban firewall rebuild")
-            status=$HEALTH_CRITICAL
+    declare -F nftban_boot_projection_state >/dev/null 2>&1 || source "$_lib/boot_projection.sh" 2>/dev/null || true
+    declare -F nftban_master_switch_on >/dev/null 2>&1 || source "$_lib/service_control.sh" 2>/dev/null || true
+    if declare -F nftban_boot_projection_state >/dev/null 2>&1; then
+        boot_file="$(nftban_boot_projection_path)"
+        boot_state="$(nftban_boot_projection_state "$boot_file" 2>/dev/null)" || boot_state="unknown"
+    fi
+
+    # Switched off (or the per-boot bypass): no NFTBan rules at boot is the wanted state.
+    local _sw=0
+    if declare -F nftban_master_switch_on >/dev/null 2>&1; then
+        nftban_master_switch_on >/dev/null 2>&1 || _sw=$?
+    fi
+    if [[ $_sw -ne 1 ]] && declare -F nftban_emergency_bypass_active >/dev/null 2>&1 \
+       && nftban_emergency_bypass_active >/dev/null 2>&1; then
+        _sw=1
+    fi
+
+    if [[ -n "$boot_file" && -r "$boot_file" ]] && grep -qE '__[A-Z][A-Z0-9_]*__' "$boot_file" 2>/dev/null; then
+        # Unrendered placeholders (boot-fatal)
+        boot_issues+=("CRITICAL: The boot rules file contains unrendered placeholders — boot will fail!")
+        boot_issues+=("  └─ File: $boot_file")
+        local _placeholders
+        _placeholders=$(grep -oE '__[A-Z][A-Z0-9_]*__' "$boot_file" 2>/dev/null | sort -u | tr '\n' ' ' || true)
+        boot_issues+=("  └─ Found: ${_placeholders}")
+        boot_issues+=("  └─ FIX: nftban firewall rebuild")
+        status=$HEALTH_CRITICAL
+    elif [[ "$boot_state" == missing || "$boot_state" == inert ]]; then
+        if [[ $_sw -ne 1 ]]; then
+            boot_issues+=("WARNING: The boot rules file is ${boot_state}: $boot_file — NFTBan rules will not load at the next boot")
+            boot_issues+=("  └─ FIX: nftban firewall render-boot, then: nftban firewall rebuild")
+            status=$HEALTH_WARNING
         fi
-
-        # Validate config syntax (only if no placeholder issue — nft -c would fail anyway)
-        if [[ $status -eq $HEALTH_OK ]]; then
-            local _validate_out
-            if ! _validate_out=$(nft -c -f "$nftban_conf" 2>&1); then
-                boot_issues+=("CRITICAL: Live config fails nft validation — boot will fail!")
-                boot_issues+=("  └─ Error: ${_validate_out}")
-                boot_issues+=("  └─ FIX: nftban firewall rebuild")
-                status=$HEALTH_CRITICAL
-            fi
+    elif [[ -z "$boot_file" || ! -r "$boot_file" ]]; then
+        boot_issues+=("UNKNOWN: The boot rules file was not read by this account: ${boot_file:-lib/boot_projection.sh not available} (as root: nftban health diagnostics)")
+        status=${HEALTH_UNKNOWN:-6}
+    else
+        local _validate_out _validate_rc=0
+        _validate_out=$(nftban_boot_projection_validate "$boot_file" 2>&1) || _validate_rc=$?
+        if [[ $_validate_rc -eq 1 ]]; then
+            boot_issues+=("CRITICAL: The boot rules file fails nft validation — boot will fail!")
+            boot_issues+=("  └─ Error: ${_validate_out}")
+            boot_issues+=("  └─ FIX: nftban firewall render-boot, then: nftban firewall rebuild")
+            status=$HEALTH_CRITICAL
+        elif [[ $_validate_rc -ne 0 ]]; then
+            boot_issues+=("UNKNOWN: The boot rules file was not validated: ${_validate_out}")
+            status=${HEALTH_UNKNOWN:-6}
+        elif [[ "$boot_state" != active ]]; then
+            boot_issues+=("WARNING: The boot rules file has no NFTBan table: $boot_file — NFTBan rules will not load at the next boot")
+            boot_issues+=("  └─ FIX: nftban firewall rebuild")
+            status=$HEALTH_WARNING
         fi
     fi
 
@@ -1646,6 +1724,8 @@ nftban_health_check_kernel_parity() {
 #                               injection or chain-policy flip)
 #   BASELINE_MISSING (exit0) -> deliberate advisory WARNING (run a rebuild to capture)
 #   exit 3 (NFT_UNAVAILABLE) -> skip (not a finding)
+#   exit 4 (BASELINE_OUTDATED) -> WARNING: the baseline of an older version cannot
+#                               be compared, nothing was verified (v1.242, FLEET-01)
 # Read-only: never mutates rules or the baseline.
 nftban_health_check_ruleset_fingerprint() {
     local status=$HEALTH_OK
@@ -1668,6 +1748,10 @@ nftban_health_check_ruleset_fingerprint() {
             ;;
         2)
             NFTBAN_HEALTH_WARNINGS+=("SECURITY: nftban ruleset fingerprint MISMATCH — the live ruleset differs from the trusted baseline (possible rule injection or chain-policy flip). Inspect first with 'nftban-core verify-rules'. 'nftban firewall rebuild' re-baselines by replacing the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
+            status=$HEALTH_WARNING
+            ;;
+        4)
+            NFTBAN_HEALTH_WARNINGS+=("Ruleset fingerprint baseline must be captured again: it was written by another NFTBan version and cannot be compared, so the live rules were NOT verified. 'nftban firewall rebuild' captures a new one and replaces the nftban tables: rules NFTBan did not create are removed; hand-added forward rules stop the rebuild until migrated ('nftban firewall forward status', then 'nftban firewall forward migrate')")
             status=$HEALTH_WARNING
             ;;
         *)
@@ -1849,9 +1933,9 @@ nftban_health_check_forward_egress() {
 # same bridge name with another subnet, the row's source no longer matches (its traffic falls
 # to the default drop; nothing is widened). Read-only; reuses _nftban_fwd_route_subnet_check,
 # the same text `nftban firewall forward status` prints. Names interface + subnet only (C3).
-#   no route row with a named in-interface and a source  -> OK (nothing to check)
+#   no route row that names an interface                 -> OK (nothing to check)
 #   every source inside its interface's addresses         -> OK
-#   MISMATCH or interface MISSING                         -> WARNING
+#   MISMATCH or interface MISSING (also a row without a source, v1.242) -> WARNING
 #   store unreadable / `ip` failed / address unreadable   -> UNKNOWN (never OK)
 # shellcheck disable=SC2034  # NFTBAN_HEALTH_RESULTS/ISSUES are consumed by render functions externally
 nftban_health_check_forward_route_subnet() {
@@ -1881,7 +1965,7 @@ nftban_health_check_forward_route_subnet() {
     done <<<"$out"
     if [[ ${#warn[@]} -gt 0 ]]; then
         NFTBAN_HEALTH_WARNINGS+=("${warn[@]}")
-        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} route row source(s) do not match their interface"
+        NFTBAN_HEALTH_ISSUES[$key]="${#warn[@]} route row(s) do not match a live interface"
         NFTBAN_HEALTH_RESULTS[$key]=$HEALTH_WARNING
         return "$HEALTH_WARNING"
     fi

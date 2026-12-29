@@ -92,18 +92,8 @@ nftban_login_suricata_init() {
         return 1
     fi
 
-    # Load state from disk if exists (safe line-by-line parsing, no source)
-    local state_file="${LOGIN_SURICATA_STATE_FILE:-/var/lib/nftban/login-suricata-state.db}"
-    if [[ -f "$state_file" ]]; then
-        while IFS='=' read -r key value; do
-            # Skip comments and blank lines
-            [[ -z "$key" || "$key" =~ ^# ]] && continue
-            # Only allow known variable patterns with safe values
-            [[ "$key" =~ ^_LOGIN_SURICATA_(ALERT_COUNT|ALERT_FIRST|SCORES)(\[[^]]+\])?$ ]] || continue
-            [[ "$value" =~ ^[0-9a-zA-Z.,_:\ -]+$ ]] || continue
-            declare "$key=$value" 2>/dev/null || true
-        done < "$state_file"
-    fi
+    # v1.242: the state file of an earlier run is not read here. The old load filled local variables that
+    # nothing used; the file stays on the disk.
 
     # Set defaults
     : "${LOGIN_SURICATA_EVE_FILE:=${NFTBAN_LOG_DIR:-/var/log/nftban}/suricata/eve-alerts.json}"
@@ -225,6 +215,8 @@ _nftban_login_suricata_process_eve_line() {
 # Process an auth-related alert
 _nftban_login_suricata_process_alert() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local signature="$2"
     # shellcheck disable=SC2034  # Reserved for SID filtering
     local sig_id="$3"
@@ -305,6 +297,8 @@ _nftban_login_suricata_process_ssh_scanner() {
 # Process anomaly event
 _nftban_login_suricata_process_anomaly() {
     local ip="$1"
+    # v1.242: the address comes from a log and becomes an index in a calculation: anything else is not an event.
+    [[ "$ip" =~ ^[0123456789abcdefABCDEF.:]{2,45}$ && "$ip" == *[.:]* ]] || return 0
     local anomaly_type="$2"
     local now
     # Use library function if available, fallback to date

@@ -49,7 +49,7 @@ declare -A SPEC=(
     [metrics]="nftban_cmd_metrics|nftban_metrics_disable _metrics_enable_pro _metrics_enable_remote_user nftban_metrics_check_deps nftban_metrics_install_deps nftban_metrics_start_stack _set_metrics_backend"
     [mail]="nftban_cmd_mail|nftban_mail_send nftban_mail_send_test nftban_mail_test_dryrun"
     [queue]="nftban_cmd_queue|_queue_is_root _queue_as_service_account _queue_dlq_retry_all"
-    [health_analysis]="nftban_health_cmd_conflicts|nftban_detect_all_conflicts nftban_detect_panel nftban_detect_distro nftban_get_panel_conflicts _nftban_health_conflicts_scan _nftban_health_conflicts_verdict_box _nftban_health_conflicts_rc nftban_remove_conflicts nftban_cleanup_ghost_tables nftban_validate_hook_authority"
+    [health_analysis]="nftban_health_cmd_conflicts|nftban_detect_all_conflicts nftban_detect_panel nftban_detect_distro nftban_get_panel_conflicts _nftban_health_conflicts_scan _nftban_health_conflicts_verdict_box _nftban_health_conflicts_rc nftban_fw_guide_load nftban_fw_conflict_guide nftban_cleanup_ghost_tables nftban_validate_hook_authority"
     [port]="nftban_cmd_port|nftban_port_allow_drop_entry"
     [trust]="nftban_cmd_trust|"
     [ddos]="nftban_cmd_ddos|_nftban_ddos_mode"
@@ -113,7 +113,7 @@ run() {   # run <module> args...
             [[ "$mod ${1:-}" != "zabbix setup" ]] || _zabbix_config_set() { rec _zabbix_config_set "$@"; exit 0; }
             IFS=$(printf "\n\t")
             "$ENTRY" "$@"
-        ' _ "$@" 2>&1 <<< yes)"   # 'disable all' asks for yes
+        ' _ "$@" 2>&1 </dev/null)"
     RC=$?
 }
 refused() {   # refused <argument the message names> <text of the correct form> <module> args...
@@ -133,19 +133,21 @@ echo "nftables"
 for v in start stop restart reload enable disable; do
     refused --dry-run "Usage: nftban nftables $v" nftables "$v" --dry-run
     refused extra     "Usage: nftban nftables $v" nftables "$v" extra
-    reaches "_nftban_nftables_cmd_$v" nftables "$v"
-    reaches "_nftban_nftables_cmd_$v" nftables "$v" --quiet
+    # v1.242: stop and disable end the protection; without a terminal they need --yes.
+    y=(); case "$v" in stop|disable) y=(--yes) ;; esac
+    reaches "_nftban_nftables_cmd_$v" nftables "$v" "${y[@]}"
+    reaches "_nftban_nftables_cmd_$v" nftables "$v" --quiet "${y[@]}"
 done
 echo "enable, disable, restart"
 refused --dry-run "Usage: nftban enable"  system enable all --dry-run
 refused --dry-run "Usage: nftban disable" system disable all --dry-run
 refused --dry-run "Usage: nftban disable" system disable all --flush-rules --dry-run
-refused --flush-rules "Only 'all' takes an option" system disable suricata --flush-rules
+refused --flush-rules "Only 'all' takes options" system disable suricata --flush-rules
 refused login     "Usage: nftban disable" system disable suricata login
 refused --dry-run "Usage: nftban restart" system restart suricata --dry-run
 reaches "nftban_enable_all" system enable
 reaches "nftban_enable_all" system enable all --json
-reaches "nftban_disable_all --flush-rules" system disable all --flush-rules
+reaches "nftban_disable_all --flush-rules --yes" system disable all --flush-rules --yes
 reaches "systemctl restart suricata.service" system restart suricata
 echo "metrics"
 refused --dry-run "Usage: nftban metrics enable" metrics enable --dry-run
@@ -176,7 +178,7 @@ echo "health conflicts"
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --dry-run
 refused --dry-run "nftban health conflicts --fix" health_analysis --fix --yes --dry-run
 refused ufw       "nftban health conflicts --fix" health_analysis --fix ufw
-reaches "nftban_remove_conflicts --yes" health_analysis --fix --yes --json
+reaches "_nftban_health_conflicts_scan" health_analysis --fix --yes --json
 echo "port allow remove"
 refused --dry-run "nftban port allow remove <port> from <ip>" port allow remove 443 from 192.0.2.7 --dry-run
 refused 192.0.2.8 "nftban port allow remove <port> from <ip>" port allow remove 443 from 192.0.2.7 192.0.2.8

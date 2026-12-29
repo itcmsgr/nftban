@@ -35,11 +35,37 @@ nftban_ssh_external_admin_ports() {
     printf '%s\n' "$raw" | tr ', ' '\n' | grep -E '^[0-9]+$' | awk '$1>=1 && $1<=65535' | sort -un
 }
 
+# _nftban_ssh_peer_of_process — v1.242: the SSH client address of the connection this process
+# belongs to, when sudo removed SSH_CLIENT. It walks up the parent processes to the sshd process
+# that root runs for this login, and reads the peer of its TCP connection. It gives an address only
+# when there is exactly one; the console, cron, tmux and systemd have no sshd parent and give none.
+# Same rule in Go: internal/installer/safety/ssh_peer.go.
+_nftban_ssh_peer_of_process() {
+    local proc="${_NFTBAN_PROC_ROOT:-/proc}" pid="$$" hop k v ppid uid exe peer
+    [[ "${_NFTBAN_PROC_ROOT:-}" != "" || "$EUID" -eq 0 ]] || return 1
+    for (( hop = 0; hop < 64; hop++ )); do
+        ppid="" uid=""
+        while IFS=$' \t' read -r k v; do
+            case "$k" in PPid:) ppid="$v" ;; Uid:) uid="$v" ;; esac
+        done 2>/dev/null < "$proc/$pid/status" || return 1
+        exe="$(readlink "$proc/$pid/exe" 2>/dev/null)" || exe=""
+        exe="${exe% (deleted)}"
+        if [[ "${exe##*/}" == sshd || "${exe##*/}" == sshd-session ]] && [[ "$uid" =~ ^0[[:space:]]+0[[:space:]] ]]; then
+            peer="$(ss -Htnp state established 2>/dev/null | awk -v p="pid=$pid," 'index($0, p) { a = $4; sub(/:[0-9]+$/, "", a); gsub(/[][]/, "", a); sub(/^::ffff:/, "", a); print a }' | sort -u)" || return 1
+            [[ "$peer" =~ ^[0-9a-fA-F.:]+$ ]] || return 1   # none, more than one, or a link-local scope
+            printf '%s\n' "$peer"; return 0
+        fi
+        [[ "$ppid" =~ ^[0-9]+$ ]] && (( ppid > 1 )) || return 1
+        pid="$ppid"
+    done
+    return 1
+}
+
 # nftban_ssh_active_admin_ip — source IP of the current SSH session, or nothing.
 nftban_ssh_active_admin_ip() {
     if [[ -n "${SSH_CLIENT:-}" ]]; then printf '%s\n' "${SSH_CLIENT%% *}"; return 0; fi
     if [[ -n "${SSH_CONNECTION:-}" ]]; then printf '%s\n' "${SSH_CONNECTION%% *}"; return 0; fi
-    return 1
+    _nftban_ssh_peer_of_process
 }
 
 # nftban_ssh_active_admin_port — server port the current SSH session landed on
@@ -141,7 +167,7 @@ nftban_ssh_admin_port_audit() {
         [[ -z "$p" ]] && continue
         if ! _nftban_ssh_listeners | grep -qx "$p"; then
             echo "  ⚠ external admin port :$p is NOT an sshd listener → it reaches :$active_port via an EXTERNAL redirect/NAT"
-            echo "    (firewalld / iptables-nft / provider / panel). nftban does NOT own that path; a rebuild/takeover may"
+            echo "    (firewalld / iptables-nft / provider / panel). nftban does NOT own that path; a rebuild may"
             echo "    disrupt :$p while ssh_ports (${ssh_set:-?}) stays valid. nftban will NOT import :$p into ssh_ports"
             echo "    (it is not a listener) and will NOT recreate the NAT — keep the redirect in the host firewall layer."
             mismatch=1
@@ -215,7 +241,7 @@ nftban_ssh_pre_rebuild_lockout_guard() {
     return 0
 }
 
-export -f nftban_ssh_external_admin_ports nftban_ssh_active_admin_ip nftban_ssh_active_admin_port \
+export -f nftban_ssh_external_admin_ports nftban_ssh_active_admin_ip _nftban_ssh_peer_of_process nftban_ssh_active_admin_port \
           _nftban_ssh_ports_kernel _nftban_ssh_listeners _nftban_ssh_external_admin_risk_ports \
           _nftban_sshd_configured_ports _nftban_ssh_socket_activated nftban_ssh_socket_port_mismatch_audit \
           nftban_ssh_admin_port_audit nftban_ssh_pre_rebuild_lockout_guard 2>/dev/null || true

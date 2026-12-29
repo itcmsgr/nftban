@@ -36,6 +36,8 @@ func TestIsExcludedWebLog(t *testing.T) {
 		"/var/log/httpd/domains/example.com-error.log",
 		"/var/log/apache2/access.log.gz",
 		"/var/log/nginx/access.log.1",
+		"/var/log/nginx/access.log-20261224",
+		"/var/log/nginx/access.log-20261224-1798145071",
 		"/var/log/httpd/domains/example.com.log.14",
 	}
 	for _, p := range excluded {
@@ -46,6 +48,7 @@ func TestIsExcludedWebLog(t *testing.T) {
 	kept := []string{
 		"/var/log/httpd/domains/example.com.log",
 		"/var/log/nginx/access.log",
+		"/var/log/nginx/shop-24-access.log",
 		"/var/log/apache2/access.log",
 		"/usr/local/apache/domlogs/example.com",
 		"/var/www/vhosts/system/example.com/logs/access_log",

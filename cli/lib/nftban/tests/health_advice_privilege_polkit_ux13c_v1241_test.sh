@@ -184,7 +184,7 @@ echo "--- C. contract: the polkit facts this wording depends on ---"
 ALLOW="$(awk '/var allowedUnits/,/\];/' "$POLKIT")"
 has "$ALLOW" '"nftband.service"' && ok "C1 nftband.service is allowlisted (operator start is valid)" || no "C1 nftband.service left the allowlist: D2 wording is now wrong"
 has "$ALLOW" '"nftban-unified-exporter.timer"' && ok "C2 nftban-unified-exporter.timer is allowlisted (M2 wording valid)" || no "C2 exporter timer left the allowlist: M2 wording is now wrong"
-for u in nftband.socket vmagent.service nftban-pro-license.timer nftban-pro-inventory.timer; do
+for u in nftband.socket vmagent.service nftban-pro-license.timer nftban-pro-inventory.timer nftban-pro-health.timer; do
     has "$ALLOW" "\"$u\"" && no "C3 $u is now allowlisted: drop its 'as root' prefix" || ok "C3 $u not allowlisted (as root is correct)"
 done
 

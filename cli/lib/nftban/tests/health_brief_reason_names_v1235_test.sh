@@ -64,6 +64,7 @@ for kv in "$@"; do NFTBAN_HEALTH_RESULTS["${kv%%=*}"]="${kv#*=}"; done
 # shellcheck source=/dev/null
 [[ -s "$W/derive.sh" ]] && . "$W/derive.sh"
 # shellcheck source=/dev/null
+nftban_no_new_bans_reason() { return 1; }
 . "$W/brief.sh"
 # Stand-in for the full check run: the results are fixed, the derivation is
 # the real one when the subject has it; otherwise the v1.24.1 counts only.

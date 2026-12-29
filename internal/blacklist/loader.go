@@ -99,6 +99,11 @@ func LoadAllBlacklistsComplete(configDir string) (map[string]BlacklistEntry, map
 		// Non-fatal: directory might not exist yet
 		fmt.Fprintf(os.Stderr, "Warning: Could not read blacklist.d: %v\n", err)
 		if os.IsNotExist(err) {
+			// ENOENT is not yet absence: a broken link gives it too, and its bans are then unknown,
+			// not zero. Lstat sees the link itself (same rule as whitelist.LoadAllWhitelistsTyped).
+			if _, lerr := os.Lstat(blacklistDir); lerr == nil {
+				return ipv4, ipv6, fmt.Errorf("%s is present but cannot be opened (broken link or mount): %w", blacklistDir, err)
+			}
 			err = nil
 		}
 		return ipv4, ipv6, err
@@ -228,8 +233,12 @@ func loadBlacklistFile(filePath string, ipv4Set, ipv6Set util.Set[string]) error
 // loadBlacklistFileTyped loads IPs from a single blacklist file into typed
 // maps, preserving IsCIDR semantics from feeds.ParsedEntry.
 func loadBlacklistFileTyped(filePath string, ipv4, ipv6 map[string]BlacklistEntry) error {
-	return util.LoadLines(filePath, func(line string) error {
+	// v1.242: a damaged file (binary data, a web page, more unusable lines than bans) is told to the
+	// caller; what is usable in it is loaded all the same. An empty file is the administrator's choice.
+	var check feeds.ListCheck
+	err := util.LoadLines(filePath, func(line string) error {
 		entry := feeds.ParseFeedLineSilent(line)
+		check.Line(line, entry != nil)
 		if entry == nil {
 			return nil
 		}
@@ -244,6 +253,10 @@ func loadBlacklistFileTyped(filePath string, ipv4, ipv6 map[string]BlacklistEntr
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return check.OwnFileErr()
 }
 
 // AddIP adds an IP to the appropriate blacklist file

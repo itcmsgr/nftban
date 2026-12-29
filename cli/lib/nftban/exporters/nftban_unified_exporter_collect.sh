@@ -91,13 +91,15 @@ _nftban_exporter_bans_by_source_extra() {
 #   0 is 0). A family whose sets could not be read prints nothing (the samples are dropped).
 #   The daemon's source index is not used: backend.Ban (module and CLI bans) records no
 #   provenance there, so it labels nearly every element "unknown" (lab2: 3840 of 3841).
+#   v1.242: bans.log (when it exists), the folder and every *.conf file are read before anything is
+#   printed. When one of them cannot be read, no sample is printed (never 0, never another source)
+#   and one warning on stderr names it; nftban_active_bans does not depend on these files.
 #   Limits: bans.log is the live file only (an element banned before the last rotation and not in
 #   blacklist.d counts as unknown / feeds); a row written with an expanded IPv6 form (PortScan before
 #   v1.240) does not match the kernel's compressed form.
 _NFTBAN_ACTIVE_SOURCES="login portscan ddos botscan botguard suricata persistent manual feeds unknown"
 _nftban_exporter_active_bans_by_source() {
-    local bl="$1" bdir="$2" spec lab f st kind raw els="" okfam=" "
-    local -a confs=()
+    local bl="$1" bdir="$2" spec lab f st kind raw els="" okfam=" " recs="" bad="" names="" c part
     command -v nft >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 0
     for lab in ipv4 ipv6; do
         local ok=1 part=""
@@ -121,16 +123,21 @@ _nftban_exporter_active_bans_by_source() {
         els+="$part"
     done
     [[ "$okfam" == " " ]] && return 0
-    shopt -s nullglob; confs=("$bdir"/*.conf); shopt -u nullglob
-    {
-        [[ -r "$bl" ]] && awk -F'|' '$6 == "BANNED" { print "B " $4 " " $3 }' "$bl" 2>/dev/null
-        local c
-        for c in "${confs[@]}"; do
-            awk -v k="$([[ "${c##*/}" == 30-persistent-offenders.conf ]] && echo P || echo M)" \
-                '$1 !~ /^#/ && NF { print k " " $1 }' "$c" 2>/dev/null
-        done
-        printf '%s\n' "$els"
-    } | awk -v fams="$okfam" -v srcs="$_NFTBAN_ACTIVE_SOURCES" '
+    if [[ -e "$bl" || -L "$bl" || ! -x "${bl%/*}" ]]; then
+        recs=$(awk -F'|' '$6 == "BANNED" { print "B " $4 " " $3 }' "$bl" 2>/dev/null) || bad="$bl"
+    fi
+    names=$(ls -1 -- "$bdir" 2>/dev/null) || bad="$bdir"
+    while [[ -z "$bad" ]] && IFS= read -r c; do
+        [[ "$c" == *.conf ]] || continue
+        part=$(awk -v k="$([[ "$c" == 30-persistent-offenders.conf ]] && echo P || echo M)" \
+            '$1 !~ /^#/ && NF { print k " " $1 }' "$bdir/$c" 2>/dev/null) || bad="$bdir/$c"
+        recs+=$'\n'"$part"
+    done <<< "$names"
+    if [[ -n "$bad" ]]; then
+        echo "WARN: nftban_active_bans_by_source is left out of this run: $bad cannot be read" >&2
+        return 0
+    fi
+    printf '%s\n%s\n' "$recs" "$els" | awk -v fams="$okfam" -v srcs="$_NFTBAN_ACTIVE_SOURCES" '
         function family(s) {
             sub(/:.*/, "", s); s = tolower(s)
             if (s ~ /^(login|loginmon|login-monitor|nftban-sshd|sshd|ssh|dovecot|exim|postfix|vsftpd|proftpd|pureftpd|directadmin|cpanel)$/) return "login"
@@ -197,7 +204,7 @@ _nftban_exporter_feeds_status() {
            else [.feeds[] | select(.enabled == true)] as $e
              | if ($e | length) == 0 then "0"
                elif ([$e[] | select(.enforcement == "enforced")] | length) > 0 then "1"
-               elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing")] | length) > 0 then "-1"
+               elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing" or .state == "damaged")] | length) > 0 then "-1"
                else "0" end
            end' < <(printf '%s\n' "$raw" 2>/dev/null) 2>/dev/null || echo ""
 }
@@ -900,6 +907,9 @@ collect_all_metrics() {
             eventbus_events_dropped_total=$(jq -r '.events_dropped_total // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_queue_size=$(jq -r '.queue_size // 0' "$eventbus_stats" 2>/dev/null || echo "0")
             eventbus_handlers_total=$(jq -r '.handlers_total // 0' "$eventbus_stats" 2>/dev/null || echo "0")
+            nftban_uint_vars eventbus_events_total eventbus_events_ban eventbus_events_unban eventbus_events_login_fail \
+                eventbus_events_suricata_alert eventbus_events_feed_sync eventbus_events_dropped_total \
+                eventbus_queue_size eventbus_handlers_total
         else
             # Fallback: derive event counts from ban log
             if [[ -f "$bans_log" ]]; then
@@ -1075,9 +1085,11 @@ collect_all_metrics() {
             .server.cpu_cores, .server.memory_total_bytes, .server.memory_available_bytes,
             .server.memory_used_pct, .server.uptime_seconds,
             .server.disk_total_bytes, .server.disk_used_bytes, .server.disk_used_pct
-        ] | @tsv' 2>/dev/null) || _ext=""
+        ] | map(if . == null then "" else (tostring | gsub("\n"; " ")) end) | join("\u001f")' 2>/dev/null) || _ext=""
         if [[ -n "$_ext" ]]; then
-            IFS=$'\t' read -r \
+            # v1.242 (B2-003): the separator is not a blank. With a tab, read joined empty fields, and every
+            # value after a missing one was stored under the wrong name.
+            IFS=$'\x1f' read -r \
                 sets_count elements_total \
                 mod_enabled mod_active mod_failed \
                 module_login_status module_portscan_status module_ddos_status \
@@ -1498,6 +1510,7 @@ collect_all_metrics() {
             if [[ -f "$softnet_state" ]]; then
                 local prev_drops prev_ts
                 IFS=$' \t\n' read -r prev_drops prev_ts < "$softnet_state" 2>/dev/null || { prev_drops=0; prev_ts=$timestamp; }
+                nftban_uint_vars prev_drops prev_ts
                 local drops_delta=$((softnet_drops_total - prev_drops))
                 local time_delta=$((timestamp - prev_ts))
                 [[ $drops_delta -lt 0 ]] && drops_delta=0  # Handle counter wrap
@@ -1506,7 +1519,7 @@ collect_all_metrics() {
                     softnet_drops_rate=$(awk -v d="$drops_delta" -v t="$time_delta" 'BEGIN {printf "%.2f", (d/t)*60}')
                 fi
             fi
-            echo "$softnet_drops_total $timestamp" > "${softnet_state}.tmp" && mv -f "${softnet_state}.tmp" "$softnet_state"
+            nftban_put_line "$softnet_state" "$softnet_drops_total $timestamp" || true
             metrics+="nftban_softnet_backlog_total $softnet_drops_rate\n"
         fi
 
@@ -1576,9 +1589,9 @@ collect_all_metrics() {
             .server.vendor, .server.model, .server.serial,
             .server.primary_ip, .server.mac_address, .server.subnet_mask,
             .server.networks, .server.location, .server.nftban_version
-        ] | @tsv' 2>/dev/null) || _inv=""
+        ] | map(if . == null then "" else (tostring | gsub("\n"; " ")) end) | join("\u001f")' 2>/dev/null) || _inv=""
         if [[ -n "$_inv" ]]; then
-            IFS=$'\t' read -r \
+            IFS=$'\x1f' read -r \
                 server_hostname server_fqdn server_os server_os_release \
                 server_kernel server_arch server_cpu_model server_type \
                 server_vendor server_model server_serial \
@@ -1787,6 +1800,7 @@ collect_all_metrics() {
             prev_data=$(echo "$_bw_prev_state" | grep "^${iface} " || echo "")
             if [[ -n "$prev_data" ]]; then
                 IFS=$' \t\n' read -r _ prev_rx prev_tx prev_ts <<< "$prev_data"
+                nftban_uint_vars prev_rx prev_tx prev_ts
                 local rx_delta=$((rx_bytes - prev_rx))
                 local tx_delta=$((tx_bytes - prev_tx))
                 local time_delta=$((timestamp - prev_ts))

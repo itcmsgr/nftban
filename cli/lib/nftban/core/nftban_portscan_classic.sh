@@ -28,6 +28,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/nft_writers.sh
+declare -F nftban_put_line nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/nft_writers.sh" || true
 
 # Prevent double sourcing
 [[ -n "${_NFTBAN_PORTSCAN_CLASSIC_LOADED:-}" ]] && return 0
@@ -140,9 +142,8 @@ _nftban_portscan_classic_log() {
     local log_file="${PORTSCAN_CLASSIC_MODULE_LOG:-${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-classic.log}"
 
     # Create log directory if needed
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message" >> "$log_file"
+    nftban_make_dir "$(dirname "$log_file")" || true
+    nftban_log_line "$log_file" "[$(date '+%Y-%m-%d %H:%M:%S')] [CLASSIC] [$level] $message" || true
 }
 
 # =============================================================================
@@ -152,6 +153,7 @@ _nftban_portscan_classic_log() {
 # Uses journald (preferred) for rotation-safe, queryable storage.
 
 _nftban_portscan_emit_event() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local src="$1"
     local dst="$2"
     local dpt="$3"
@@ -173,7 +175,7 @@ _nftban_portscan_emit_event() {
     fi
 
     # Emit to journald with dedicated tag for easy querying
-    # Query with: journalctl -t nftban-portscan-event --since "24 hours ago"
+    # Query with: journalctl -t nftban-portscan-event _UID=0 --since "24 hours ago"
     # v1.238.2 (owner 2026-11-26, v1.238.1 RC acceptance): best-effort, NEVER fatal. This runs inside
     # nftband's PortScan cycle under `set -Eeuo pipefail`. On EL9/EL10 Enforcing nftband_t may not
     # write /dev/log (AVC devlog_t), logger exits 1, and that aborted the WHOLE classic cycle on the
@@ -190,8 +192,9 @@ _nftban_portscan_emit_event() {
     # is made VISIBLE once per cycle (each daemon cycle is a fresh shell) on stderr, which the daemon
     # journals with the cycle output.
     local event_log="${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log"
-    if ! { mkdir -p "$(dirname "$event_log")" \
-           && echo "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" >> "$event_log"; } 2>/dev/null; then
+    [[ -d "${event_log%/*}" ]] || nftban_make_dir "${event_log%/*}" || true
+    nftban_log_line "$event_log" "ts=${ts} src=${src} dst=${dst} proto=${proto} dpt=${dpt} flags=${flags}" || true
+    if [[ "${NFTBAN_LOG_WRITTEN:-0}" != 1 ]]; then
         if [[ -z "${_NFTBAN_PS_EVENT_RECORD_WARNED:-}" ]]; then
             _NFTBAN_PS_EVENT_RECORD_WARNED=1
             echo "nftban: WARN portscan: event record not written to ${event_log}; detection continues, event logging is lost for this cycle" >&2
@@ -278,8 +281,12 @@ declare -g _PORTSCAN_CLASSIC_EVIDENCE_NOW=""
 # Cycle start (epoch): the reference for year-less syslog stamps.
 declare -g _PORTSCAN_CLASSIC_EVIDENCE_START=""
 declare -g _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0 _PORTSCAN_CLASSIC_EXCLUDED_STALE=0 _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+declare -g _PORTSCAN_CLASSIC_NOT_KERNEL=0   # v1.242: lines with our prefix that are no kernel lines
 # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): refused bans in the running cycle.
 declare -g _PORTSCAN_CLASSIC_BAN_FAILURES=0
+# v1.242: true only inside 'nftban portscan check' without --ban: what is found is printed; no ban, no
+# alert, no event, no saved state and no moved read position.
+declare -g _PORTSCAN_CLASSIC_REPORT_ONLY=false
 declare -ga _PORTSCAN_CLASSIC_EVIDENCE_WINDOWS=()
 declare -g _PORTSCAN_CLASSIC_EVENT_EPOCH="" _PORTSCAN_CLASSIC_EPOCH_CACHE_KEY="" _PORTSCAN_CLASSIC_EPOCH_CACHE_VAL=""
 
@@ -302,9 +309,13 @@ nftban_portscan_classic_init_state() {
 
 # Save state to disk
 nftban_portscan_classic_save_state() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local state_file="${PORTSCAN_CLASSIC_STATE_FILE}"
     local state_dir
     state_dir=$(dirname "$state_file")
+    # v1.242: without this the loops below set the caller's ip, and the caller's log line then
+    # named the last address of the state, not the one it handled.
+    local ip
 
     mkdir -p "$state_dir" 2>/dev/null || true
 
@@ -337,19 +348,26 @@ nftban_portscan_classic_load_state() {
 
     [[ -f "$state_file" ]] || return 0
 
+    # v1.242: a record is used only when its address is an address and its value has the written form.
+    local type ip data bad=0
     while IFS='|' read -r type ip data; do
         [[ "$type" =~ ^# ]] && continue
         [[ -z "$type" ]] && continue
 
         case "$type" in
-            BLOCKED)
-                _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$data"
+            BLOCKED)      # "time:duration"; before v1.241 only "time"
+                if nftban_addr_ok "$ip" && [[ "$data" =~ ^[0123456789]{1,12}(:[0123456789]{1,12})?$ ]]; then
+                    _PORTSCAN_CLASSIC_IP_BLOCKED["$ip"]="$data"
+                else bad=$((bad + 1)); fi
                 ;;
             BAN_COUNT)
-                _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]="$data"
+                if nftban_addr_ok "$ip" && [[ "$data" =~ ^[0123456789]{1,9}$ ]]; then
+                    _PORTSCAN_CLASSIC_IP_BAN_COUNT["$ip"]="$((10#$data))"
+                else bad=$((bad + 1)); fi
                 ;;
         esac
     done < "$state_file"
+    (( bad == 0 )) || _nftban_portscan_classic_log "WARN" "PORTSCAN_STATE_RECORDS_DROPPED records=${bad} file=${state_file}: not in the form this module writes" || true
     # v1.241: entries whose ban has expired are dropped (not saved again).
     local _blk
     for _blk in "${!_PORTSCAN_CLASSIC_IP_BLOCKED[@]}"; do
@@ -685,6 +703,11 @@ _nftban_portscan_classic_canon_ip() {
     _PSC_CANON_IP="$out"
 }
 
+# What stands before our prefix in a kernel line: at most five words for time and host, "kernel:", bracket
+# groups. The words are not checked as a time here: a line with a damaged time is counted as malformed later.
+# A word that ends with ":" is the name of another program.
+_PORTSCAN_CLASSIC_KERNEL_HEAD_RE='^([[:alnum:]:.,+_/-]*[[:alnum:]] +){0,5}kernel: *(\[[^]]*\] *)*$'
+
 # Parse a log line for portscan info
 # Returns: SRC_IP|DST_IP|DST_PORT|PROTO
 nftban_portscan_classic_parse_line() {
@@ -692,9 +715,16 @@ nftban_portscan_classic_parse_line() {
     local log_prefix="${PORTSCAN_CLASSIC_LOG_PREFIX:-NFTBAN_PORTSCAN:}"
     local log_prefix_legacy="${PORTSCAN_CLASSIC_LOG_PREFIX_LEGACY:-nftban: portscan:}"
 
-    # Check if this is our log entry (literal substring match, not regex)
-    # Accepts both new prefix (NFTBAN_PORTSCAN:) and legacy (nftban: portscan:)
-    [[ "$line" == *"$log_prefix"* || "$line" == *"$log_prefix_legacy"* ]] || return 1
+    # Our entry is a line of the kernel: time, host, "kernel:", bracket groups, then our prefix at once
+    # (new NFTBAN_PORTSCAN: or legacy nftban: portscan:), v1.242. The same text inside the message of
+    # another program is not an entry. A log file does not prove who wrote a line, because the program
+    # name in it is chosen by the sender; the kernel journal does, so it is the recommended source.
+    local head="${line%%"$log_prefix"*}"
+    [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || {
+        head="${line%%"$log_prefix_legacy"*}"
+        [[ "$head" != "$line" && "$head" =~ $_PORTSCAN_CLASSIC_KERNEL_HEAD_RE ]] || return 2   # 2: our prefix, but not a kernel line
+    }
+    line="${line:${#head}}"
 
     local src_ip="" dst_ip="" dst_port="" proto=""
 
@@ -940,7 +970,7 @@ _nftban_portscan_classic_read_file_source() {
     local f="$1"
     if [[ "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]] \
        && type -t nftban_http_read_incremental &>/dev/null; then
-        if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
+        if nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
             _nftban_portscan_classic_warn_backlog "$f"
             # v1.239: the new offset is STAGED, not persisted; it is committed only
             # after this batch has been processed (_nftban_portscan_classic_file_commit).
@@ -1007,17 +1037,13 @@ _nftban_portscan_classic_journal_commit() {
     local cursor="$1"
     [[ -n "$cursor" && "${PORTSCAN_CLASSIC_CURSOR_ENABLED:-true}" == "true" ]] || return 0
     local cursor_file="${PORTSCAN_CLASSIC_CURSOR_DIR}/journal.cursor"
-    if ! mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
+    if ! nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
         _nftban_portscan_classic_log "WARN" \
             "cannot create cursor dir — journal cursor NOT advanced; next cycle will re-read (replay, not loss)"
         return 0
     fi
-    if printf '%s\n' "$cursor" > "${cursor_file}.tmp" 2>/dev/null; then
-        mv -f "${cursor_file}.tmp" "$cursor_file" 2>/dev/null || \
-            _nftban_portscan_classic_log "WARN" "journal cursor commit failed — next cycle re-reads this batch"
-    else
-        _nftban_portscan_classic_log "WARN" "journal cursor write failed — next cycle re-reads this batch"
-    fi
+    nftban_put_line "$cursor_file" "$cursor" 027 \
+        || _nftban_portscan_classic_log "WARN" "journal cursor write failed — next cycle re-reads this batch"
     return 0
 }
 
@@ -1037,11 +1063,7 @@ _nftban_portscan_classic_file_commit() {
         _nftban_portscan_classic_log "WARN" "staged file cursor malformed — not committed; next cycle re-reads this batch (replay, not loss)"
         return 0
     fi
-    if printf '%s\n' "$value" > "${statefile}.tmp" 2>/dev/null \
-       && mv -f "${statefile}.tmp" "$statefile" 2>/dev/null; then
-        return 0
-    fi
-    rm -f "${statefile}.tmp" 2>/dev/null || true
+    if nftban_put_line "$statefile" "$value" 027; then return 0; fi
     _nftban_portscan_classic_log "WARN" "file cursor commit failed — next cycle re-reads this batch (replay, not loss)"
     return 0
 }
@@ -1087,6 +1109,7 @@ _nftban_portscan_classic_report_skip() {
 # journal <-> file), not every minute; an explicit journal choice that cannot be
 # honoured is a WARN every cycle.
 _nftban_portscan_classic_report_source() {
+    [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" != true ]] || return 0
     local src="$1" mark="${PORTSCAN_CLASSIC_CURSOR_DIR}/source.effective" prev=""
     if [[ "${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto}" == "true" && "$src" != "journalctl" ]]; then
         _nftban_portscan_classic_log "WARN" "PORTSCAN_INPUT_SOURCE USE_JOURNALCTL=true but journalctl is unavailable; reading ${src}"
@@ -1094,8 +1117,8 @@ _nftban_portscan_classic_report_source() {
     [[ -r "$mark" ]] && prev=$(<"$mark")
     [[ "$prev" == "$src" ]] && return 0
     _nftban_portscan_classic_log "INFO" "PORTSCAN_INPUT_SOURCE source=${src} previous=${prev:-none} USE_JOURNALCTL=${PORTSCAN_CLASSIC_USE_JOURNALCTL:-auto} LOG_FILE=${PORTSCAN_CLASSIC_LOG_FILE:-}"
-    if mkdir -p "$PORTSCAN_CLASSIC_CURSOR_DIR" 2>/dev/null; then
-        printf '%s\n' "$src" > "$mark" 2>/dev/null || true
+    if nftban_make_dir "$PORTSCAN_CLASSIC_CURSOR_DIR"; then
+        nftban_put_line "$mark" "$src" 027 || true
     fi
     return 0
 }
@@ -1104,6 +1127,10 @@ nftban_portscan_classic_process_logs() {
     # BUGFIX v1.78.1: Self-initialize config before using variables
     # Invariant: No module function may assume config is loaded by its caller
     nftban_portscan_classic_load_config 2>/dev/null || true
+    # A report reads the recent lines beside the detector: its read position is neither used nor moved.
+    if [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" == true ]]; then
+        local PORTSCAN_CLASSIC_CURSOR_ENABLED=false
+    fi
 
     local log_source
     log_source=$(nftban_portscan_classic_find_log) || {
@@ -1148,6 +1175,7 @@ nftban_portscan_classic_process_logs() {
     _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED=0
     _PORTSCAN_CLASSIC_EXCLUDED_STALE=0
     _PORTSCAN_CLASSIC_EXCLUDED_FUTURE=0
+    _PORTSCAN_CLASSIC_NOT_KERNEL=0
     _PORTSCAN_CLASSIC_BAN_FAILURES=0
 
     # Escape regex metacharacters in log prefixes for safe use in grep -E
@@ -1191,7 +1219,10 @@ nftban_portscan_classic_process_logs() {
         while IFS= read -r line; do
             _nftban_portscan_classic_report_skip "$line" journal && continue
             local parsed
-            parsed=$(nftban_portscan_classic_parse_line "$line") || continue
+            parsed=$(nftban_portscan_classic_parse_line "$line") || {
+                [[ $? -ne 2 ]] || _PORTSCAN_CLASSIC_NOT_KERNEL=$((_PORTSCAN_CLASSIC_NOT_KERNEL + 1))
+                continue
+            }
 
             IFS='|' read -r src_ip dst_ip dst_port proto <<< "$parsed"
 
@@ -1243,7 +1274,10 @@ nftban_portscan_classic_process_logs() {
         while IFS= read -r line; do
             _nftban_portscan_classic_report_skip "$line" file && continue
             local parsed
-            parsed=$(nftban_portscan_classic_parse_line "$line") || continue
+            parsed=$(nftban_portscan_classic_parse_line "$line") || {
+                [[ $? -ne 2 ]] || _PORTSCAN_CLASSIC_NOT_KERNEL=$((_PORTSCAN_CLASSIC_NOT_KERNEL + 1))
+                continue
+            }
 
             IFS='|' read -r src_ip dst_ip dst_port proto <<< "$parsed"
 
@@ -1298,6 +1332,10 @@ nftban_portscan_classic_process_logs() {
     nftban_portscan_classic_cleanup_old_entries
     if (( _PORTSCAN_CLASSIC_EXCLUDED_MALFORMED + _PORTSCAN_CLASSIC_EXCLUDED_STALE + _PORTSCAN_CLASSIC_EXCLUDED_FUTURE > 0 )); then
         _nftban_portscan_classic_log "INFO" "PORTSCAN_EVENT_TIME excluded from realtime classification: malformed=${_PORTSCAN_CLASSIC_EXCLUDED_MALFORMED} stale=${_PORTSCAN_CLASSIC_EXCLUDED_STALE} future=${_PORTSCAN_CLASSIC_EXCLUDED_FUTURE} eligible=[${_PORTSCAN_CLASSIC_EVIDENCE_CUTOFF},${_PORTSCAN_CLASSIC_EVIDENCE_NOW}] (micro-events still emitted)"
+    fi
+
+    if (( _PORTSCAN_CLASSIC_NOT_KERNEL > 0 )); then
+        _nftban_portscan_classic_log "WARN" "PORTSCAN_LINES_NOT_READ lines=${_PORTSCAN_CLASSIC_NOT_KERNEL}: they have the PortScan prefix, but not the form of a kernel line (time, host, kernel:), so they are not counted. If 'journalctl -q -k -n 1' shows a kernel line, use the kernel journal: PORTSCAN_CLASSIC_USE_JOURNALCTL=\"true\""
     fi
 
     # Analyze and block if needed
@@ -1890,6 +1928,15 @@ nftban_portscan_classic_handle_detection() {
 
     local action="${PORTSCAN_CLASSIC_ACTION}"
 
+    if [[ "${_PORTSCAN_CLASSIC_REPORT_ONLY:-false}" == true ]]; then
+        if [[ "$scan_type" == "generic-observe" ]]; then
+            echo "  Seen:  $ip, activity on several ports, below the limit for a ban"
+        else
+            echo "  Found: $ip, $scan_type scan"
+        fi
+        return 0
+    fi
+
     # v1.149.0: an uncorroborated "generic" detection is observe-only — it is
     # logged/alerted but NEVER auto-banned, regardless of PORTSCAN_CLASSIC_ACTION.
     # This is the false-ban guard for bursty/NAT/admin multi-service traffic.
@@ -2035,7 +2082,10 @@ nftban_portscan_classic_send_alert() {
 
     # Webhook notification
     if [[ "${PORTSCAN_NOTIFY_WEBHOOK:-false}" == "true" && -n "${PORTSCAN_NOTIFY_WEBHOOK_URL:-}" ]]; then
-        curl -s -X POST "${PORTSCAN_NOTIFY_WEBHOOK_URL}" \
+        # The webhook URL can hold a secret: curl reads it on a pipe, not as an argument.
+        declare -F nftban_curl_opt >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" || return 0
+        curl -s -X POST -K <(nftban_curl_opt url "${PORTSCAN_NOTIFY_WEBHOOK_URL}") \
             -H "Content-Type: application/json" \
             -d "{\"type\":\"portscan\",\"ip\":\"${ip}\",\"scan_type\":\"${scan_type}\",\"ports\":${port_count}}" \
             2>/dev/null || true
@@ -2368,7 +2418,8 @@ nftban_portscan_aggregate() {
     # line is dropped, so the same last 10000 lines are processed as before.
     local events="" j_events="" f_events="" j_cut=false f_cut=false
     if command -v journalctl &>/dev/null; then
-        j_events=$(journalctl -t nftban-portscan-event --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -n $((agg_cap + 1)) || true; })
+        # v1.242: only records that root wrote (nftband and the maintenance unit); journald sets _UID.
+        j_events=$(journalctl -t nftban-portscan-event _UID=0 --since "24 hours ago" --no-pager 2>/dev/null | { grep "src=" || true; } | { tail -n $((agg_cap + 1)) || true; })
     fi
     if [[ -f "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" ]]; then
         f_events=$({ tail -n $((agg_cap + 1)) "${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-events.log" 2>/dev/null || true; })

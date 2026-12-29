@@ -51,7 +51,12 @@ SuccessExitStatus=0 1 2
 # Core hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch files of the licence request (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -68,7 +73,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # Resource limits
 MemoryMax=64M
-TasksMax=5
+# v1.242: with 5, every run on Rocky 9 logged "fork: retry: Resource temporarily unavailable".
+TasksMax=16
 
 # Logging
 StandardOutput=journal

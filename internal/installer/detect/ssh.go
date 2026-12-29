@@ -19,10 +19,14 @@
 package detect
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,36 +92,212 @@ func SSHPortWithSource(exec executor.Executor, log *logging.Logger) (port int, s
 // portRe matches a trailing port number after a colon.
 var portRe = regexp.MustCompile(`:(\d+)\s*$`)
 
-// sshAllListeners parses `ss -tlnp` and returns ALL sshd listening ports
-// found in the output, deduplicated and ordered by first-occurrence in the
-// `ss` output. v1.125 R-1: closes the multi-port-class lockout vector where a
-// host listens on multiple ports (e.g. :22 internal + :50000 external) but
-// the installer rendered only the first detected port into the firewall
-// allow-set.
-func sshAllListeners(exec executor.Executor) []int {
-	res := exec.Run("ss", "-tlnp")
+// listenerOwner says whether a TCP listener belongs to the SSH server. ownerUnknown is its own
+// answer: "the owner could not be determined" must never be read as "not SSH".
+type listenerOwner int
+
+const (
+	ownerOther listenerOwner = iota
+	ownerUnknown
+	ownerSSH
+)
+
+type tcpListener struct {
+	addr  string // local address:port as ss prints it
+	port  int
+	owner listenerOwner
+}
+
+// sshListeners is the result of one listener scan.
+type sshListeners struct {
+	ports    []int        // ports the SSH server listens on, first occurrence first
+	unknown  []int        // listening ports whose owner could not be determined
+	readable bool         // false: no listener could be read at all
+	outside  map[int]bool // ports where a listener that is or may be SSH has an address other than loopback
+}
+
+// sshServerUnitRe matches the units that run the distribution SSH server, including its socket
+// unit (ssh.socket / sshd.socket: systemd itself holds the listener, so no process is named sshd).
+var sshServerUnitRe = regexp.MustCompile(`^(ssh|sshd|openssh|openssh-server)(@.*)?\.(service|socket)$`)
+
+// scanSSHListeners finds the SSH listeners (v1.242,
+// BUG-SSH-PORT-DETECTION-BLIND-UNDER-NFTBAND-T-EL9).
+//
+// The process column of "ss -p" needs access to every other process. A service has it only with
+// the full capability set: the daemon never sees a process name on any distribution, and on
+// Enterprise Linux with SELinux neither does a rebuild started by a service. The owner is
+// therefore read first from the control group (the systemd unit) of the listener, which needs no
+// access to other processes and also covers socket activation. Process names are asked for only
+// when a listener is still unexplained.
+func scanSSHListeners(exec executor.Executor) sshListeners {
+	list := parseListeners(exec.Run("ss", "-tln", "--cgroup"), func(line string) listenerOwner {
+		return ownerByCgroup(exec, line)
+	})
+	unexplained := len(list) == 0
+	for _, l := range list {
+		if l.owner == ownerUnknown {
+			unexplained = true
+		}
+	}
+	if unexplained {
+		list = mergeListeners(parseListeners(exec.Run("ss", "-tlnp"), ownerByProcess), list)
+	}
+
+	res := sshListeners{readable: len(list) > 0, outside: make(map[int]bool)}
+	best := make(map[int]listenerOwner)
+	for _, l := range list {
+		if l.owner != ownerOther && !loopbackAddr(l.addr) {
+			res.outside[l.port] = true
+		}
+		if l.owner > best[l.port] {
+			best[l.port] = l.owner
+		}
+	}
+	seen := make(map[int]bool)
+	for _, l := range list {
+		if seen[l.port] {
+			continue
+		}
+		seen[l.port] = true
+		switch best[l.port] {
+		case ownerSSH:
+			res.ports = append(res.ports, l.port)
+		case ownerUnknown:
+			res.unknown = append(res.unknown, l.port)
+		}
+	}
+	return res
+}
+
+// loopbackAddr reports whether a local address:port of ss is on loopback (127.0.0.1:6010, [::1]:6010).
+func loopbackAddr(addr string) bool {
+	host := strings.Trim(addr[:strings.LastIndex(addr, ":")], "[]")
+	host, _, _ = strings.Cut(host, "%")
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+// parseListeners returns the listeners of one ss run, or nil when it failed or printed none.
+func parseListeners(res executor.Result, owner func(line string) listenerOwner) []tcpListener {
 	if res.ExitCode != 0 {
 		return nil
 	}
-	seen := make(map[int]bool)
-	var ports []int
+	var out []tcpListener
 	for _, line := range strings.Split(res.Stdout, "\n") {
-		if !strings.Contains(line, "sshd") {
+		if !strings.HasPrefix(line, "LISTEN") {
 			continue
 		}
-		// Extract port from LISTEN address column (e.g., *:22 or 0.0.0.0:50000)
-		m := portRe.FindStringSubmatch(safeField(line, 3))
+		addr := safeField(line, 3) // e.g. *:22 or 0.0.0.0:50000
+		m := portRe.FindStringSubmatch(addr)
 		if m == nil {
 			continue
 		}
-		port := validatePort(m[1])
-		if port == 0 || seen[port] {
-			continue
+		if port := validatePort(m[1]); port > 0 {
+			out = append(out, tcpListener{addr: addr, port: port, owner: owner(line)})
 		}
-		seen[port] = true
-		ports = append(ports, port)
 	}
-	return ports
+	return out
+}
+
+// mergeListeners combines the process view with the control-group view of the same listeners.
+// SSH in either view wins; an unknown in one view is settled by the other.
+func mergeListeners(byProcess, byCgroup []tcpListener) []tcpListener {
+	cg := make(map[string]listenerOwner, len(byCgroup))
+	for _, l := range byCgroup {
+		if o, ok := cg[l.addr]; !ok || l.owner > o {
+			cg[l.addr] = l.owner
+		}
+	}
+	out := make([]tcpListener, 0, len(byProcess)+len(byCgroup))
+	seen := make(map[string]bool)
+	for _, l := range byProcess {
+		if o, ok := cg[l.addr]; ok && (o == ownerSSH || l.owner == ownerUnknown) {
+			l.owner = o
+		}
+		seen[l.addr] = true
+		out = append(out, l)
+	}
+	for _, l := range byCgroup {
+		if !seen[l.addr] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// ownerByProcess reads the process column of "ss -tlnp". systemd as the only owner is a socket
+// unit whose name is not in this column: unknown.
+func ownerByProcess(line string) listenerOwner {
+	switch {
+	case strings.Contains(line, "sshd"):
+		return ownerSSH
+	case !strings.Contains(line, "users:((") || strings.Contains(line, `users:(("systemd",`):
+		return ownerUnknown
+	}
+	return ownerOther
+}
+
+// ownerByCgroup reads the control-group column of "ss --cgroup".
+func ownerByCgroup(exec executor.Executor, line string) listenerOwner {
+	path := ""
+	for _, f := range strings.Fields(line) {
+		if strings.HasPrefix(f, "cgroup:/") {
+			path = strings.TrimPrefix(f, "cgroup:")
+		}
+	}
+	if path == "" {
+		return ownerUnknown // no column (denied, old kernel) or "unreachable:<id>"
+	}
+	if path == "/" {
+		return ownerOther // a kernel service such as the NFS server
+	}
+	unit := ""
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasSuffix(part, ".service") || strings.HasSuffix(part, ".socket") || strings.HasSuffix(part, ".scope") {
+			unit = part
+		}
+	}
+	switch {
+	case sshServerUnitRe.MatchString(unit):
+		return ownerSSH
+	case unit == "" || strings.HasSuffix(unit, ".scope") || strings.Contains(unit, "ssh"):
+		return ownerUnknown // a login session, a container, or a unit with an SSH-like name
+	case strings.HasSuffix(unit, ".socket"):
+		return ownerOther
+	}
+	return ownerByUnitProcesses(exec, path)
+}
+
+// ownerByUnitProcesses looks for sshd inside a service with an unrelated name. Finding it is
+// "unknown", not "SSH": the listener may belong to another process of that service.
+func ownerByUnitProcesses(exec executor.Executor, cgroupPath string) listenerOwner {
+	data, err := exec.ReadFile("/sys/fs/cgroup" + filepath.Clean(cgroupPath) + "/cgroup.procs")
+	if err != nil {
+		return ownerUnknown
+	}
+	named := false
+	for _, pid := range strings.Fields(string(data)) {
+		comm, err := exec.ReadFile("/proc/" + pid + "/comm")
+		if err != nil {
+			continue // ended meanwhile
+		}
+		named = true
+		if strings.HasPrefix(string(comm), "sshd") {
+			return ownerUnknown
+		}
+	}
+	if !named {
+		return ownerUnknown
+	}
+	return ownerOther
+}
+
+// sshAllListeners returns ALL ports the SSH server listens on, deduplicated and ordered by
+// first occurrence. v1.125 R-1: closes the multi-port-class lockout vector where a host listens
+// on multiple ports (e.g. :22 internal + :50000 external) but the installer rendered only the
+// first detected port into the firewall allow-set.
+func sshAllListeners(exec executor.Executor) []int {
+	return scanSSHListeners(exec).ports
 }
 
 // sshClientLocalPort returns the LOCAL (destination) port from the
@@ -382,21 +562,96 @@ func DetectSSHPortsForRender(exec executor.Executor, log *logging.Logger) (ports
 	return primaryFirstPorts(union, primary), primary, nil
 }
 
-// sshConfigAllPorts returns all Port + ListenAddress ports from the main
-// sshd_config and every *.conf drop-in.
+// sshIncludeRe matches an "Include" line of sshd_config.
+var sshIncludeRe = regexp.MustCompile(`(?i)^\s*Include\s+(.+)$`)
+
+// sshConfigAllPorts returns all Port + ListenAddress ports from the main sshd_config, every
+// *.conf drop-in and every file they include.
 func sshConfigAllPorts(exec executor.Executor) []int {
-	ports := parseSSHConfigPorts(exec, "/etc/ssh/sshd_config")
-	res := exec.Run("ls", "/etc/ssh/sshd_config.d/")
-	if res.ExitCode == 0 {
-		for _, name := range strings.Fields(res.Stdout) {
-			if !strings.HasSuffix(name, ".conf") {
+	ports, _ := sshConfigPortsReport(exec)
+	return ports
+}
+
+// sshConfigPortsReport is sshConfigAllPorts plus one line for each configuration file that
+// exists but could not be read. v1.242 (BUG-SSH-PORT-DETECTOR-MISSES-SOCKET-ACTIVATION-AND-
+// SSHD-INCLUDES): Include is followed wherever it points, not only into sshd_config.d.
+func sshConfigPortsReport(exec executor.Executor) (ports []int, problems []string) {
+	queue := []string{"/etc/ssh/sshd_config"}
+	queue = append(queue, sshExpandInclude(exec, "/etc/ssh/sshd_config.d/*.conf")...)
+	seen := make(map[string]bool)
+	for len(queue) > 0 && len(seen) < 256 {
+		path := queue[0]
+		queue = queue[1:]
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		data, err := exec.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				problems = append(problems, "the SSH configuration file "+path+" could not be read; ports set in it are not known")
+			}
+			continue
+		}
+		ports = append(ports, parseSSHConfigPorts(exec, path)...)
+		for _, line := range strings.Split(string(data), "\n") {
+			m := sshIncludeRe.FindStringSubmatch(line)
+			if m == nil {
 				continue
 			}
-			path := filepath.Join("/etc/ssh/sshd_config.d", name)
-			ports = append(ports, parseSSHConfigPorts(exec, path)...)
+			for _, tok := range strings.Fields(m[1]) {
+				if strings.HasPrefix(tok, "#") {
+					break
+				}
+				queue = append(queue, sshExpandInclude(exec, strings.Trim(tok, `"'`))...)
+			}
 		}
 	}
-	return ports
+	return ports, problems
+}
+
+// sshExpandInclude returns the files of one Include pattern. As in sshd, a relative path is
+// below /etc/ssh; wildcards are supported in the file name.
+func sshExpandInclude(exec executor.Executor, pattern string) []string {
+	if pattern == "" {
+		return nil
+	}
+	if !filepath.IsAbs(pattern) {
+		pattern = filepath.Join("/etc/ssh", pattern)
+	}
+	if !strings.ContainsAny(pattern, "*?[") {
+		return []string{pattern}
+	}
+	dir, base := filepath.Split(pattern)
+	res := exec.Run("ls", dir)
+	if res.ExitCode != 0 {
+		return nil
+	}
+	var out []string
+	for _, name := range strings.Fields(res.Stdout) {
+		if ok, err := filepath.Match(base, name); err == nil && ok {
+			out = append(out, filepath.Join(dir, name))
+		}
+	}
+	return out
+}
+
+// kernelSSHPorts returns the single ports now in the kernel set ssh_ports.
+func kernelSSHPorts(exec executor.Executor) (map[int]bool, error) {
+	raw, err := exec.NftListSet("ip", "nftban", "ssh_ports")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]bool)
+	if _, elems, ok := strings.Cut(raw, "elements = {"); ok {
+		elems, _, _ = strings.Cut(elems, "}")
+		for _, e := range strings.Split(elems, ",") {
+			if p := validatePort(strings.TrimSpace(e)); p > 0 {
+				out[p] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // DetectSSHPortsUnion returns the sorted, de-duplicated union of every SSH port
@@ -409,23 +664,71 @@ func sshConfigAllPorts(exec executor.Executor) []int {
 // across address families — it is applied to BOTH ip and ip6 sets; per-family
 // (ipv4_ports/ipv6_ports) precision is a deferred stronger variant. Blocking
 // rule: missing a real listener port is a lockout blocker; over-broad is not.
+//
+// v1.242: see DetectSSHPortsUnionReport for what happens when a source gives no answer.
 func DetectSSHPortsUnion(exec executor.Executor, log *logging.Logger) []int {
+	union, problems := DetectSSHPortsUnionReport(exec, log)
+	if log != nil {
+		for _, p := range problems {
+			log.Warn("SSH port detection: %s", p)
+		}
+	}
+	return union
+}
+
+// DetectSSHPortsUnionReport is DetectSSHPortsUnion plus one line for each gap in the answer.
+// A listener whose owner is unknown is kept when the running firewall already treats its port as
+// SSH (kernel set ssh_ports); otherwise it is reported and not added, so that detection never
+// opens a port on a guess. When no listener can be read, every port of ssh_ports is kept.
+func DetectSSHPortsUnionReport(exec executor.Executor, log *logging.Logger) (union []int, problems []string) {
 	seen := make(map[int]bool)
-	var union []int
 	add := func(p int) {
 		if p > 0 && !seen[p] {
 			seen[p] = true
 			union = append(union, p)
 		}
 	}
-	for _, p := range sshAllListeners(exec) {
+	live := scanSSHListeners(exec)
+	for _, p := range live.ports {
 		add(p)
 	}
-	for _, p := range sshConfigAllPorts(exec) {
+	cfgPorts, problems := sshConfigPortsReport(exec)
+	for _, p := range cfgPorts {
 		add(p)
 	}
 	add(sshFromStateFile(exec))
 	add(sshFromConfLocal(exec))
+
+	var open []int
+	for _, p := range live.unknown {
+		if !seen[p] {
+			open = append(open, p)
+		}
+	}
+	if !live.readable || len(open) > 0 {
+		current, err := kernelSSHPorts(exec)
+		if !live.readable {
+			if err != nil {
+				problems = append(problems, "neither the listening ports nor the running firewall could be read; only configured SSH ports are known")
+			} else {
+				problems = append(problems, "the listening ports could not be read; the SSH ports of the running firewall are kept")
+			}
+			for p := range current {
+				add(p)
+			}
+		}
+		for _, p := range open {
+			switch {
+			case err != nil:
+				problems = append(problems, fmt.Sprintf("port %d is listening, its owner is not known and the running firewall could not be read; if SSH uses it, add it to /etc/nftban/ports.d/00-ssh.conf", p))
+			case current[p]:
+				add(p)
+				problems = append(problems, fmt.Sprintf("port %d is listening and its owner is not known; it stays an SSH port because the running firewall has it as one", p))
+			default:
+				problems = append(problems, fmt.Sprintf("port %d is listening and its owner is not known; it is not treated as an SSH port", p))
+			}
+		}
+	}
 	sort.Ints(union)
 	if log != nil && len(union) > 0 {
 		parts := make([]string, len(union))
@@ -434,7 +737,7 @@ func DetectSSHPortsUnion(exec executor.Executor, log *logging.Logger) []int {
 		}
 		log.Detect("ssh", "union", strings.Join(parts, ","))
 	}
-	return union
+	return union, problems
 }
 
 // LiveSSHPorts returns the sorted, de-duplicated ports sshd listens on or is configured to listen
@@ -444,9 +747,38 @@ func DetectSSHPortsUnion(exec executor.Executor, log *logging.Logger) []int {
 // only after the new port is applied). v1.241 row 1006: the daemon's SSH floor uses this set, so
 // it refuses removing a port sshd still serves but not the stale old port.
 func LiveSSHPorts(exec executor.Executor) []int {
-	seen := make(map[int]bool)
+	live, _, _ := LiveSSHPortsReport(exec)
+	return live
+}
+
+// OutsideSSHPorts is LiveSSHPorts without the ports that listen only on loopback, as sshd opens them for
+// a session with X11 or remote forwarding (127.0.0.1:6010). Such a port needs no rule. For a check that
+// only reports; a caller that protects SSH uses LiveSSHPortsReport.
+func OutsideSSHPorts(exec executor.Executor) []int {
+	scan := scanSSHListeners(exec)
+	var out []int
+	for _, p := range liveSSHPorts(exec, scan) {
+		if slices.Contains(scan.ports, p) && !scan.outside[p] {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// LiveSSHPortsReport is LiveSSHPorts plus what is not known: listening ports whose owner could
+// not be determined, and readable=false when no listener could be read at all. A caller that
+// protects SSH must treat both as "may be SSH" (v1.242).
+func LiveSSHPortsReport(exec executor.Executor) (live, unknown []int, readable bool) {
+	scan := scanSSHListeners(exec)
+	return liveSSHPorts(exec, scan), scan.unknown, scan.readable
+}
+
+// liveSSHPorts: the ports of the listener scan and of the configuration, sorted, each once.
+func liveSSHPorts(exec executor.Executor, scan sshListeners) []int {
 	var live []int
-	for _, p := range append(sshAllListeners(exec), sshConfigAllPorts(exec)...) {
+	seen := make(map[int]bool)
+	for _, p := range append(slices.Clone(scan.ports), sshConfigAllPorts(exec)...) {
 		if p > 0 && !seen[p] {
 			seen[p] = true
 			live = append(live, p)

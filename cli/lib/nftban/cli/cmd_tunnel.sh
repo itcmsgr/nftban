@@ -428,6 +428,7 @@ _tunnel_cmd_top() {
     local count=0
     while IFS='|' read -r ip score level signals ts; do
         [[ $count -ge $limit ]] && break
+        nftban_uint_vars ts score
         local ts_human
         ts_human=$(date -d "@${ts}" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$ts")
         local age
@@ -493,6 +494,8 @@ _tunnel_cmd_explain() {
     # Parse signals: AVG_ENTROPY:TXT_RATIO:MAX_DEPTH:QUERY_COUNT:NXDOMAIN_RATIO
     local avg_entropy txt_ratio max_depth query_count nxdomain_ratio
     IFS=':' read -r avg_entropy txt_ratio max_depth query_count nxdomain_ratio <<< "$signals"
+    nftban_uint_vars ts score max_depth query_count
+    nftban_dec_vars avg_entropy txt_ratio nxdomain_ratio
 
     local ts_human
     ts_human=$(date -d "@${ts}" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "$ts")

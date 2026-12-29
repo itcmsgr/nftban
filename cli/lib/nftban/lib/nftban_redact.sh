@@ -101,6 +101,12 @@ readonly -a NFTBAN_REDACT_PATTERNS=(
     # is followed by a USERNAME [forensic evidence, must survive] or filler text, so
     # redacting it would destroy identifiers. netrc passwords remain covered here.)
     's/(\bpassword[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig'
+    # A command line in a journal (sudo, audit): the value after an option that takes a secret, or
+    # after set-key, up to the end of the line (a password can hold spaces; quotes are not logged).
+    # In a line of JSON only up to the end of that string. "-" and the OPTION-file forms are
+    # no secret.
+    '/^[[:space:]]*["{[]/!s/((--(pass|secret|token|webhook-url)|\bset-key)[[:space:]]+)([^-[:space:]]|-[^[:space:]]).*/\1[REDACTED]/I'
+    's/((--(pass|secret|token|webhook-url)|\bset-key)[[:space:]]+)([^-"\[:space:]]|-[^"\[:space:]])([^"\]|\\.)*/\1[REDACTED]/Ig'
     # SMTP "Auth User: <x>"
     's/(Auth User:[[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig'
     # Recipient: local@domain  ->  [redacted]@domain (context-anchored)
@@ -128,6 +134,10 @@ _nftban_redact_fail() {
 nftban_redact_stream() {
     if [[ -z "${_NFTBAN_REDACT_SED_ARGS[0]+x}" ]]; then
         _nftban_redact_fail "pattern registry not loaded"; return 3
+    fi
+    # v1.242 UPDATE-01: a missing helper was reported as a temp-file problem.
+    if ! declare -F nftban_mktemp >/dev/null 2>&1; then
+        _nftban_redact_fail "helper nftban_mktemp is not loaded (lib/nft_writers.sh)"; return 3
     fi
     local tmp rc=0
     tmp=$(nftban_mktemp nftban-redact 2>/dev/null) \

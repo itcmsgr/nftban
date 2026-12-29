@@ -35,12 +35,12 @@ Type=oneshot
 User=root
 Group=root
 
-# Log to both journal AND file for easy viewing
 # v1.235: skipped (not failed) without firewall authority.
 ExecCondition=+/usr/lib/nftban/bin/nftband --authority-check
-# v1.238 part B: pipefail, so the unit reports the update's own exit status (a failed download or
-# a failed full sync is non-zero), not tee's.
-ExecStart=/bin/bash -c 'set -o pipefail; /usr/sbin/nftban feeds update 2>&1 | tee -a /var/log/nftban/feeds.log'
+# The output goes to the journal and to feeds.log: `feeds <name> logs` and the metrics read it there.
+# pipefail: the exit status of the unit is that of the update. Without lib/log_append.sh the update still
+# runs and its status counts; its output is then in the journal only.
+ExecStart=/bin/bash -c 'export LC_ALL=C.UTF-8; . /usr/lib/nftban/lib/log_append.sh ; declare -F nftban_log_tee >/dev/null || nftban_log_tee() { cat; }; set -o pipefail; /usr/sbin/nftban feeds update 2>&1 | nftban_log_tee /var/log/nftban/feeds.log'
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=nftban-feeds
@@ -48,7 +48,13 @@ SyslogIdentifier=nftban-feeds
 # Security hardening
 NoNewPrivileges=true
 PrivateTmp=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: record of the last full sync
+#   /run/nftban-writers: feeds lock, scratch files, nft locks
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban /run/nftban-writers
 ProtectHome=true
 ReadWritePaths=/etc/nftban /var/lib/nftban /var/log/nftban
 ProtectKernelTunables=true

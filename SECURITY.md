@@ -46,7 +46,7 @@ Security fixes are prioritized for Tier 0 platforms first.
 
 | Tier | Platforms | Support Level |
 |------|-----------|---------------|
-| **Tier 0** | Ubuntu 24.04 LTS, Debian 12, EL9 (Rocky / AlmaLinux / RHEL 9) | Primary — fully supported |
+| **Tier 0** | Ubuntu 24.04 LTS, Debian 12, EL9 (Rocky / AlmaLinux / RHEL 9) | Primary — security fixes first |
 | **Tier 1** | Ubuntu 26.04 LTS, Debian 13, EL10 (Rocky / AlmaLinux / RHEL 10) | Newer supported — released and packaged |
 | **Tier 2** | Ubuntu 22.04 LTS | Older supported / best-effort (released package) |
 
@@ -359,6 +359,21 @@ targeted tests — not an unqualified "everything, everywhere" guarantee.
 ---
 
 ## Known Security Advisories
+
+### GHSA-3w62-c669-x7pw - LoginMon could ban the wrong address
+
+| Field | Value |
+|-------|-------|
+| **Advisory** | [GHSA-3w62-c669-x7pw](https://github.com/itcmsgr/nftban/security/advisories/GHSA-3w62-c669-x7pw) (published 2026-12-24) |
+| **Severity** | Medium |
+| **Affected** | v1.239.0 to v1.240.0 |
+| **Fixed in** | v1.241.1 |
+| **CVE** | Not assigned |
+
+**Issue:** LoginMon could ban the wrong address after certain SSH log messages.
+
+**Action required:** upgrade to v1.241.1 or later, then review the existing login bans one by one with
+`nftban search <ip>` and remove a wrong one with `nftban unban <ip>`.
 
 ### NFTBan-SA-2024-001 - Rule Order Bypass
 

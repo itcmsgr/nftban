@@ -802,6 +802,61 @@ nftban_forward_unmanaged_preflight() {
     fi
     return 1
 }
+
+# v1.242 (owner 2026-12-29): NFTBan never stops, disables or changes another firewall or Fail2ban.
+# Beside one, a new installation stays inactive and nftban enable stops. This is the one check of
+# the shell side (texts and backup: firewall_conflict_guide.sh). Only services and their own switch
+# are read, no rules: installed but switched-off tools, left-over configuration files, nftables
+# itself and container networking are no conflict.
+_nxf_line() { # <name> <unit>... -> "<name>|<running|boot|running+boot>|<unit>[,<unit>]"; nothing: neither
+    # The exit code alone is no answer: in a chroot 'systemctl is-active' looks at nothing, prints
+    # nothing and ends with 0 for every unit.
+    _nxf_n=$1; shift; _nxf_r=""; _nxf_b=""; _nxf_us=""
+    for _nxf_u in "$@"; do
+        _nxf_h=""
+        if _nxf_a=$(systemctl is-active "$_nxf_u" 2>/dev/null); then
+            case "$_nxf_a" in active|reloading|refreshing) _nxf_r=running; _nxf_h=1 ;; *) _nxf_blind=1 ;; esac
+        fi
+        if _nxf_a=$(systemctl is-enabled "$_nxf_u" 2>/dev/null) && [ -n "$_nxf_a" ]; then _nxf_b=boot; _nxf_h=1; fi
+        [ -z "$_nxf_h" ] || _nxf_us="$_nxf_us,$_nxf_u"
+    done
+    [ -n "$_nxf_us" ] || return 0
+    [ -z "$_nxf_r" ] || [ -z "$_nxf_b" ] || _nxf_r="running+"
+    echo "$_nxf_n|$_nxf_r$_nxf_b|${_nxf_us#,}"
+}
+# One line per program that runs or starts at boot. rc 0: checked. rc 1: systemctl gives no answer, so
+# no line is not "no conflict".
+nftban_exclusive_firewall_conflicts() {
+    _nxf_blind=""
+    # ufw.service says little: it is active also when ufw is switched off, and 'ufw enable' does not
+    # start it. Its loaded chain (the one that 'ufw status' looks at) says that ufw is running, its own
+    # switch and a unit that is not masked say that it starts at boot.
+    if command -v ufw >/dev/null 2>&1; then
+        _nxf_w=""
+        case "$(iptables -n -L ufw-user-input 2>/dev/null)" in *"Chain ufw-user-input"*) _nxf_w=running ;; esac
+        if grep -Eiq "^[[:space:]]*ENABLED=[\"']?yes" "${NFTBAN_XF_ROOT:-}/etc/ufw/ufw.conf" 2>/dev/null \
+           && [ "$(systemctl is-enabled ufw.service 2>/dev/null)" != masked ]; then
+            _nxf_i=$(_nxf_line ufw ufw.service)
+            case "$_nxf_w:$_nxf_i" in
+                running:*"|boot|"*) echo "ufw|running+boot|ufw.service" ;;
+                *) echo "${_nxf_i:-ufw|running|ufw.service}" ;;
+            esac
+        elif [ -n "$_nxf_w" ]; then
+            echo "ufw|running|ufw.service"
+        fi
+    fi
+    _nxf_line firewalld firewalld.service
+    _nxf_line csf csf.service lfd.service
+    # On Debian and Ubuntu these two units are only other names of netfilter-persistent.
+    for _nxf_i in iptables ip6tables; do
+        _nxf_w=$(_nxf_line "$_nxf_i" "$_nxf_i.service")
+        [ -n "$_nxf_w" ] || continue
+        [ "$(systemctl show -p Id --value "$_nxf_i.service" 2>/dev/null)" = netfilter-persistent.service ] || echo "$_nxf_w"
+    done
+    _nxf_line netfilter-persistent netfilter-persistent.service
+    _nxf_line fail2ban fail2ban.service
+    [ -z "$_nxf_blind" ]
+}
 # End of inlined nftban_immutable_owned library.
 # == END GENERATED immutable-owned lib ==
 
@@ -811,11 +866,13 @@ log_error() { echo "[NFTBan ERROR] $*"; }
 
 # v1.146 Phase-D — CVE-2025-NFTBAN-001 inet-filter classifier (drift-checked
 # twin of the RPM %post copy in packaging/build_nftban.sh). Classifies a
-# pre-existing `inet filter` table: the benign empty distro skeleton is removed
-# (it would shadow nftban blocking — CVE-2025-NFTBAN-001); a populated,
-# operator-owned table is NEVER deleted (caller decides refuse vs warn).
-# Echoes exactly one token: NONE | REMOVED | POPULATED. The "is it a rule?"
-# heuristic mirrors internal/installer/extfw/detect.go (structural lines —
+# pre-existing `inet filter` table: NONE | EMPTY (the benign distro skeleton) |
+# POPULATED (operator-owned) | OVERRIDE (populated, and the administrator set
+# NFTBAN_ALLOW_REMOVE_INET_FILTER=1).
+# v1.242 (owner 2026-12-29): it deletes nothing. The installer decides about the
+# table after its check for other firewalls (internal/installer/detect/
+# cve_inet_filter.go): beside another firewall no table is deleted, also not an
+# empty one. The "is it a rule?" heuristic mirrors internal/installer/extfw/detect.go (structural lines —
 # table/chain/type/policy/brace/comment — are not rules).
 # >>> NFTBAN_INETFILTER_FN_BEGIN >>>
 _nftban_classify_inet_filter() {
@@ -824,22 +881,10 @@ _nftban_classify_inet_filter() {
     _rules=$(nft list table inet filter 2>/dev/null \
         | grep -vE '^[[:space:]]*(table|chain|type |policy|[}]|#)' \
         | grep -cE '[^[:space:]]' || true)
-    if [ "${_rules:-0}" -eq 0 ]; then
-        # nftban:outside-boundary — a foreign table, never part of an NFTBan replacement.
-        nft delete table inet filter 2>/dev/null || true
-        echo REMOVED; return 0
-    fi
-    # Populated/operator-owned. Default: NEVER delete. Explicit opt-in
-    # NFTBAN_ALLOW_REMOVE_INET_FILTER=1 authorises a high-risk removal so an
-    # operator can fully automate an install on a host they KNOW carries a
-    # stale/unwanted populated inet filter. No interactive prompt — installs run
-    # non-interactively (apt/dnf -y, cloud-init, panels); a prompt would hang or
-    # be auto-answered unsafely. The override is deterministic + logged.
-    if [ "${NFTBAN_ALLOW_REMOVE_INET_FILTER:-0}" = "1" ]; then
-        # nftban:outside-boundary — a foreign table, never part of an NFTBan replacement.
-        nft delete table inet filter 2>/dev/null || true
-        echo REMOVED_OVERRIDE; return 0
-    fi
+    if [ "${_rules:-0}" -eq 0 ]; then echo EMPTY; return 0; fi
+    # Explicit opt-in for a host that is KNOWN to carry a stale populated table. No
+    # interactive prompt: installs run non-interactively (apt/dnf -y, cloud-init, panels).
+    if [ "${NFTBAN_ALLOW_REMOVE_INET_FILTER:-0}" = "1" ]; then echo OVERRIDE; return 0; fi
     echo POPULATED; return 0
 }
 # <<< NFTBAN_INETFILTER_FN_END <<<
@@ -860,25 +905,25 @@ case "$1" in
         # =================================================================
 
         # --- CVE-2025-NFTBAN-001: conflicting inet filter table (v1.146 Phase-D) ---
-        # Classify-then-act, shared with RPM %post. Empty/default distro skeleton
-        # is auto-removed in BOTH modes (it would shadow nftban). A populated,
-        # operator-owned table is NEVER deleted: fresh install refuses (exit 1 —
-        # dpkg surfaces postinst failure clearly); upgrade warns and continues
-        # (don't abort a running host's upgrade over an operator's own rules).
+        # Shared with RPM %post; nothing is deleted here (see the function). A populated,
+        # operator-owned table: a fresh install refuses (exit 1 — dpkg surfaces postinst
+        # failure clearly); an upgrade warns and continues (don't abort a running host's
+        # upgrade over an operator's own rules). Beside another firewall or Fail2ban a fresh
+        # install goes on too: NFTBan then stays inactive (v1.242, owner 2026-12-29).
         _ifverdict=$(_nftban_classify_inet_filter)
         case "$_ifverdict" in
-            REMOVED)
-                log_info "Removed default accept-all inet filter skeleton due to CVE-2025-NFTBAN-001 guard."
-                ;;
-            REMOVED_OVERRIDE)
-                log_warn "HIGH-RISK: removed a POPULATED operator-owned 'inet filter' table because NFTBAN_ALLOW_REMOVE_INET_FILTER=1 was set (explicit opt-in)."
-                log_warn "Any firewall rules that table held are now gone. This action was deliberate and is logged here for audit."
+            OVERRIDE)
+                log_warn "HIGH-RISK: NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set: the installer removes the POPULATED 'inet filter' table with its rules, unless another firewall is found."
                 ;;
             POPULATED)
                 if [ -n "${2:-}" ]; then
                     log_warn "Populated 'inet filter' table present — NOT removed (operator-owned)."
                     log_warn "It may shadow nftban blocking (CVE-2025-NFTBAN-001). If it is the distro"
                     log_warn "default, run: nft delete table inet filter   (then: nftban firewall reload)"
+                elif ! _ifothers=$(nftban_exclusive_firewall_conflicts); then
+                    log_warn "Populated 'inet filter' table present — NOT changed. The check for other firewalls could not run. NFTBan stays inactive."
+                elif [ -n "$_ifothers" ]; then
+                    log_warn "Populated 'inet filter' table present — NOT changed. NFTBan stays inactive."
                 else
                     log_error "Conflicting populated 'inet filter' table detected (CVE-2025-NFTBAN-001)."
                     log_error "nftban will NOT delete operator-owned firewall rules."
@@ -1383,9 +1428,14 @@ _nftban_migrate_reports_to_log() {
             fi
             # --- end Item 2 --------------------------------------------------------------
 
-            if [ $INSTALLER_EXIT -eq 0 ]; then
+            if [ $INSTALLER_EXIT -eq 0 ] && ! grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
                 log_info "========================================"
                 log_info " NFTBan — COMMITTED"
+                log_info "========================================"
+            elif [ $INSTALLER_EXIT -eq 0 ]; then
+                # v1.242 (owner 2026-12-29): beside another firewall or Fail2ban.
+                log_info "========================================"
+                log_info " NFTBan — INSTALLED, NOT ACTIVE"
                 log_info "========================================"
             elif [ $INSTALLER_EXIT -eq 1 ]; then
                 log_info "========================================"
@@ -1408,16 +1458,10 @@ _nftban_migrate_reports_to_log() {
                 log_info "running firewall matches them."
                 log_info "Recovery: follow the RECOVERY_CLASS line printed above by the installer."
             elif [ $INSTALLER_EXIT -eq 3 ]; then
-                # V126.2 UX hotfix: FAILED_AUTHORITY_ABORT block is now emitted by the Go
-                # installer (cmd/nftban-installer/main.go report() StateFailedAbort case)
-                # as the single source of truth. Postinst MUST NOT duplicate the message.
-                #
-                # Prior message advised "NFTBAN_TAKEOVER=1 dpkg --configure nftban-core"
-                # which BROKE (dns1 2026-05-23 evidence): dpkg reports "package already
-                # installed and configured" and refuses to re-run postinst. The verified-
-                # working canonical recovery path is sudo-safe and unified across DEB/RPM:
-                #   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
-                # See AUDIT_190_LIFECYCLE/V126_2_INSTALL_ABORT_UX_HOTFIX_SCOPE.md (REV 4).
+                # FAILED_AUTHORITY_ABORT: the installer has printed the message; it is not
+                # repeated here. v1.242 (owner 2026-12-29): another firewall alone does not end
+                # here any more (exit 0, inactive), only when that could not be recorded. This
+                # script then fails (_nftban_package_result).
                 :
             else
                 log_error "========================================"
@@ -1436,9 +1480,9 @@ _nftban_migrate_reports_to_log() {
                 log_error "Recovery: follow the RECOVERY_CLASS line, if the installer printed one above."
             fi
 
-            # v1.235 (owner 2026-10-10, HANDLES:289 messaging only — the exit status is unchanged
-            # and stays an open GA requirement): when the installer did not activate the firewall,
-            # say so in words that cannot be read as success of the whole install.
+            # v1.235 (owner 2026-10-10): when the installer did not activate the firewall, say so in
+            # words that cannot be read as success of the whole install. v1.242 (owner 2026-12-24):
+            # the package step then also fails, at the end of this script (_nftban_package_result).
             case "$INSTALLER_EXIT" in
                 0|1|14) ;;
                 *)
@@ -1448,22 +1492,21 @@ _nftban_migrate_reports_to_log() {
                     if [ "$_nb_st" = "COMMITTED" ]; then
                         # v1.241: the record is the one of an earlier install (this step ended before
                         # it wrote its own), so the firewall loaded before is normally still active.
-                        log_error "PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit ${INSTALLER_EXIT})."
+                        log_error "PACKAGE STEP FAILED — THIS INSTALL STEP DID NOT FINISH (installer exit ${INSTALLER_EXIT})."
                         log_error "INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
                         log_error "loaded before is not removed by this; check it: nftban status."
-                        log_error "When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
                     else
-                        log_error "PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=${_nb_st:-unknown}, installer exit ${INSTALLER_EXIT})."
-                        log_error "dpkg/apt report the package files only. NFTBan has no firewall authority on this host:"
-                        log_error "its daemon, timers and repairs change nothing until the recovery above is run."
+                        log_error "PACKAGE STEP FAILED — FIREWALL NOT ACTIVATED (INSTALL_STATE=${_nb_st:-unknown}, installer exit ${INSTALLER_EXIT})."
+                        log_error "The files are installed, but NFTBan has no firewall authority on this host:"
+                        log_error "its daemon, timers and repairs change nothing until the recovery is run."
                     fi
                     ;;
             esac
 
             # v1.235 K2/K2-c (owner 2026-10-08): the installer refused because the master switch
             # became INVALID or unreadable after the pre-install check. The banner and the state
-            # file do not replace the exit status: THIS package transaction fails (only for this
-            # state; other installer failures keep their behaviour). dpkg leaves the package
+            # file do not replace the exit status: THIS package transaction fails, here and not at
+            # the end: the later steps must not touch this host. dpkg leaves the package
             # unconfigured; nothing is rolled back and nothing switch-dependent was changed.
             if [ "$INSTALLER_EXIT" -eq 2 ] && grep -qx 'INSTALL_STATE=FAILED_CONFIG_INVALID' /var/lib/nftban/state/install_state 2>/dev/null; then
                 log_error "NFTBan master switch NFTBAN_ENABLED is not usable (see the Reason above): this package transaction FAILS."
@@ -1552,6 +1595,7 @@ _nftban_migrate_reports_to_log() {
             log_error "Installer binary not found: $NFTBAN_INSTALLER"
             log_error "Package may be corrupt. Try reinstalling."
             log_info "Files have been installed but firewall is NOT active."
+            INSTALLER_EXIT=127
             # --- v1.228.0 Item 2: no-installer path --------------------------------------
             # The boundary must answer on EVERY path. Left silent, a missing or
             # non-executable installer produces a transaction dpkg reports as success
@@ -1686,6 +1730,38 @@ _nftban_migrate_reports_to_log() {
         # before its Validate phase), put back exactly the flags this script removed,
         # where the record proves nothing changed the file since.
         nftban_immut_relock_owned | while read -r _st _p; do log_info "immutable flag $_st: $_p"; done
+
+        # v1.242 (PACKAGE_TRANSACTION_SUCCEEDS_WHILE_INSTALLER_TERMINAL_FAILURE, owner 2026-12-24):
+        # the package reports the failure of its installer. 0 COMMITTED, 1 DEGRADED and
+        # 14 APPLIED_UNVERIFIED are results of a finished installer run; every other result
+        # (127 = no installer binary) leaves the package unconfigured. This is the last step, so
+        # everything above ran as before. dpkg runs this script again on the next configure.
+        _nftban_package_result() {
+            case "$1" in
+                0|1|14)
+                    # v1.242 (owner 2026-12-29): the last word of an installation beside another firewall.
+                    if grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+                        log_warn "NFTBan is installed, but NOT ACTIVE. What to do: nftban health conflicts"
+                    fi
+                    return 0 ;;
+            esac
+            _pr_class=$(sed -n 's/^RECOVERY_CLASS=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1) || _pr_class=""
+            log_error "PACKAGE STEP FAILED: the NFTBan installer ended with exit $1, so dpkg keeps nftban-core unconfigured."
+            if [ "$1" -eq 127 ]; then
+                log_error "To recover, install the package again: dpkg -i <the nftban .deb file>"
+                return 1
+            elif [ "$1" -ne 75 ] && [ "$_pr_class" = "REPAIR" ]; then
+                log_error "To recover, remove the cause named above, then:"
+                log_error "  1. /usr/lib/nftban/bin/nftban-installer --repair"
+                log_error "  2. dpkg --configure -a     (finishes the package)"
+            else
+                log_error "To recover, wait until no other NFTBan operation is running (or remove the cause named above), then:"
+                log_error "  dpkg --configure -a     (runs the NFTBan installer again and finishes the package)"
+            fi
+            log_error "Until then each apt install, upgrade or remove also tries this step again and ends with an error for nftban-core."
+            return 1
+        }
+        _nftban_package_result "$INSTALLER_EXIT" || exit 1
 
         ;;
 esac

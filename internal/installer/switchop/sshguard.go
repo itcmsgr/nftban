@@ -78,14 +78,16 @@ func RemoveEmergencySSH(exec executor.Executor, log *logging.Logger) {
 	}
 }
 
-// sshPortWriteBoundary takes the nftables write boundary EXCLUSIVE for the installer's own
-// write into the nftban table (a variable so tests can simulate busy / free).
-var sshPortWriteBoundary = func() (func(), error) {
+// NftWriteBoundary takes the nftables write boundary EXCLUSIVE for the installer's own writes into
+// the nftban tables (a variable so tests can simulate busy / free). v1.242: also used by the
+// uninstall and the restore of the previous firewall (cmd/nftban-installer).
+var NftWriteBoundary = func() (func(), error) {
 	return nftlock.NewBoundary(30 * time.Second).BeginExclusive()
 }
 
-// AssertSSHInLiveSet verifies the SSH port exists in the live nft tcp_ports_in
-// sets for both ip and ip6. If missing, adds it.
+// AssertSSHInLiveSet verifies that every SSH port exists in the live nft tcp_ports_in
+// sets for both ip and ip6. If one is missing, adds it. v1.242: the kernel is asked for exactly this
+// port (executor.PortInSet); before, 2222 in the list counted as 22, and only one port was looked at.
 // Call after EnableNftables (nftban tables must exist) and before/after rebuild.
 //
 // v1.238 (owner 2026-11-24, audit KERNEL_WRITER_AUDIT_d016f838 V2): the add is a write into the
@@ -94,42 +96,50 @@ var sshPortWriteBoundary = func() (func(), error) {
 // boundary EXCLUSIVE (bounded). If the boundary stays busy nothing is added and the emergency SSH
 // table stays: HandOffEmergencySSH removes that table only after SSHHandoffProven, which requires
 // the port in tcp_ports_in — SSH recovery access is never reduced.
-func AssertSSHInLiveSet(exec executor.Executor, sshPort int, log *logging.Logger) {
-	portStr := strconv.Itoa(sshPort)
-
-	var missing []string
+func AssertSSHInLiveSet(exec executor.Executor, sshPorts []int, log *logging.Logger) {
+	type gap struct {
+		family string
+		port   int
+	}
+	var missing []gap
+	var names []string
 	for _, family := range []string{"ip", "ip6"} {
 		if !exec.NftTableExists(family, "nftban") {
 			continue
 		}
-		setData, err := exec.NftListSet(family, "nftban", "tcp_ports_in")
-		if err != nil {
-			log.Debug("cannot list %s nftban tcp_ports_in: %v", family, err)
-			continue
+		for _, port := range sshPorts {
+			if port <= 0 || port > 65535 {
+				continue
+			}
+			present, err := executor.PortInSet(exec, family, "tcp_ports_in", port)
+			if err != nil {
+				log.Debug("cannot list %s nftban tcp_ports_in: %v", family, err)
+				break
+			}
+			if present {
+				log.Debug("SSH port %d already in %s nftban tcp_ports_in", port, family)
+				continue
+			}
+			missing = append(missing, gap{family, port})
+			names = append(names, fmt.Sprintf("%s %d", family, port))
 		}
-		if strings.Contains(setData, portStr) {
-			log.Debug("SSH port %d already in %s nftban tcp_ports_in", sshPort, family)
-			continue
-		}
-		missing = append(missing, family)
 	}
 	if len(missing) == 0 {
 		return
 	}
 
-	release, err := sshPortWriteBoundary()
+	release, err := NftWriteBoundary()
 	if err != nil {
-		log.Warn("SSH port %d NOT added to nftban tcp_ports_in (%s): %v; the emergency SSH table stays until the handoff is proven",
-			sshPort, strings.Join(missing, ","), err)
+		log.Warn("SSH port NOT added to nftban tcp_ports_in (%s): %v; an emergency SSH table stays until the handoff is proven",
+			strings.Join(names, ", "), err)
 		return
 	}
 	defer release()
-	for _, family := range missing {
-		// Port missing — add it
-		if err := exec.NftAddElement(family, "nftban", "tcp_ports_in", portStr); err != nil {
-			log.Warn("add SSH port %d to %s nftban tcp_ports_in: %v", sshPort, family, err)
+	for _, m := range missing {
+		if err := exec.NftAddElement(m.family, "nftban", "tcp_ports_in", strconv.Itoa(m.port)); err != nil {
+			log.Warn("add SSH port %d to %s nftban tcp_ports_in: %v", m.port, m.family, err)
 		} else {
-			log.Info("added SSH port %d to %s nftban tcp_ports_in (was missing)", sshPort, family)
+			log.Info("added SSH port %d to %s nftban tcp_ports_in (was missing)", m.port, m.family)
 		}
 	}
 }
@@ -179,8 +189,7 @@ func SSHHandoffProven(exec executor.Executor, sshPorts []int) (bool, string) {
 			return false, fmt.Sprintf("table %s nftban is not loaded", fam)
 		}
 		for _, p := range ports {
-			res := exec.Run("nft", "get", "element", fam, "nftban", "tcp_ports_in", fmt.Sprintf("{ %d }", p))
-			if res.ExitCode != 0 {
+			if present, err := executor.PortInSet(exec, fam, "tcp_ports_in", p); err != nil || !present {
 				return false, fmt.Sprintf("sshd port %d is not an element of %s nftban tcp_ports_in", p, fam)
 			}
 		}

@@ -477,14 +477,8 @@ func TestRunRestoreExecutionFromProceed_FakeDeps_VerifyFailure_NoRemove(t *testi
 // 9. Dispatcher source pin: REFUSE / REQUIRE_EXPLICIT_INTENT branches
 //    do NOT reference runRestoreExecutionFromProceed.
 //
-//    Structural assertion: the runRestoreDecide source contains a
-//    case-OutputRefuse arm that calls Transition + log.Result and
-//    returns directly, and the same shape for REQUIRE_EXPLICIT_INTENT.
-//    Only the case-OutputProceed arm calls runRestoreExecutionFromProceed.
-//
-//    This test is the file-content equivalent of "REFUSE doesn't call
-//    Plan/Execute" — the structural separation makes it impossible
-//    for the helper to be reached from the non-PROCEED arms.
+//    v1.242 (owner 2026-12-29): neither does the PROCEED branch. The outcomes are run in
+//    restore_report_only_v1242_test.go; this pins that no other file calls the helper.
 // =============================================================================
 
 func TestDispatcher_NonProceedArms_DoNotCallExecutionHelper(t *testing.T) {
@@ -492,17 +486,19 @@ func TestDispatcher_NonProceedArms_DoNotCallExecutionHelper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read restore_decide.go: %v", err)
 	}
-	// The PROCEED case must call the helper.
-	if !strings.Contains(body, "runRestoreExecutionFromProceed(") {
-		t.Errorf("dispatcher source no longer calls runRestoreExecutionFromProceed; PROCEED→Execute path is broken")
+	// v1.242 (owner 2026-12-29): --mode=restore reports only, so no arm calls the helper. Its
+	// definition stays (kept for later evaluation).
+	if count := strings.Count(body, "runRestoreExecutionFromProceed("); count != 1 {
+		t.Errorf("runRestoreExecutionFromProceed referenced %d times in restore_decide.go; want 1 (the definition, no call)", count)
 	}
-	// The REFUSE arm must NOT call the helper. We cheaply assert by
-	// requiring exactly ONE call site (in the PROCEED arm).
-	count := strings.Count(body, "runRestoreExecutionFromProceed(")
-	// One call expression + one definition (func ... runRestoreExecutionFromProceed( + body). So 2 occurrences.
-	if count != 2 {
-		t.Errorf("runRestoreExecutionFromProceed referenced %d times in restore_decide.go; want 2 (definition + single PROCEED call)",
-			count)
+	for _, name := range []string{"main.go", "restore_deps.go", "restore_deps_csf.go"} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "runRestoreExecutionFromProceed(") {
+			t.Errorf("%s calls runRestoreExecutionFromProceed; a restore must not be carried out", name)
+		}
 	}
 }
 

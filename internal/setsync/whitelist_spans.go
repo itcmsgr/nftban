@@ -223,6 +223,12 @@ func (s wlSpan) String() string {
 // interval, in no useful order; intervals are disjoint, so a start belongs to the smallest end
 // above it. A start without an end reaches the last address of the family.
 func wlSpansFromElements(elements []nftables.SetElement, now time.Time) []wlSpan {
+	return normalizeWLSpans(rawWLSpans(elements, now))
+}
+
+// rawWLSpans is the same without joining neighbours: one span for each kernel element, sorted. An
+// element whose end is not in the dump ends where the next one starts.
+func rawWLSpans(elements []nftables.SetElement, now time.Time) []wlSpan {
 	var starts []wlSpan
 	var ends []netip.Addr
 	for _, e := range elements {
@@ -256,8 +262,11 @@ func wlSpansFromElements(elements []nftables.SetElement, now time.Time) []wlSpan
 		} else {
 			starts[i].to = lastAddr(netip.PrefixFrom(starts[i].from, 0))
 		}
+		if i+1 < len(starts) && !starts[i].to.Less(starts[i+1].from) && starts[i].from.Less(starts[i+1].from) {
+			starts[i].to = starts[i+1].from.Prev()
+		}
 	}
-	return normalizeWLSpans(starts)
+	return starts
 }
 
 // wlElements renders spans for netlink. A span that has less than a second left is dropped.
@@ -321,6 +330,8 @@ type wlRangeState struct {
 	due     time.Time   // earliest end of a timed range seen since that write; zero = none
 	timer   *time.Timer // writes the set at due
 	tries   int         // failed attempts at due
+	table   int64       // ban sets: handle of the table at the last look
+	looked  time.Time   // ban sets: time of the last look
 }
 
 const (
@@ -364,33 +375,42 @@ func (m *NFTManager) armWLRange(set *nftables.Set, st *wlRangeState, in time.Dur
 	st.timer = time.AfterFunc(in, func() { m.closeEndedWLRange(set) })
 }
 
-// closeEndedWLRange writes the live content of the set again.
+// closeEndedWLRange writes the live content of the set again; in a ban set, which can hold many
+// thousand elements, only one element of it (ban_spans.go).
 func (m *NFTManager) closeEndedWLRange(set *nftables.Set) {
-	_, _, err := m.updateWhitelistSet(set, func(cur []wlSpan) ([]wlSpan, error) { return cur, nil })
+	what, still := "WHITELIST", "accepted"
+	var err error
+	if _, ban := closesRanges[set.Name]; ban {
+		what, still = "BANS", "blocked"
+		err = m.closeBanRanges(set)
+	} else {
+		_, _, err = m.updateWhitelistSet(set, func(cur []wlSpan) ([]wlSpan, error) { return cur, nil })
+	}
 	if err == nil {
-		log.Printf("[WHITELIST] %s: written again, a timed range has ended", set.Name)
+		log.Printf("[%s] %s: written again, a timed range has ended", what, set.Name)
 		return
 	}
 	wlWriteMu.Lock()
 	defer wlWriteMu.Unlock()
 	st := m.wlRangeOf(set)
 	if st.tries++; st.tries > wlRangeTries {
-		log.Printf("[WHITELIST] %s: a timed range has ended and may still be accepted, the set could not be written: %v. Run: nftban sync", set.Name, err)
+		log.Printf("[%s] %s: a timed range has ended and may still be %s, the set could not be written: %v. Run: nftban sync", what, set.Name, still, err)
 		return
 	}
 	m.armWLRange(set, st, wlRangeRetry)
 }
 
-// WatchWhitelistRanges looks at both whitelist sets at start and then at every interval, until ctx
+// WatchTimedRanges looks at the sets with timed ranges at start and then at every interval, until ctx
 // ends. A firewall load, reload or rollback writes the sets from another process; without this look
 // nftband would not know the end of a timed range that came in that way. The first look writes the
 // set once (wlRangeState.written). It never creates a table or a set, and a failed look is repeated.
-func (m *NFTManager) WatchWhitelistRanges(ctx context.Context, every time.Duration) {
+func (m *NFTManager) WatchTimedRanges(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		m.lookAtWLRanges(nftables.TableFamilyIPv4, "whitelist_ipv4")
 		m.lookAtWLRanges(nftables.TableFamilyIPv6, "whitelist_ipv6")
+		m.lookAtBanRanges()
 		select {
 		case <-ctx.Done():
 			return

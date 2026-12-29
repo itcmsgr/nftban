@@ -265,7 +265,7 @@ declare -gA _BOTSCAN_PROBE_TS                 # IP -> request epochs of DISTINCT
 declare -gA _BOTSCAN_PROBE_SEEN               # "ip<US>target" -> 1 (a target counts once in the cross-rule probe aggregate)
 declare -g  _BS_CYCLE_NOW=""                # the cycle's reference "now" (nftban_timestamp_unix), set by init_state
 declare -gi _BS_T_PAT_STALE=0 _BS_T_PAT_UNREADABLE=0 _BS_T_PAT_FUTURE=0 _BS_T_PAT_REPEAT=0
-declare -gi _BS_T_TAIL_UNREADABLE=0 _BS_T_TAIL_FUTURE=0 _BS_T_UA_UNPARSED=0
+declare -gi _BS_T_TAIL_UNREADABLE=0 _BS_T_TAIL_FUTURE=0 _BS_T_UA_UNPARSED=0 _BS_T_FORM=0
 # HTTP CAMPAIGN — per-cycle, bounded (BOTSCAN_CAMPAIGN_MAX_SOURCES identities), reset by
 # init_state. Keys use _BS_US. No cross-cycle state: a campaign must show inside one cycle.
 declare -g  _BS_CMP_SITE=""                 # log object being read (set per file by process_logs)
@@ -318,7 +318,7 @@ nftban_botscan_init_state() {
     _BOTSCAN_PROBE_TS=()
     _BOTSCAN_PROBE_SEEN=()
     _BS_T_PAT_STALE=0; _BS_T_PAT_UNREADABLE=0; _BS_T_PAT_FUTURE=0; _BS_T_PAT_REPEAT=0
-    _BS_T_TAIL_UNREADABLE=0; _BS_T_TAIL_FUTURE=0; _BS_T_UA_UNPARSED=0
+    _BS_T_TAIL_UNREADABLE=0; _BS_T_TAIL_FUTURE=0; _BS_T_UA_UNPARSED=0; _BS_T_FORM=0; _BS_HIT_LINES=0
     _BS_CMP_SITE=""; _BS_CMP_SITE_REQ=(); _BS_CMP_SITE_SRC=(); _BS_CMP_SEEN=()
     _BS_CMP_NET_SRC=(); _BS_CMP_NET_IP=(); _BS_CMP_V6=(); _BS_CMP_NET6_SRC=()
     _BS_CMP_TRACKED=0; _BS_CMP_OVERFLOW=0; _BS_CMP_STALE=0
@@ -718,14 +718,26 @@ nftban_botscan_load_patterns() {
 #   regex/type/threshold/window/ban    -> NOT applied (it would re-activate a superseded
 #   differ                                definition); listed in the report
 # The processed file is renamed <file>.migrated-v1234 (kept for review, not loaded).
-# Report: ${NFTBAN_DATA_DIR}/botscan/pattern-migration.report. Prints a one-line summary.
+# Report: ${NFTBAN_DATA_DIR}/state/botscan-pattern-migration.report (v1.242: root writes it, so it is in
+# the root-owned state/). A report of an earlier release in botscan/, which belongs to the service account,
+# is read once and stays where it is. Prints a one-line summary.
 nftban_botscan_migrate_legacy_patterns() {
     local od="${BOTSCAN_PATTERNS_DIR:-${NFTBAN_CONFIG_DIR:-/etc/nftban}/patterns.d/botscan}"
     local tpl="${BOTSCAN_CUSTOM_PATTERNS_TEMPLATE:-/usr/share/nftban/templates/patterns.d/botscan/custom.patterns}"
-    local rep_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan"
-    local report="${rep_dir}/pattern-migration.report"
+    local rep_dir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state"
+    local report="${rep_dir}/botscan-pattern-migration.report"
+    local old_report="${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/pattern-migration.report"
     [[ -d "$od" ]] || return 0
     mkdir -p "$rep_dir" 2>/dev/null || true
+    # Only a regular file, at its own name, without waiting, 16 MiB at most. Its text goes on here; owner and
+    # mode are not taken over.
+    if [[ ! -e "$report" && ! -L "$report" && -f "$old_report" && ! -L "$old_report" ]]; then
+        local _oldrep
+        if _oldrep="$(dd if="$old_report" iflag=nofollow,nonblock,fullblock bs=64k count=256 status=none 2>/dev/null | tr -d '\000')" && [[ -n "$_oldrep" ]]; then
+            ( umask 027; printf '%s\n%s continued from %s (kept there, no longer written)\n' "$_oldrep" \
+                "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$old_report" > "$report" ) 2>/dev/null || true
+        fi
+    fi
     local grp_ref="$od"
     _bs_mig_perm() { chmod 0640 "$1" 2>/dev/null || true; chgrp --reference="$grp_ref" "$1" 2>/dev/null || true; }
 
@@ -797,7 +809,7 @@ nftban_botscan_migrate_legacy_patterns() {
     if (( _have_legacy )) && [[ -f "$report" ]] && grep -q '^  NOT APPLIED ' "$report" 2>/dev/null; then
         local _rtmp _rl _rn _rd _rk _ri _rfix=0 _rhit
         local -a _rnm=() _rdef=()
-        _rtmp="$(mktemp "${rep_dir}/.pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
+        _rtmp="$(mktemp "${rep_dir}/.botscan-pattern-migration.report.XXXXXX" 2>/dev/null)" || _rtmp=""
         if [[ -n "$_rtmp" ]]; then
             while IFS= read -r _rl || [[ -n "$_rl" ]]; do
                 if [[ "$_rl" != " "* && "$_rl" == *" legacy file "* ]]; then
@@ -832,8 +844,7 @@ nftban_botscan_migrate_legacy_patterns() {
             if (( _rfix > 0 )); then
                 printf '%s reclassified %d NOT APPLIED line(s): unedited previously shipped definitions (the v1.234 default applied; nothing to re-create)\n' \
                     "$(date -u +%FT%TZ 2>/dev/null || echo unknown)" "$_rfix" >> "$_rtmp" 2>/dev/null || true
-                chmod --reference="$report" "$_rtmp" 2>/dev/null || true
-                chown --reference="$report" "$_rtmp" 2>/dev/null || true
+                chmod 0640 "$_rtmp" 2>/dev/null || true
                 if mv -f "$_rtmp" "$report" 2>/dev/null; then
                     echo "botscan pattern migration: report corrected: ${_rfix} line(s) previously listed NOT APPLIED are unedited shipped definitions (report: ${report})"
                 fi
@@ -894,6 +905,7 @@ nftban_botscan_migrate_legacy_patterns() {
             mv -f "$f" "${f}.migrated-v1234" 2>/dev/null || true
         done
     done
+    [[ ! -f "$report" ]] || chmod 0640 "$report" 2>/dev/null || true
     [[ -f "$od/override.local" ]] && _bs_mig_perm "$od/override.local"
     [[ -f "$od/local-migrated.patterns" ]] && _bs_mig_perm "$od/local-migrated.patterns"
     if (( n_files > 0 )); then
@@ -1345,8 +1357,17 @@ nftban_botscan_reclaim_spool() {
 }
 
 
+# The parts of an access-log line (v1.242). A field ends at its own closing quote: a quote with a backslash
+# before it belongs to the text. The request is the first quoted field after the date ("] " before the quote),
+# the status is the number directly after it. Text inside the user name, the path, the referer or the user
+# agent, and numbers at the end of the line (own formats), are never read as request or status.
+# Two quotes directly after each other before the date are an empty user name.
+_BS_LINE_RE='^\[?([0-9a-fA-F.:]+)(([^[:alnum:]_"\\-]([^"\\]|\\.|"")*)?\] ")(([^"\\]|\\.)*)" ([0-9]+)'
+
 # Parse access log line
 # Returns: IP|URL|METHOD|STATUS|USER_AGENT
+# Exit code: 0 a request; 2 the line has the known form, but holds no usable request (an empty or
+# broken one); 1 the line does not have the known form.
 # v1.187.1 — NO-FORK parser. Sets the globals _BS_IP/_BS_URL/_BS_METHOD/_BS_STATUS/_BS_UA
 # and returns 0 (parsed) / 1 (no match). The hot scan loops call THIS directly so a busy
 # host no longer forks a subshell per log line (the v1.187.1 cycle-timeout fix: a 4.2 MB DA
@@ -1389,14 +1410,20 @@ nftban_botscan_request_epoch() {
 nftban_botscan_parse_line_g() {
     local line="$1"
 
-    # Combined Log Format: IP - - [date] "METHOD URL PROTO" STATUS SIZE "REFERER" "UA"
+    # Combined Log Format: IP - - [date] "METHOD URL PROTO" STATUS SIZE "REFERER" "UA" (_BS_LINE_RE)
     # IPv4 and IPv6 compatible (v1.19.0, v1.19.12 bracket fix R22)
     # Handles: 192.168.1.1, 2001:db8::1, [2001:db8::1]:8080
-    if [[ "$line" =~ ^\[?([0-9a-fA-F.:]+)\]?.*\"([A-Z]+)\ ([^\"\ ]+).*\"\ ([0-9]+) ]]; then
-        _BS_IP="${BASH_REMATCH[1]}"
-        _BS_METHOD="${BASH_REMATCH[2]}"
-        _BS_URL="${BASH_REMATCH[3]}"
-        _BS_STATUS="${BASH_REMATCH[4]}"
+    # The first field must be an address: a host name in front ("example.org:443 ...") is not one (v1.242).
+    if [[ "$line" =~ $_BS_LINE_RE ]]; then
+        local addr="${BASH_REMATCH[1]}" req="${BASH_REMATCH[5]}" status="${BASH_REMATCH[7]}" rest="${line:${#BASH_REMATCH[0]}}"
+        [[ "$addr" == *:*:* || ( "$addr" == *.*.*.* && "$addr" != *[!0-9.:]* ) ]] || return 1
+        local method="${req%% *}" url="${req#* }"
+        url="${url%% *}"
+        [[ "$method" != "$req" && -n "$method" && "$method" != *[!ABCDEFGHIJKLMNOPQRSTUVWXYZ]* && -n "$url" ]] || return 2
+        _BS_IP="$addr"
+        _BS_METHOD="$method"
+        _BS_URL="$url"
+        _BS_STATUS="$status"
 
         # Extract user agent — the LAST quoted field. v1.234.0
         # (BUG-BOTSCAN-UA-PARSE-ESCAPED-QUOTE-BECOMES-DASH): Apache/nginx escape a quote
@@ -1410,7 +1437,7 @@ nftban_botscan_parse_line_g() {
         #                                   line is not converted into "empty-UA" evidence;
         #                                   useragent rules skip an empty UA; counted and
         #                                   reported (BOTSCAN_PARSE ua_unparsed=N).
-        if [[ "$line" =~ \"(([^\"\\]|\\.)*)\"$ ]]; then
+        if [[ "$rest" =~ \"(([^\"\\]|\\.)*)\"$ ]]; then
             _BS_UA="${BASH_REMATCH[1]}"
             [[ -n "$_BS_UA" ]] || _BS_UA="-"
         else
@@ -1428,7 +1455,7 @@ nftban_botscan_parse_line_g() {
 # cmd_botscan (emulate) and existing tests. Delegates to the no-fork parser so the two
 # can never drift.
 nftban_botscan_parse_line() {
-    nftban_botscan_parse_line_g "$1" || return 1
+    nftban_botscan_parse_line_g "$1" || return $?
     echo "${_BS_IP}|${_BS_URL}|${_BS_METHOD}|${_BS_STATUS}|${_BS_UA}"
 }
 
@@ -1754,6 +1781,7 @@ nftban_botscan_process_entry() {
 
     # Update tracking (one tracked hit per LINE; first/last seen are REQUEST times)
     _BOTSCAN_IP_HITS["$ip"]=$(( ${_BOTSCAN_IP_HITS[$ip]:-0} + 1 ))
+    _BS_HIT_LINES=$(( ${_BS_HIT_LINES:-0} + 1 ))   # v1.242: matched lines, for the per-source state
     if [[ -z "${_BOTSCAN_IP_FIRST_SEEN[$ip]:-}" ]] || (( req_ts < ${_BOTSCAN_IP_FIRST_SEEN[$ip]} )); then _BOTSCAN_IP_FIRST_SEEN["$ip"]="$req_ts"; fi
     if [[ -z "${_BOTSCAN_IP_LAST_SEEN[$ip]:-}" ]] || (( req_ts > ${_BOTSCAN_IP_LAST_SEEN[$ip]} )); then _BOTSCAN_IP_LAST_SEEN["$ip"]="$req_ts"; fi
 
@@ -2789,19 +2817,24 @@ nftban_botscan_ban_ip() {
 # cursor set fleet-wide; this calls nftban_http_cursor_key with the SAME namespace
 # the reader uses for the same subject, and never pattern-matches a neighbour.
 _nftban_botscan_cursor_offset() {
+    local v; v="$(_nftban_botscan_cursor_raw "$1")"
+    v="${v#*:}"
+    [[ "$v" =~ ^[0-9]+$ ]] || v=0
+    printf '%s' "$v"
+}
+# The cursor record itself ("<inode>:<offset>"); empty = none.
+_nftban_botscan_cursor_raw() {
     local f="$1" ns="" key sf v
     [[ "$f" == "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]] \
         && ns="${BOTSCAN_SPOOL_CURSOR_NS:-_botscan_spool_}"
     if declare -F nftban_http_cursor_key >/dev/null 2>&1; then
         key="$(NFTBAN_HTTP_CURSOR_NS="$ns" nftban_http_cursor_key "$f")"
     else
-        printf '0'; return 0
+        return 0
     fi
     sf="${NFTBAN_HTTP_LOG_OFFSET_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/proc-offsets}/${key}"
-    [[ -r "$sf" ]] || { printf '0'; return 0; }
+    [[ -r "$sf" ]] || return 0
     IFS= read -r v < "$sf" 2>/dev/null || v=""
-    v="${v#*:}"
-    [[ "$v" =~ ^[0-9]+$ ]] || v=0
     printf '%s' "$v"
 }
 
@@ -2848,6 +2881,23 @@ nftban_botscan_process_logs() {
         logs+=("$log_file")
     else
         while IFS= read -r f; do [[ -n "$f" ]] && logs+=("$f"); done < <(nftban_botscan_discover_logs)
+        # v1.242: with an empty spool the discovery falls back to the logs themselves. Where this
+        # account can read them (the nginx package of Enterprise Linux), the next quiet cycle read
+        # every request a second time. A log that the collector covers comes only through the spool.
+        local _bs_rec_c="" _bs_c _bs_cs _bs_cc _bs_cf; local -a _bs_own=()
+        if (( ${#logs[@]} > 0 )) && declare -F nftban_botscan_collector_sources >/dev/null 2>&1 \
+            && _bs_rec_c="$(nftban_botscan_collector_sources)"; then
+            for f in "${logs[@]}"; do
+                if [[ "$f" != "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]]; then
+                    _bs_c="$(realpath -- "$f" 2>/dev/null)" || _bs_c="$f"
+                    while IFS='|' read -r _bs_cs _bs_cc _bs_cf; do
+                        [[ "$_bs_cs" != UNREADABLE && ( "$_bs_cc" == "$_bs_c" || "$_bs_cf" == "$f" ) ]] && continue 2
+                    done <<< "$_bs_rec_c"
+                fi
+                _bs_own+=("$f")
+            done
+            logs=("${_bs_own[@]}")
+        fi
         if [[ ${#logs[@]} -eq 0 ]]; then
             # v1.239 (BUG-HEALTH-BOTSCAN-COVERAGE-DISAGREES-WITH-BOTSCAN-LOGS-VERDICT): an
             # empty spool on a collector-fed host is a quiet cycle, not missing input. The
@@ -2856,10 +2906,20 @@ nftban_botscan_process_logs() {
             # say COVERAGE DEGRADED while `botscan logs` said OK. nftban_botscan_collector_feeding
             # (core/nftban_botscan_adaptive.sh) is the one derivation both use.
             if declare -F nftban_botscan_collector_feeding >/dev/null 2>&1 && nftban_botscan_collector_feeding; then
-                echo "No new requests: the collector read its access logs and the spool is empty."
+                # v1.242: an empty spool is only a quiet cycle when the collector could read every
+                # source; the classifier answers OK_NO_NEW_INPUT or names the fault.
+                local _hs_e _left_e=STABLE
+                nftban_botscan_sources_begin
+                [[ "$(nftban_botscan_source_count STOPPED_EARLY)" -gt 0 ]] && _left_e=GROWING
+                _hs_e="$(nftban_botscan_health_state true 0 0 0 "$_left_e" 1 0 0 \
+                    "$(nftban_botscan_source_count UNREADABLE)" "$(nftban_botscan_source_count MISSING)" 0)"
+                if [[ "$_hs_e" == OK_* ]]; then echo "No new requests: the collector read its access logs and the spool is empty."
+                else echo "No new requests in the spool, but the coverage is incomplete ($_hs_e; see: nftban botscan status)"; fi
                 if declare -F nftban_botscan_record_runstate >/dev/null 2>&1; then
-                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="OK_NO_NEW_INPUT" \
-                        pressure_state="NORMAL" scan_mode="NONE" backlog_state="STABLE"
+                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="$_hs_e" \
+                        pressure_state="NORMAL" scan_mode="NONE" backlog_state="STABLE" \
+                        lines_read=0 lines_after_prefilter=0 lines_examined=0 \
+                        sources_json="$(nftban_botscan_sources_json)"
                 fi
                 return 0
             fi
@@ -2869,10 +2929,21 @@ nftban_botscan_process_logs() {
             # v1.208 — enabled but no web access logs discovered (common on non-web hosts).
             # Record NO_INPUT_DISCOVERED (informational, NOT clean, NOT a failure) instead of
             # leaving a perpetual NO_RUN_YET / absent run-state.
+            # v1.242: a log that exists but cannot be read, or a configured one that is absent, is
+            # not "no access log".
             if declare -F nftban_botscan_record_runstate >/dev/null 2>&1; then
-                nftban_botscan_record_runstate ts="$(date +%s)" health_state="NO_INPUT_DISCOVERED" \
-                    pressure_state="NORMAL" scan_mode="NONE" backlog_state="STABLE" \
-                    disabled_reason="no access logs discovered on this host"
+                nftban_botscan_sources_begin
+                if [[ "$(nftban_botscan_source_count UNREADABLE)" -gt 0 ]]; then
+                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="DEGRADED_SOURCE_UNREADABLE" \
+                        scan_mode="NONE" sources_json="$(nftban_botscan_sources_json)"
+                elif [[ "$(nftban_botscan_source_count MISSING)" -gt 0 ]]; then
+                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="DEGRADED_SOURCE_MISSING" \
+                        scan_mode="NONE" sources_json="$(nftban_botscan_sources_json)"
+                else
+                    nftban_botscan_record_runstate ts="$(date +%s)" health_state="NO_INPUT_DISCOVERED" \
+                        pressure_state="NORMAL" scan_mode="NONE" backlog_state="STABLE" \
+                        disabled_reason="no access logs discovered on this host"
+                fi
             fi
             return 1
         fi
@@ -3053,6 +3124,16 @@ nftban_botscan_process_logs() {
     fi
 
     local processed=0 files_done=0 i idx f _bs_last_f=''
+    # v1.242 — three different numbers: lines read, lines left after the prefilter, lines
+    # examined (processed). A copy of each block is kept while it is read, so that the lines
+    # can be counted before the prefilter.
+    local lines_read=0 lines_passed=0 _bs_raw="" _bs_blind=0 _bs_rec=0
+    declare -F nftban_botscan_sources_begin >/dev/null 2>&1 && _bs_rec=1
+    _bs_raw="$(nftban_mktemp nftban-botscan-block 2>/dev/null)" || _bs_raw=""
+    if (( _bs_rec )); then
+        if [[ -n "$log_file" ]]; then _BS_SRC=(); _BS_SRC_KEY=(); _BS_SRC_ORDER=()
+        else nftban_botscan_sources_begin "${logs[@]}"; fi
+    fi
     local -a _bs_reap_after_tail=()
     for (( i=0; i<n; i++ )); do
         # Deadline check BETWEEN files only (clean boundary). A whole file is always read+
@@ -3090,13 +3171,30 @@ nftban_botscan_process_logs() {
         # the cursor on every pass, so a mid-object stop leaves durable progress
         # and the next cycle resumes the SAME object rather than replaying it.
         local _bs_pass=0 _bs_chunk_lines _bs_rts
+        local _bs_s_read=0 _bs_s_pass=0 _bs_s_ex=$processed _bs_s_hit=${_BS_HIT_LINES:-0} _bs_s_foreign=0 _bs_s_form=0 _bs_s_known=0
+        local _bs_s_stop="" _bs_s_fail="" _bs_s_unc=0 _bs_cur0 _bs_cur1 _bs_nl
         _BS_CMP_SITE="$(basename -- "$f")"   # HTTP campaign: evidence is per log object (site)
         while :; do
         _bs_chunk_lines=0
+        _bs_cur0="$(_nftban_botscan_cursor_raw "$f")"
+        [[ -n "$_bs_raw" ]] && { : > "$_bs_raw"; rm -f -- "${_bs_raw}.fail"; }
         while IFS= read -r line; do
             _bs_chunk_lines=$((_bs_chunk_lines + 1))
             [[ "$line" == '#NFTBAN-BATCH ts='* ]] && continue   # v1.239 D8 collector batch marker: never a request
-            nftban_botscan_parse_line_g "$line" || continue   # v1.187.1 no-fork (was $(parse_line))
+            [[ -n "$line" ]] || continue                              # the collector's batch separator
+            _bs_s_pass=$((_bs_s_pass + 1))
+            if nftban_botscan_parse_line_g "$line"; then   # v1.187.1 no-fork (was $(parse_line))
+                _bs_s_known=1
+            elif [[ $? -eq 2 ]]; then
+                _bs_s_known=1; continue                      # an empty or broken request in the known form
+            else
+                # Without the [dd/Mon/yyyy: field it is not this log format at all. With it the fields
+                # stand in another order (v1.242: counted and reported, never dropped without a word).
+                if [[ "$line" =~ \[[0-9]{2}/[A-Za-z]{3}/[0-9]{4}: ]]; then
+                    _bs_s_form=$((_bs_s_form + 1)); _BS_T_FORM=$(( _BS_T_FORM + 1 ))
+                else _bs_s_foreign=$((_bs_s_foreign + 1)); fi
+                continue
+            fi
             # v1.234.0 — the line's own REQUEST time; "" = unreadable (excluded, reported).
             _bs_rts=""; nftban_botscan_request_epoch "$line" && _bs_rts="$_BS_REQ_TS"
             nftban_botscan_process_entry "$_BS_IP" "$_BS_URL" "$_BS_METHOD" "$_BS_STATUS" "$_BS_UA" "$_bs_rts"
@@ -3114,27 +3212,65 @@ nftban_botscan_process_logs() {
                     if [[ "$f" == "${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}"/* ]]; then
                         NFTBAN_HTTP_CURSOR_NS="${BOTSCAN_SPOOL_CURSOR_NS:-_botscan_spool_}" \
                         NFTBAN_HTTP_CURSOR_LEGACY_DIRS="${BOTSCAN_SPOOL_CURSOR_LEGACY_DIRS:-/run/nftban/botscan /var/lib/nftban/botscan/spool}" \
-                            nftban_http_read_incremental "$f"
+                            nftban_http_read_incremental "$f" || { [[ -z "$_bs_raw" ]] || : > "${_bs_raw}.fail"; }
                     else
-                        nftban_http_read_incremental "$f"
+                        nftban_http_read_incremental "$f" || { [[ -z "$_bs_raw" ]] || : > "${_bs_raw}.fail"; }
                     fi
                 else tail -n 1000 -- "$f" 2>/dev/null; fi
-            } | { if [[ -n "$_bs_pf_bin" ]]; then "$_bs_pf_bin" --filter "$_pf" 2>/dev/null || cat; else cat; fi; }
+            } | { if [[ -n "$_bs_raw" ]]; then tee -- "$_bs_raw" 2>/dev/null; else cat; fi; } \
+              | { if [[ -n "$_bs_pf_bin" ]]; then "$_bs_pf_bin" --filter "$_pf" 2>/dev/null || cat; else cat; fi; }
         )
             _bs_pass=$(( _bs_pass + 1 ))
-            # EOF: in FORWARD mode the reader emits nothing once the cursor has
-            # reached the object's size. An empty pass is therefore "drained".
-            (( _bs_chunk_lines == 0 )) && break
+            # Only lines of an unknown form came through the prefilter. One damaged line does not make a log
+            # unreadable: the first lines of the block, before the prefilter, decide.
+            if (( _bs_s_form > 0 && ! _bs_s_known )) && [[ -n "$_bs_raw" && -s "$_bs_raw" ]]; then
+                while IFS= read -r line; do
+                    if nftban_botscan_parse_line_g "$line" || [[ $? -eq 2 ]]; then _bs_s_known=1; break; fi
+                done < <(head -n 200 -- "$_bs_raw" 2>/dev/null)
+            fi
             # A PINNED single file uses a fixed `tail` read, not the incremental
             # cursor, so draining it would re-read the same tail forever.
+            _bs_cur1="$(_nftban_botscan_cursor_raw "$f")"
+            if [[ -n "$_bs_raw" && -s "$_bs_raw" ]]; then
+                _bs_nl="$(LC_ALL=C grep -acvE '^(#NFTBAN-BATCH ts=.*)?$' "$_bs_raw" 2>/dev/null)" || true
+                [[ "$_bs_nl" =~ ^[0-9]+$ ]] || { _bs_nl=0; _bs_s_unc=1; }
+                _bs_s_read=$(( _bs_s_read + _bs_nl ))
+            elif [[ -z "$_bs_raw" || ( -z "$log_file" && "$_bs_cur1" != "$_bs_cur0" && "${_bs_cur1#*:}" != 0 ) ]]; then
+                _bs_s_unc=1    # bytes were consumed (or may have been) and could not be counted
+            fi
             [[ -n "$log_file" ]] && break
+            # v1.242 — "drained" is decided by the READ POSITION, never by the number of lines
+            # that came through the prefilter: a block of only harmless lines leaves none, and
+            # the rest of the log then waited for the next scan.
+            if [[ -n "$_bs_raw" && -e "${_bs_raw}.fail" ]]; then _bs_s_fail="a read of this log failed"; break; fi
+            if [[ "$_bs_cur1" == "$_bs_cur0" ]]; then
+                [[ -n "$_bs_raw" && -s "$_bs_raw" ]] && _bs_s_stop="the read position could not be saved"
+                break
+            fi
             # Bounded by the EXISTING cycle deadline. Stopping here is SAFE: the
             # cursor was persisted by the reader on this pass.
             if [[ "$budget" -gt 0 && $(( SECONDS - start_secs )) -ge "$budget" ]]; then
-                deadline_hit=1; break
+                deadline_hit=1; _bs_s_stop="the scan reached its time limit"; break
             fi
         done
         files_done=$((files_done + 1))
+        lines_read=$(( lines_read + _bs_s_read )); lines_passed=$(( lines_passed + _bs_s_pass ))
+        if (( _bs_rec )); then
+            local _bs_st _bs_why="" _bs_nm="${_BS_SRC_KEY[${f##*/}]:-$f}"
+            _bs_s_ex=$(( processed - _bs_s_ex ))
+            if   [[ ! -e "$f" ]];         then _bs_st=MISSING;    _bs_why="no such file"
+            elif [[ ! -r "$f" ]];         then _bs_st=UNREADABLE; _bs_why="no read permission for the scanner account"
+            elif [[ -n "$_bs_s_fail" ]];  then _bs_st=UNREADABLE; _bs_why="$_bs_s_fail"
+            elif [[ -n "$_bs_s_stop" ]];  then _bs_st=STOPPED_EARLY; _bs_why="$_bs_s_stop"
+            elif (( _bs_s_ex == 0 && _bs_s_unc )); then _bs_st=UNREADABLE; _bs_why="its lines could not be counted"; _bs_blind=$((_bs_blind + 1))
+            elif (( _bs_s_foreign > 0 && _bs_s_foreign == _bs_s_read )); then _bs_st=UNREADABLE; _bs_why="not in the access log format BotScan reads"; _bs_blind=$((_bs_blind + 1))
+            elif (( _bs_s_form > 0 && ! _bs_s_known )); then _bs_st=UNREADABLE; _bs_why="its lines have a date, but not the fields in the order BotScan reads"; _bs_blind=$((_bs_blind + 1))
+            elif (( _bs_s_read == 0 && _bs_s_ex == 0 )); then _bs_st=NO_NEW_LINES
+            elif (( _bs_s_ex == 0 ));     then _bs_st=HARMLESS_ONLY
+            elif (( ${_BS_HIT_LINES:-0} > _bs_s_hit )); then _bs_st=FINDINGS
+            else _bs_st=EXAMINED_NO_MATCH; fi
+            nftban_botscan_source_set "$_bs_nm" "$_bs_st" "$_bs_s_read" "$_bs_s_pass" "$_bs_s_ex" "$_bs_why"
+        fi
         # v1.209.3: reap this spool file if it is now fully consumed, so the disk-backed
         # spool does not accumulate. SAFE: only the BATCH (processor) path runs this, it
         # holds the processor lock that the collector also takes (no append races the
@@ -3172,6 +3308,14 @@ nftban_botscan_process_logs() {
         fi
     done
 
+    [[ -n "$_bs_raw" ]] && rm -f -- "$_bs_raw" "${_bs_raw}.fail"
+    if (( _bs_rec )); then
+        for (( ; i<n; i++ )); do
+            f="${logs[$(( (rot + i) % n ))]}"
+            nftban_botscan_source_set "${_BS_SRC_KEY[${f##*/}]:-$f}" STOPPED_EARLY 0 0 0 "the scan reached its time limit before this log"
+        done
+    fi
+
     # v1.232 INTER-CYCLE RESUME — set or clear the pin for the next cycle.
     # Pin ONLY when the object we were on is still short of EOF; clearing on
     # completion is what lets rotation advance after a retirement.
@@ -3208,6 +3352,7 @@ nftban_botscan_process_logs() {
     fi
 
     echo "Processed: $processed entries (${files_done}/${n} files this cycle)"
+    echo "Lines: read=${lines_read} after_prefilter=${lines_passed} examined=${processed}"
     [[ "$deadline_hit" -eq 1 ]] && echo "Deadline budget (${budget}s) reached — analyzing partial batch; remaining files resume next cycle"
     echo "IPs tracked: ${#_BOTSCAN_IP_HITS[@]}"
 
@@ -3249,6 +3394,9 @@ nftban_botscan_process_logs() {
     if (( _BS_T_UA_UNPARSED > 0 )); then
         echo "BOTSCAN_PARSE ua_unparsed=${_BS_T_UA_UNPARSED} (lines without a trailing quoted User-Agent field: useragent rules skipped for them, never read as an empty UA)"
     fi
+    if (( _BS_T_FORM > 0 )); then
+        echo "BOTSCAN_PARSE lines_not_understood=${_BS_T_FORM} (lines with a date, but not in the form of the common or combined log format: not checked)"
+    fi
     if (( _BS_T_PAT_STALE + _BS_T_PAT_UNREADABLE + _BS_T_PAT_FUTURE + _BS_T_TAIL_UNREADABLE + _BS_T_TAIL_FUTURE > 0 )); then
         echo "BOTSCAN_TIME_FILTER pattern_stale=${_BS_T_PAT_STALE} pattern_unreadable_time=${_BS_T_PAT_UNREADABLE} pattern_future=${_BS_T_PAT_FUTURE} tail_unreadable_time=${_BS_T_TAIL_UNREADABLE} tail_future=${_BS_T_TAIL_FUTURE} horizon=${_BS_PATTERN_EVIDENCE_HORIZON}s"
     fi
@@ -3285,14 +3433,24 @@ nftban_botscan_process_logs() {
     echo "Banned: $banned IPs"
 
     # v1.207 — record run-state + health (recording-discipline honored in the writer).
-    # INVARIANT: 0 scanned is NEVER "clean" — a host with input (n>0) but 0 processed
-    # is DEGRADED_INPUT_BLIND; budget-hit / growing-backlog are DEGRADED + visible.
+    # v1.242 — 0 processed is explained by the lines READ and by the state of each source:
+    # quiet and harmless-only scans are OK, a source that is missing, unreadable or not fully
+    # read is DEGRADED, and a scan nobody can explain stays DEGRADED_INPUT_BLIND.
     if declare -F nftban_botscan_record_runstate >/dev/null 2>&1; then
         local _dur=$(( SECONDS - start_secs )) _hasin=0 _health
         [[ "$n" -gt 0 ]] && _hasin=1
-        _health=$(nftban_botscan_health_state "${BOTSCAN_ENABLED:-true}" "$processed" "$banned" "$deadline_hit" "$_BS_BACKLOG" "$_hasin" 0)
+        # The backlog that counts for coverage is what is left AFTER this scan. _BS_BACKLOG is
+        # measured before it (it selects the scan mode) and stays in backlog_state.
+        local _bs_left=STABLE _bs_unr
+        [[ "$(nftban_botscan_source_count STOPPED_EARLY)" -gt 0 ]] && _bs_left=GROWING
+        _bs_unr=$(( $(nftban_botscan_source_count UNREADABLE) - _bs_blind ))
+        _health=$(nftban_botscan_health_state "${BOTSCAN_ENABLED:-true}" "$processed" "$banned" "$deadline_hit" "$_bs_left" "$_hasin" 0 \
+            "$lines_read" "$_bs_unr" "$(nftban_botscan_source_count MISSING)" "$_bs_blind")
         nftban_botscan_record_runstate \
             ts="$(date +%s)" dur="$_dur" lines_seen="$processed" lines_scanned="$processed" \
+            lines_read="$lines_read" lines_after_prefilter="$lines_passed" lines_examined="$processed" \
+            lines_prefiltered="$(( lines_read > lines_passed ? lines_read - lines_passed : 0 ))" \
+            sources_json="$(nftban_botscan_sources_json)" \
             budget_hit="$deadline_hit" backlog_bytes="${_BS_BYTES:-0}" \
             vhosts_scanned="$files_done" vhosts_deferred="$(( n - files_done ))" \
             bans="$banned" signals="${_BOTSCAN_SIGNALS_EMITTED:-0}" \
@@ -3390,7 +3548,7 @@ nftban_botscan_status() {
         echo "Stale patterns: ${#_st[@]} file(s) NOT active — review and remove: ${_st[*]##*/}"
     fi
     if (( ${#_all[@]} > ${#_st[@]} )); then
-        echo "Migrated:       $(( ${#_all[@]} - ${#_st[@]} )) pre-v1.234 file(s) converted (kept for review, not loaded); report: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/pattern-migration.report"
+        echo "Migrated:       $(( ${#_all[@]} - ${#_st[@]} )) pre-v1.234 file(s) converted (kept for review, not loaded); report: ${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan-pattern-migration.report"
     fi
     nftban_botscan_duration_truth "${BOTSCAN_BAN_EVIDENCE_FILE:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_ban_evidence.jsonl}"
     # v1.234.0 — shared CDN edges: ranges in force + bans skipped (from the run-state record)
@@ -3430,6 +3588,10 @@ nftban_botscan_status() {
         fi
     fi
 
+    # v1.242: what the last recorded scan read, per source, and why coverage is degraded if it is.
+    nftban_botscan_last_scan_text "$_rs"
+    echo ""
+
     # Log source
     local log
     log=$(nftban_botscan_find_log)
@@ -3445,7 +3607,10 @@ nftban_botscan_status() {
         # v1.239: same derivation as the scanner's run-state (nftban_botscan_collector_feeding).
         local _spool="${BOTSCAN_SPOOL_DIR:-/var/lib/nftban/botscan/spool}" _spool_fed=0
         nftban_botscan_collector_feeding && _spool_fed=1
-        if [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
+        local _unread; _unread="$(nftban_botscan_collector_unread)"
+        if [[ "$_spool_fed" -eq 1 && "${_unread%% *}" -gt 0 ]]; then
+            echo "Readability:    DEGRADED: the collector cannot read ${_unread%% *} of ${_unread##* } log(s) (see Last scan above)"
+        elif [[ "$_spool_fed" -eq 1 && ( "$verdict" == "DEGRADED" || "$verdict" == "UNKNOWN" ) ]]; then
             echo "Readability:    OK via collector spool (direct source ${verdict} for ${svc}; collector feeding ${_spool})"
         else
             echo "Log source:     ${verdict} (valid:${_NFTBAN_HTTP_COUNT_VALID} never-observed:${_NFTBAN_HTTP_COUNT_NEVER} invalid:${_NFTBAN_HTTP_COUNT_INVALID} unreadable:${_NFTBAN_HTTP_READ_COUNT_UNREADABLE} of ${_NFTBAN_HTTP_READ_COUNT_TOTAL} as ${svc})"

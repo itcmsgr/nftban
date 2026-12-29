@@ -64,7 +64,7 @@ var (
 // unavailable" only when the request never reached nftband; any other failure is the error itself.
 func unbanIPCError(what, ip string, err error) error {
 	if errors.Is(err, ipc.ErrNotDelivered) {
-		return fmt.Errorf("daemon unavailable — cannot unban %s (only nftband removes bans): %v; start nftband (systemctl start nftband) and run nftban unban again", ip, err)
+		return fmt.Errorf("daemon unavailable — cannot unban %s (only nftband removes bans): %v; start nftband (%s) and run nftban unban again", ip, err, daemonStartHint(defaultConfigDir))
 	}
 	return fmt.Errorf("%s: %w", what, err)
 }
@@ -307,7 +307,7 @@ func cmdUnban(ipStr string, cfg *nftbanconf.Config) error {
 			return fmt.Errorf("daemon unavailable — cannot verify or unban %s: nftband: %s; kernel: %v", normalizedIP, daemonErr, kerr)
 		case held:
 			fmt.Printf("  ❌ %s IS in kernel set %s (read from the kernel)\n", normalizedIP, set)
-			return fmt.Errorf("daemon unavailable — %s is still banned (kernel set %s); only nftband removes bans: start nftband (systemctl start nftband) and run nftban unban %s again", normalizedIP, set, normalizedIP)
+			return fmt.Errorf("daemon unavailable — %s is still banned (kernel set %s); only nftband removes bans: start nftband (%s) and run nftban unban %s again", normalizedIP, set, daemonStartHint(defaultConfigDir), normalizedIP)
 		case isBannedInFile || len(cover.fileRanges) > 0:
 			return fmt.Errorf("daemon unavailable — cannot remove %s from the blacklist files (only nftband writes them): %s; start nftband and run nftban unban again", normalizedIP, daemonErr)
 		default:

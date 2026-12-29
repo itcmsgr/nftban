@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-23"
-# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing; an install that was refused authority stops enable before anything changes. A: the advice for an unconfirmed activation prints one start command for each disabled firewall. No unit, firewall or network is touched."
+# meta:description="v1.241 row 1208: nftban enable disabled ufw, then refused because of the remaining iptables rules, and left the host without a firewall while it said that nothing was changed. Runs the real nftban_enable_all of service_control.sh from a private copy with the root gate opened; ufw, systemctl, nft and the installer are stubs with state in a temp dir. F: conflict, unknown and no verdict start ufw, firewalld or iptables again and do not say that nothing was changed; a firewall that does not start is named, never called restored; without another firewall the text stays; a declined question changes nothing; an unfinished installation stops enable before anything changes (a refused one: enable_after_conflict_v1242_test). A: the advice for an unconfirmed activation prints one start command for each disabled firewall. No unit, firewall or network is touched."
 # meta:input="cli/lib/nftban/lib/service_control.sh (repo, read-only)"
 # meta:output="Pass/fail assertions on stdout; exit 0 on all-pass, 1 on any failure"
 # meta:depends="bash,sed,jq,mktemp,cp"
@@ -40,6 +40,13 @@ command -v jq >/dev/null || { echo "NOT_EXECUTED: jq missing" >&2; exit 2; }
 T=$(mktemp -d) || exit 2; trap 'rm -rf -- "$T"' EXIT
 cp -r "$SRC" "$T/lib"; mkdir -p "$T/bin" "$T/etc" "$T/data" "$T/st"
 sed -i -E 's/\[\[ \$EUID -ne 0 \]\]/[[ 1 -eq 0 ]]/' "$T/lib/lib/service_control.sh"
+# No other firewall: a stub with the contract of the conflict library.
+cat > "$T/lib/lib/firewall_conflict_guide.sh" <<'EOF'
+nftban_fw_conflicts() { :; }
+nftban_fw_conflict_names() { :; }
+nftban_fw_conflict_backup() { :; }
+nftban_fw_conflict_guide() { :; }
+EOF
 # st/<name> exists = that firewall is active; st/broken = nothing starts again
 cat > "$T/bin/ufw" <<'EOF'
 #!/bin/bash
@@ -60,14 +67,29 @@ case "$v" in
 esac
 exit 0
 EOF
-printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/nft" "$T/bin/firewall-cmd" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/nftban" >/dev/null
+# v1.242: "restored" needs the rules of that firewall in the kernel, so the stubs show them while it is active.
+cat > "$T/bin/nft" <<'EOF'
+#!/bin/bash
+[[ "$*" == "list tables" && -e "$T/st/firewalld" ]] && echo "table inet firewalld"
+exit 0
+EOF
+cat > "$T/bin/iptables" <<'EOF'
+#!/bin/bash
+[[ -e "$T/st/ufw" ]] && echo "-A INPUT -j ufw-before-input"
+[[ -e "$T/st/iptables" || -e "$T/st/ip6tables" ]] && echo "-A INPUT -j ACCEPT"
+exit 0
+EOF
+cp "$T/bin/iptables" "$T/bin/ip6tables"
+printf '#!/bin/bash\nexit 0\n' | tee "$T/bin/firewall-cmd" "$T/bin/iptables-save" "$T/bin/ip6tables-save" "$T/bin/nftban" >/dev/null
 printf '#!/bin/bash\n[[ -n "$VERDICT" ]] || exit 1\nprintf "{\\"verdict\\":\\"%%s\\",\\"conflict_tables\\":[\\"ip filter\\"]}" "$VERDICT"\n' > "$T/bin/installer"
 chmod 755 "$T"/bin/*
 run() { # run <verdict> <answer> <active firewall>...
-    local v="$1" a="$2" f; shift 2
+    # v1.242: a "y" from a pipe is no approval any more; the explicit option is the way without a terminal.
+    local v="$1" a="$2" f take=""; shift 2
+    [[ "$a" != y ]] || take=1
     rm -f "$T/st/ufw" "$T/st/firewalld" "$T/st/iptables" "$T/st/ip6tables"
     for f in "$@"; do touch "$T/st/$f"; done
-    OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" VERDICT="$v" NFTBAN_INSTALLER_BIN="$T/bin/installer" NFTBAN_LIB_DIR="$T/lib" \
+    OUT="$(env -i PATH="$T/bin:/usr/bin:/bin" T="$T" HOME="$T" VERDICT="$v" NFTBAN_TAKEOVER="$take" NFTBAN_INSTALLER_BIN="$T/bin/installer" NFTBAN_LIB_DIR="$T/lib" \
         NFTBAN_CONFIG_DIR="$T/etc" NFTBAN_DATA_DIR="$T/data" NFTBAN_STATE_DIR="$T/data" timeout 60 bash -c '
             source "$NFTBAN_LIB_DIR/lib/service_control.sh" || exit 99
             nftban_refuse_under_bypass() { return 0; }
@@ -79,30 +101,17 @@ run() { # run <verdict> <answer> <active firewall>...
 }
 says() { [[ "$OUT" == *"$1"* ]]; }
 
-echo "=== F. enable refuses after another firewall was disabled ==="
+echo "=== F. enable refuses beside rules of another authority ==="
 for v in conflict unknown ""; do
-    run "$v" y ufw
-    if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "Previous firewall restored: ufw" && ! says "Nothing was changed"; then ok "F1 ufw, verdict '${v:-none}': ufw is active again"; else no "F1 ufw, verdict '${v:-none}'"; fi
+    run "$v" n; want=1; [[ "$v" != conflict ]] || want=20
+    if [[ $RC -eq $want ]] && says "Nothing was changed" && ! says "Starting the previous"; then ok "F1 verdict '${v:-none}': refused with $want, nothing changed"; else no "F1 verdict '${v:-none}'"; fi
 done
-run conflict y firewalld
-if [[ $RC -eq 1 && -e "$T/st/firewalld" ]] && says "Previous firewall restored: firewalld"; then ok "F2 firewalld is active again"; else no "F2 firewalld"; fi
-run conflict y iptables ip6tables
-if [[ $RC -eq 1 && -e "$T/st/iptables" && -e "$T/st/ip6tables" ]]; then ok "F3 iptables and ip6tables are active again"; else no "F3 iptables"; fi
-touch "$T/st/broken"; run conflict y ufw; rm -f "$T/st/broken"
-if [[ $RC -eq 1 ]] && says "NOT restored: ufw" && says "ufw enable" && ! says "Previous firewall restored"; then ok "F4 ufw does not start: named, never called restored"; else no "F4 ufw does not start"; fi
-run conflict y
-if [[ $RC -eq 1 ]] && says "Nothing was changed" && ! says "Restoring"; then ok "F5 no other firewall: refused, nothing changed"; else no "F5 no other firewall"; fi
-run conflict n ufw
-if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && ! says "Restoring"; then ok "F6 the operator declines: ufw stays active"; else no "F6 declined"; fi
 
-printf 'INSTALL_STATE=FAILED_AUTHORITY_ABORT\nAUTHORITY=ABORT\n' > "$T/data/install_state"
-run "" y ufw; rm -f "$T/data/install_state"
-if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair" && says "Nothing was changed" && ! says "Disabling" && ! says "Restoring"; then ok "F7 the install was refused authority: enable stops first and names the commands"; else no "F7 refused install"; fi
-
-for s in "COMMITTED ABORT" "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
+# v1.242: a refused installation needs only 'nftban enable' (enable_after_conflict_v1242_test.sh).
+for s in "FAILED_REBUILD FRESH" "SWITCH_COMPLETE FRESH"; do
     printf 'INSTALL_STATE=%s\nAUTHORITY=%s\n' ${s% *} "${s#* }" > "$T/data/install_state"
-    run "" y ufw
-    if [[ $RC -eq 1 && -e "$T/st/ufw" ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi
+    run "" y
+    if [[ $RC -eq 1 ]] && says "nftban-installer --repair" && ! says "Disabling"; then ok "F8 $s: enable stops first and names the commands"; else no "F8 $s"; fi
 done
 rm -f "$T/data/install_state"
 

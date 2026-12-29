@@ -28,6 +28,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # =============================================================================
 # MODULE GUARD
@@ -163,7 +165,7 @@ _nftban_ddos_classic_log() {
     local log_file="${DDOS_CLASSIC_LOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/ddos-classic.log}"
 
     # Create log directory if needed
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
+    nftban_make_dir "$(dirname "$log_file")" || true
 
     # Use timestamp library with graceful fallback
     local timestamp
@@ -173,7 +175,7 @@ _nftban_ddos_classic_log() {
         timestamp="[$(date '+%Y-%m-%d %H:%M:%S')]"
     fi
 
-    echo "${timestamp} [CLASSIC] [$level] $message" >> "$log_file"
+    nftban_log_line "$log_file" "${timestamp} [CLASSIC] [$level] $message" || true
 }
 
 # =============================================================================
@@ -752,13 +754,14 @@ _nftban_ddos_classic_setup_via_ipc() {
     echo "     Fragment: $fragment_path"
 
     # v1.233.1: stale meters are replaced INSIDE the applied transaction, with
-    # the same object list as before (v4: syn/icmp/udp meters; v6: syn/icmp).
+    # the same meters for both families (v1.242: the IPv6 UDP meter was missing, so
+    # its addresses kept the old rate after the module was switched on again).
     local pre_v4 pre_v6 txn_path
     pre_v4=$(_nftban_ddos_replace_preamble "$table_v4" "$chain" "$syn_meter" "$icmp_meter" "$udp_meter") || {
         echo "  ERROR: Classic DDoS protection not applied (existing state unreadable); previous rules left intact"
         return 1
     }
-    pre_v6=$(_nftban_ddos_replace_preamble "$table_v6" "$chain" "${syn_meter}6" "${icmp_meter}6") || {
+    pre_v6=$(_nftban_ddos_replace_preamble "$table_v6" "$chain" "${syn_meter}6" "${icmp_meter}6" "${udp_meter}6") || {
         echo "  ERROR: Classic DDoS protection not applied (existing state unreadable); previous rules left intact"
         return 1
     }

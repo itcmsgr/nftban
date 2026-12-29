@@ -63,9 +63,9 @@ ExecStart=/usr/lib/nftban/helpers/firewall-init-with-delay.sh
 
 # NOTE: Snapshot save will be done by snapshot timer (not here)
 
-# On stop, only remove nftban table (NEVER flush ruleset - destroys cPanel/UFW/CSF rules)
-# CRITICAL FIX: v1.17.0 - Previous "flush ruleset" caused lockouts on panel servers
-ExecStop=/bin/sh -c 'command -v nft >/dev/null 2>&1 && nft delete table inet nftban 2>/dev/null; nft delete table ip nftban 2>/dev/null; nft delete table ip6 nftban 2>/dev/null; true'
+# v1.242 (owner 2026-12-25): no ExecStop. Stopping this unit deleted the ip/ip6 nftban tables while
+# nftband was still active, so the host had no firewall. The rules now stay. What removes them on
+# purpose: 'nftban nftables stop', 'nftban disable all --flush-rules', and the package removal.
 
 # Don't restart on failure (would cause loops)
 Restart=no
@@ -77,7 +77,12 @@ Restart=no
 # Filesystem Protection
 PrivateTmp=yes
 ProtectHome=yes
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: record of the last full sync
+#   /run/nftban-writers: nft locks, convergence records, scratch files of the rebuild
 ProtectSystem=strict
+ReadOnlyPaths=/run
 ReadWritePaths=/var/lib/nftban /var/log/nftban /var/cache/nftban /run/nftban /run/nftban-writers /etc/nftban
 
 # Kernel Protection

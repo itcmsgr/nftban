@@ -104,8 +104,8 @@ func evaluateGeobanCountryData() BlacklistSubHealth {
 		}
 		switch {
 		case f.err != nil && f.exception:
-			// geoban.loadExceptions fails the whole GeoBan load on an unreadable exception file.
-			problems = append(problems, fmt.Sprintf("%s exception file unreadable (%v): the daemon loads no GeoBan country while it cannot read it", f.country, f.err))
+			// ruleset.CountryBans loads no country while an exception is unknown (v1.242: the ranges in force stay).
+			problems = append(problems, fmt.Sprintf("%s exception file unreadable (%v): the daemon loads no GeoBan country while it cannot read it; ranges already in the firewall are kept", f.country, f.err))
 		case f.err != nil:
 			problems = append(problems, fmt.Sprintf("%s IPv4: unreadable (%v)", f.country, f.err))
 		case !f.exception && f.ipv4+f.ipv6 == 0:

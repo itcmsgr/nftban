@@ -42,6 +42,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # v1.229.7 PR-3A: the apply/teardown halves consume a RESOLVED MODULE PLAN from
 # nftban_module_resolve_plan (lib/module_authority.sh). The daemon sources this
@@ -170,9 +172,8 @@ _nftban_ddos_log() {
     local level="$1"
     local message="$2"
 
-    mkdir -p "$(dirname "$NFTBAN_DDOS_LOG_FILE")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [DDOS] [$level] $message" >> "$NFTBAN_DDOS_LOG_FILE"
+    nftban_make_dir "$(dirname "$NFTBAN_DDOS_LOG_FILE")" || true
+    nftban_log_line "$NFTBAN_DDOS_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [DDOS] [$level] $message" || true
 }
 
 # =============================================================================
@@ -185,7 +186,6 @@ _nftban_ddos_banner() {
     else
         echo "╔═══════════════════════════════════════════════════════════════════════════╗"
         echo "║  🛡️  DDoS Protection                                                      ║"
-        echo "║  NFTBan — Open-source Linux IPS and nftables firewall manager            ║"
         echo "╚═══════════════════════════════════════════════════════════════════════════╝"
     fi
 }
@@ -625,14 +625,6 @@ _nftban_ddos_live_objects() {
 nftban_ddos_apply() {
     _nftban_ddos_load_config
     _nftban_ddos_banner
-
-    # Create log file if it doesn't exist
-    if [[ ! -f "$NFTBAN_DDOS_LOG_FILE" ]]; then
-        mkdir -p "$(dirname "$NFTBAN_DDOS_LOG_FILE")" 2>/dev/null || true
-        touch "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-        chmod 640 "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-        chown nftban:nftban "$NFTBAN_DDOS_LOG_FILE" 2>/dev/null || true
-    fi
 
     # Detect mode
     # v1.229.7 PR-3A: CONSUME THE PLAN. Do NOT rediscover the mode from disk.

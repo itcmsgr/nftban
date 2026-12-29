@@ -153,8 +153,16 @@ jobs:
           #    here is handled explicitly, so errexit is turned OFF on purpose.
           #    A local `bash script` run does NOT reproduce CI's -e; test with `bash -e`.
           set +e
-          SUBJ=install/config/nftban.conf
+          # The gate accepts any change of a conffile that is acknowledged for this release, so
+          # the subject must be a shipped conffile WITHOUT an acknowledgement.
+          SUBJ=etc/nftban/conf.d/ddos/main.conf
+          ACKS=scripts/ci/data/conffile-ack.txt
           test -f "$SUBJ" || { echo "::error::$SUBJ absent - self-test would be vacuous"; exit 1; }
+          test -r "$ACKS" || { echo "::error::$ACKS not readable - cannot tell whether $SUBJ is acknowledged"; exit 1; }
+          if awk -F'\t' -v p="$SUBJ" -v r="v$(tr -d '[:space:]' < VERSION)" '$1 == p && $2 == r {f=1} END {exit !f}' "$ACKS"; then
+            echo "::error::$SUBJ is acknowledged for this release - the gate accepts every change of it; use a conffile without an acknowledgement"
+            exit 1
+          fi
 
           ORIG_HEAD="$(git rev-parse HEAD)"
           ORIG_TREE="$(git rev-parse 'HEAD^{tree}')"
@@ -1174,9 +1182,13 @@ jobs:
           VERSION="$REF"
 
           if [ -f "CHANGELOG.md" ]; then
-            awk "/^## \[${VERSION}\]/,/^## \[/" CHANGELOG.md | \
-              sed '/^## \[/d' | head -n -1 > dist/packages/RELEASE_NOTES.md || \
+            # The section of this version: from its heading to the next one.
+            awk -v h="## [${VERSION}]" 'index($0, "## [") == 1 { p = (index($0, h) == 1); next } p' \
+              CHANGELOG.md > dist/packages/RELEASE_NOTES.md
+            if ! grep -q '[^[:space:]]' dist/packages/RELEASE_NOTES.md; then
+              echo "::warning::CHANGELOG.md has no text for ${VERSION}"
               echo "Release ${VERSION}" > dist/packages/RELEASE_NOTES.md
+            fi
           else
             echo "Release ${VERSION}" > dist/packages/RELEASE_NOTES.md
           fi

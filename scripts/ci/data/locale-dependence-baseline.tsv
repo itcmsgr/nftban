@@ -1,0 +1,64 @@
+# Logic that depends on the language, locale or timezone (LOCALE-STATIC-CHECK), known at v1.242.
+# DEBT, not permission: repair the line, then remove its row. A new finding and a stale row fail.
+# Regenerate: scripts/ci/check-locale-dependence.sh --emit-baseline
+# COUNT, RULE, FILE, CONTENT (the source line), separated by tabs.
+# TOTAL=59
+1	ENTRY_NO_LOCALE	cli/lib/nftban/core/nftban_rebuild_recovery.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/lib/nftban/helpers/firewall_validate_run.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-apply	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-botscan-collector	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-botscan-processor	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-confirm	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-queue-processor	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-rollback	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	cli/sbin/nftban-service-alert	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	install.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	install/helpers/firewall-init-with-delay.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	install/helpers/nftban-boot-early.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	install_prerequisites.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	packaging/build_nftban.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	packaging/deb/postinst	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	packaging/deb/postrm	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	packaging/deb/preinst	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	packaging/deb/prerm	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	scripts/nftban-soak-check.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	ENTRY_NO_LOCALE	uninstall.sh	started by systemd, a package manager or an administrator, sets no fixed locale
+1	GO_NO_LOCALE	cmd/nftban-detect-ssh-ports/main.go	starts other programs, main() does not set LC_ALL
+1	GO_NO_LOCALE	cmd/nftban-validate/main.go	starts other programs, main() does not set LC_ALL
+1	GO_NO_LOCALE	cmd/validate-test/main.go	starts other programs, main() does not set LC_ALL
+1	LOCALE_RANGE	cli/sbin/nftban-service-alert	logger -t nftban-alert -p "user.${level,,}" "$*" 2>/dev/null || true
+1	LOCALE_RANGE	install/helpers/nftban-boot-early.sh	vstatus="$(grep -oE '"status"[[:space:]]*:[[:space:]]*"[a-z]+"' <<<"$vstatus")"
+1	LOCALE_RANGE	install_prerequisites.sh	if [[ "${auto_fix,,}" == "y" || "${auto_fix,,}" == "yes" ]]; then
+1	LOCALE_RANGE	install_prerequisites.sh	if [[ "${enable_metrics,,}" == "y" || "${enable_metrics,,}" == "yes" ]]; then
+1	LOCALE_RANGE	install_prerequisites.sh	zone_count=$(firewall-cmd --get-active-zones 2>/dev/null | grep -c "^[a-z]" || echo "0")
+1	LOCALE_RANGE	packaging/deb/postinst	for _nmsp_k in $(grep -oE '^[[:space:]]*HTTP_BOT[A-Z0-9_]*=' "$_nmsp_c" 2>/dev/null | tr -d ' \t=' | sort -u); do
+1	LOCALE_RANGE	packaging/deb/postinst	| grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$|^egress\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){3}$' \
+1	LOCALE_RANGE	packaging/deb/postinst	| grep -vE '^hostzone\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
+1	LOCALE_RANGE	packaging/deb/postinst	| grep -vE '^route\|[46]\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|(tcp|udp|icmp|any)\|(any|[0-9,-]+)\|(accept|drop)((\|[^|]*){0,2}|(\|[^|]*){2}\|[a-z0-9._-]{0,24})$') || :
+1	LOCALE_RANGE	packaging/deb/postrm	for _nmsp_k in $(grep -oE '^[[:space:]]*HTTP_BOT[A-Z0-9_]*=' "$_nmsp_c" 2>/dev/null | tr -d ' \t=' | sort -u); do
+1	LOCALE_RANGE	packaging/deb/postrm	| grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$|^egress\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){3}$' \
+1	LOCALE_RANGE	packaging/deb/postrm	| grep -vE '^hostzone\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
+1	LOCALE_RANGE	packaging/deb/postrm	| grep -vE '^route\|[46]\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|(tcp|udp|icmp|any)\|(any|[0-9,-]+)\|(accept|drop)((\|[^|]*){0,2}|(\|[^|]*){2}\|[a-z0-9._-]{0,24})$') || :
+1	LOCALE_RANGE	packaging/deb/preinst	for _nmsp_k in $(grep -oE '^[[:space:]]*HTTP_BOT[A-Z0-9_]*=' "$_nmsp_c" 2>/dev/null | tr -d ' \t=' | sort -u); do
+1	LOCALE_RANGE	packaging/deb/preinst	sed -E 's/__SSH_PORT__/N/g; s/__CT_LIMIT_[A-Z]+__/N/g; s/\{[[:space:]]*[0-9N]+([[:space:]]*,[[:space:]]*[0-9N]+)*[[:space:]]*\}/{N}/g; s/[0-9]+/N/g' \
+1	LOCALE_RANGE	packaging/deb/preinst	| grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$|^egress\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){3}$' \
+1	LOCALE_RANGE	packaging/deb/preinst	| grep -vE '^hostzone\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
+1	LOCALE_RANGE	packaging/deb/preinst	| grep -vE '^route\|[46]\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|(tcp|udp|icmp|any)\|(any|[0-9,-]+)\|(accept|drop)((\|[^|]*){0,2}|(\|[^|]*){2}\|[a-z0-9._-]{0,24})$') || :
+1	LOCALE_RANGE	packaging/deb/prerm	for _nmsp_k in $(grep -oE '^[[:space:]]*HTTP_BOT[A-Z0-9_]*=' "$_nmsp_c" 2>/dev/null | tr -d ' \t=' | sort -u); do
+1	LOCALE_RANGE	packaging/deb/prerm	| grep -vE '^(egress|uplink)\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$|^egress\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){3}$' \
+1	LOCALE_RANGE	packaging/deb/prerm	| grep -vE '^hostzone\|[A-Za-z0-9_.:-]{1,15}(\|[^|]*){0,2}$' \
+1	LOCALE_RANGE	packaging/deb/prerm	| grep -vE '^route\|[46]\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|[A-Za-z0-9_.:-]{1,15}\|[0-9a-fA-Fny.:/]+\|(tcp|udp|icmp|any)\|(any|[0-9,-]+)\|(accept|drop)((\|[^|]*){0,2}|(\|[^|]*){2}\|[a-z0-9._-]{0,24})$') || :
+1	LOCAL_TIME_AS_UTC	cli/lib/nftban/core/nftban_stats_format.sh	hour_end=$(date +%Y-%m-%dT%H:%M:%SZ)
+1	LOCAL_TIME_AS_UTC	cli/lib/nftban/core/nftban_watchdog.sh	hour_start=$(date -d "$(date +%Y-%m-%d\ %H):00:00" +%Y-%m-%dT%H:%M:%SZ)
+1	LOCAL_TIME_AS_UTC	cli/lib/nftban/helpers/nftban_task_queue.sh	timestamp=$(date +%Y%m%dT%H%M%SZ)
+1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/banner_one_renderer_v1242_test.sh	runs in another language without checking that the host has it
+1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/load_mark_replaced_library_v1242_test.sh	runs in another language without checking that the host has it
+1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/rbl_shared_address_authority_v220_0_test.sh	runs in another language without checking that the host has it
+1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/update_latest_cache_v1242_test.sh	runs in another language without checking that the host has it
+1	TRANSLATED_TEXT	cli/sbin/nftban-service-alert	memory_info=$(free -h 2>&1 | grep -E "^Mem:" || echo "Memory info unavailable")
+1	TRANSLATED_TEXT	install_prerequisites.sh	if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+1	TRANSLATED_TEXT	install_prerequisites.sh	if ufw status 2>/dev/null | grep -q "Status: active"; then
+1	TRANSLATED_TEXT	packaging/deb/postinst	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac
+1	TRANSLATED_TEXT	packaging/deb/postrm	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac
+1	TRANSLATED_TEXT	packaging/deb/preinst	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac
+1	TRANSLATED_TEXT	packaging/deb/prerm	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac

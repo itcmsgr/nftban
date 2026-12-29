@@ -9,11 +9,11 @@
 # meta:version="1.1.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-08-06"
-# meta:description="v1.228.5 RECURRENCE guard for the FHS/log-authority class defect. The prior guards could not have caught that defect because they verified CONSISTENCY (does the writer match the test?) rather than CORRECTNESS (is the expectation itself right?) - logs_truth_v150_test.sh affirmatively asserted /var/lib/nftban/permissions_audit.log, so CI defended the misplacement. This guard derives correctness from a DECLARED artifact_class in the canonical build/fhs-spec.yaml instead of pinning path strings, so a newly added artifact cannot pass by merely being self-consistent. Rules: every declared directory carries an artifact_class; class determines the legal FHS root (log->/var/log, state->/var/lib, cache->/var/cache, runtime->/run, config->/etc); only class=log may be a logrotate target and every logrotate target must be class=log; class=state may never be rotated; each artifact declares exactly one retention_owner. Reads the GENERATOR (internal/logretention/inventory.go) as the rotation authority because /etc/logrotate.d/nftban is a %ghost regenerated at postinstall - a template-only fix is reverted on install. Static analysis only - reads files, invokes nothing, contacts no host. v1.241 --fs-nofollow (gate FS-NOFOLLOW-001): reads the fs_contract block of every directory another account than root can change, runs the shell engine (scripts/ci/fs_nofollow_shell_scan.py, cross-file resolver) and the Go engine (go run ./scripts/ci/gokernelwriter -fs, go/ast), and reports every by-name write into such a directory whose declared writers include root and that does not go through the safe helpers (nftban_atomic_write/append, internal/safety), every in-scope site the engines cannot resolve, and every contract that is missing a field or declares an exception (zero allowlist). FS_NOFOLLOW_MODE=report (default until the last writer conversion) prints and exits 0; blocking exits 1 on any finding."
+# meta:description="v1.228.5 RECURRENCE guard for the FHS/log-authority class defect. The prior guards could not have caught that defect because they verified CONSISTENCY (does the writer match the test?) rather than CORRECTNESS (is the expectation itself right?) - logs_truth_v150_test.sh affirmatively asserted /var/lib/nftban/permissions_audit.log, so CI defended the misplacement. This guard derives correctness from a DECLARED artifact_class in the canonical build/fhs-spec.yaml instead of pinning path strings, so a newly added artifact cannot pass by merely being self-consistent. Rules: every declared directory carries an artifact_class; class determines the legal FHS root (log->/var/log, state->/var/lib, cache->/var/cache, runtime->/run, config->/etc); only class=log may be a logrotate target and every logrotate target must be class=log; class=state may never be rotated; each artifact declares exactly one retention_owner. Reads the GENERATOR (internal/logretention/inventory.go) as the rotation authority because /etc/logrotate.d/nftban is a %ghost regenerated at postinstall - a template-only fix is reverted on install. Static analysis only - reads files, invokes nothing, contacts no host. v1.241 --fs-nofollow (gate FS-NOFOLLOW-001): reads the fs_contract block of every directory another account than root can change, runs the shell engine (scripts/ci/fs_nofollow_shell_scan.py, cross-file resolver) and the Go engine (go run ./scripts/ci/gokernelwriter -fs, go/ast), and reports every by-name write into such a directory whose declared writers include root and that does not go through the safe helpers (nftban_atomic_write/append, internal/safety), every in-scope site the engines cannot resolve, and every contract that is missing a field or declares an exception (zero allowlist). v1.242 (D14-GATE): blocking by default against the counted baseline data/fs-nofollow-baseline.tsv (a new finding or a stale row exits 1); FS_NOFOLLOW_MODE=report prints every finding and exits 0."
 # meta:input="build/fhs-spec.yaml, internal/logretention/inventory.go"
 # meta:output="PASS/FAIL per rule; exit 0 on all-pass, 1 on any violation"
 # meta:depends="bash,python3"
-# meta:inventory.files=""
+# meta:inventory.files="scripts/ci/data/fs-nofollow-baseline.tsv"
 # meta:inventory.binaries="bash,python3,go"
 # meta:inventory.env_vars="FS_NOFOLLOW_MODE"
 # meta:inventory.config_files=""
@@ -31,10 +31,14 @@ cd "$ROOT" || exit 1
 
 if [[ "${1:-}" == --fs-nofollow ]]; then
     # ---------------------------------------------------------------------
-    # FS-NOFOLLOW-001 (v1.241). Report mode until the last writer conversion,
-    # which flips FS_NOFOLLOW_MODE to blocking in the same change.
+    # FS-NOFOLLOW-001 (v1.241). Blocking since v1.242 (D14-GATE): the findings are
+    # compared with data/fs-nofollow-baseline.tsv, key = rule + file + write and its
+    # source line. A new finding fails, and so does a row that no longer matches.
+    # report prints every finding and exits 0 (local use, never in CI).
+    # After a repair: --fs-nofollow --emit-baseline > the baseline file.
     # ---------------------------------------------------------------------
-    mode="${FS_NOFOLLOW_MODE:-report}"
+    mode="${FS_NOFOLLOW_MODE:-blocking}"
+    baseline="scripts/ci/data/fs-nofollow-baseline.tsv"
     case "$mode" in report|blocking) ;; *) echo "  [FAIL] FS_NOFOLLOW_MODE must be report or blocking, not '$mode'"; exit 2 ;; esac
     work="$(mktemp -d)" || exit 2
     trap 'rm -rf -- "$work"' EXIT
@@ -44,13 +48,23 @@ if [[ "${1:-}" == --fs-nofollow ]]; then
     if ! go run ./scripts/ci/gokernelwriter -fs -root "$ROOT" > "$work/go.tsv" 2> "$work/go.err"; then
         echo "  [FAIL] Go engine could not run: $(tail -3 "$work/go.err")"; exit 2
     fi
-    python3 - "$ROOT" "$work/sh.tsv" "$work/go.tsv" "$mode" <<'FSPY'
+    python3 - "$ROOT" "$work/sh.tsv" "$work/go.tsv" "$mode" "$work/found.tsv" > "$work/out" <<'FSPY'
 import re, sys, os
-root, sh_tsv, go_tsv, mode = sys.argv[1:5]
+root, sh_tsv, go_tsv, mode, found = sys.argv[1:6]
 spec = os.path.join(root, "build/fhs-spec.yaml")
 KEYS = ("writers", "readers", "data_class", "write_mechanism", "trust_boundary", "exceptions")
 HELPERS = ("nftban_atomic_write", "nftban_atomic_append")
 findings = {"contract": [], "write": [], "unresolved": []}
+rows, _src = [], {}
+def source(path, line):
+    if path not in _src:
+        _src[path] = open(os.path.join(root, path), encoding="utf-8", errors="replace").read().split("\n")
+    return _src[path][int(line) - 1]
+def add(rule, path, line, what, shown):
+    findings[rule].append(shown)
+    text = what + (" | " + source(path, line) if line != "-" else "")
+    rows.append("\t".join((line, rule, path, re.sub(r"\s+", " ", text).strip())))
+def contract(text): add("contract", "build/fhs-spec.yaml", "-", text, text)
 
 # ---- fs_contract per directory (narrow line parser, same as the class guard) ----
 dirs, cur, insec, incon = {}, None, False, False
@@ -78,11 +92,11 @@ def listval(v):
 for p, d in sorted(ctl.items()):
     c = d["contract"]
     miss = [k for k in KEYS if k not in c]
-    if miss: findings["contract"].append(f"{p}: fs_contract missing {', '.join(miss)}"); continue
+    if miss: contract(f"{p}: fs_contract missing {', '.join(miss)}"); continue
     if listval(c["exceptions"]) != []:
-        findings["contract"].append(f"{p}: fs_contract.exceptions must be [] (zero allowlist), found {c['exceptions']}")
+        contract(f"{p}: fs_contract.exceptions must be [] (zero allowlist), found {c['exceptions']}")
     if "root" in (listval(c["writers"]) or []) and c["write_mechanism"] != "safe-helper":
-        findings["contract"].append(f"{p}: root is a writer, write_mechanism must be safe-helper, found {c['write_mechanism']}")
+        contract(f"{p}: root is a writer, write_mechanism must be safe-helper, found {c['write_mechanism']}")
 def owning(path):
     best = None
     for p in ctl:
@@ -101,10 +115,10 @@ for ln in open(sh_tsv, encoding="utf-8"):
         _, path, line, kind, target = f[:5]
         d = owning(target)
         if d and needs_helper(d) and kind not in HELPERS:
-            findings["write"].append(f"{path}:{line} {kind} -> {target} (dir {d}, writers include root)")
+            add("write", path, line, f"{kind} -> {target}", f"{path}:{line} {kind} -> {target} (dir {d}, writers include root)")
     elif f[0] == "U" and len(f) > 6 and f[6].startswith("IN-SCOPE-PREFIX"):
         if f[3] not in HELPERS:
-            findings["unresolved"].append(f"{f[1]}:{f[2]} {f[3]} -> {f[4]} ({f[5]}; {f[6]})")
+            add("unresolved", f[1], f[2], f"{f[3]} -> {f[4]}", f"{f[1]}:{f[2]} {f[3]} -> {f[4]} ({f[5]}; {f[6]})")
 # ---- Go rows ----
 n_go = 0
 for ln in open(go_tsv, encoding="utf-8"):
@@ -113,22 +127,32 @@ for ln in open(go_tsv, encoding="utf-8"):
     if res == "1":
         d = owning(target)
         if d and needs_helper(d):
-            findings["write"].append(f"{path}:{line} {call} -> {target} (dir {d}, writers include root)")
+            add("write", path, line, f"{call} -> {target}", f"{path}:{line} {call} -> {target} (dir {d}, writers include root)")
     else:
-        findings["unresolved"].append(f"{path}:{line} {call} -> {target} (Go path not a constant expression)")
+        add("unresolved", path, line, f"{call} -> {target}", f"{path}:{line} {call} -> {target} (Go path not a constant expression)")
 if n_sh == 0 or n_go == 0:
     print(f"  [FAIL] an engine produced no rows (shell {n_sh}, Go {n_go}) - the scan is degenerate"); sys.exit(2)
 
-tag = "[FAIL]" if mode == "blocking" else "[REPORT]"
 print(f"=== FS-NOFOLLOW-001 ({mode}) - {len(ctl)} directories another account can change; scanned shell {n_sh} rows, Go {n_go} rows ===")
 for k, title in (("contract", "fs_contract declarations"), ("write", "by-name writes into a root-written controlled directory, not via a safe helper"), ("unresolved", "write sites whose target cannot be proven outside such a directory")):
     print(f"--- {title}: {len(findings[k])}")
-    for x in findings[k]: print(f"  {tag} {x}")
-total = sum(len(v) for v in findings.values())
-print(f"=== RESULT: FS-NOFOLLOW-001 {mode}: {total} finding(s) ===")
-sys.exit(1 if (mode == "blocking" and total) else 0)
+    if mode == "report":
+        for x in findings[k]: print(f"  [REPORT] {x}")
+open(found, "w", encoding="utf-8").write("\n".join(rows) + "\n")
 FSPY
-    exit $?
+    rc=$?
+    if [[ "${2:-}" == --emit-baseline && $rc -eq 0 ]]; then
+        python3 scripts/ci/lib/counted_baseline.py "$baseline" --emit < "$work/found.tsv"
+        exit $?
+    fi
+    cat "$work/out"
+    [[ $rc -eq 0 ]] || exit 2
+    n="$(wc -l < "$work/found.tsv")"
+    [[ "$mode" == report ]] && { echo "=== RESULT: FS-NOFOLLOW-001 report: $n finding(s) ==="; exit 0; }
+    python3 scripts/ci/lib/counted_baseline.py "$baseline" < "$work/found.tsv"; rc=$?
+    if [[ $rc -eq 0 ]]; then echo "=== RESULT: FS-NOFOLLOW-001 PASS: $n known finding(s), no new one ==="
+    else echo "=== RESULT: FS-NOFOLLOW-001 FAIL: write through nftban_atomic_write/append or internal/safety; after a repair remove the row from $baseline ==="; fi
+    exit $rc
 fi
 
 exec python3 - "$ROOT" <<'PY'
@@ -222,6 +246,14 @@ try:
 except OSError as e:
     no(f"cannot read rotation authority {gen}: {e}"); src = ""
 src = re.sub(r'//.*', '', src)                      # comments may legitimately cite old paths
+# v1.242: SelfBoundedForensicLogs lists records that logrotate does NOT get (TestSelfBoundedLogsNeverReachLogrotate).
+# Exactly its body is left out; when it is renamed, missing or without an end, this is a FAIL.
+own = re.findall(r'(?ms)^func SelfBoundedForensicLogs\(\) \[\]SelfBoundedLog \{\n(?:(?!^func ).)*?^\}$', src)
+if len(own) == 1:
+    src = src.replace(own[0], "")
+    print(f"  left out: {own[0].count(chr(10)) + 1} lines of SelfBoundedForensicLogs (records that are not rotated)")
+else:
+    no(f"SelfBoundedForensicLogs is not found once with a clear end in {gen}: cannot tell rotation targets from other records")
 targets = sorted(set(re.findall(r'"(/var/[^"]+)"', src)))
 if not targets:
     no("parsed ZERO rotation targets from the generator - extraction degenerate")

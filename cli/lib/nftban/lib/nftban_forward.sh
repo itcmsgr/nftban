@@ -15,7 +15,11 @@
 declare -F nftban_mktemp >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/nft_writers.sh" || true
 
 # Guard: prevent double-loading. Sets no shell options (sourced into the CLI).
-[[ -n "${_NFTBAN_FORWARD_LOADED:-}" ]] && return 0
+# Load-mark rule: lib/nft_writers.sh (the mark counts only with the functions loaded on demand).
+[[ -n "${_NFTBAN_FORWARD_LOADED:-}" ]] \
+    && declare -F nftban_forward_bypass_scan nftban_forward_published_dnat \
+        _nftban_fwd_egress_check _nftban_fwd_route_subnet_check \
+        _nftban_fwd_default_route_internal _nftban_fwd_hostzone_wl_overlap >/dev/null && return 0
 _NFTBAN_FORWARD_LOADED=1
 
 nftban_forward_store_path() { printf '%s' "${NFTBAN_CONFIG_DIR:-/etc/nftban}/forward.d/forward.conf"; }
@@ -553,6 +557,13 @@ nftban_forward_remove() {
 
 # D3: egress only for RECOGNISED and TESTED bridge shapes. v1.235 = Docker CE bridge
 # driver (docker0, br-<12 hex>). No override: an unrecognised bridge is refused.
+# _nftban_fwd_route_advice <bridge> : the row that lets one bridge out, with this host's uplink.
+_nftban_fwd_route_advice() {
+    local up
+    up=$(_nftban_fwd_default_route_ifaces 2>/dev/null) || up=""
+    [[ -n "$up" && "$up" != *$'\n'* ]] || up="<uplink>"
+    echo "nftban firewall forward allow route --family 4 --in $1 --out $up --proto any --action accept"
+}
 nftban_forward_recognised_bridge() { [[ "$1" == docker0 || "$1" =~ ^br-[0-9a-f]{12}$ ]]; }
 
 # -----------------------------------------------------------------------------
@@ -907,7 +918,8 @@ _nftban_fwd_route_state() {
     return 0
 }
 
-# _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. For each applied route
+# _nftban_fwd_route_subnet_check <recs> : 20_ FINAL §6 L2, read-only. v1.242: a row that names an
+# interface which does not exist is MISSING, with or without a source. For each applied route
 # row whose source is an address or prefix on a named in-interface, the source is compared with
 # the interface's current addresses (scope link left out). One line per row, named by interface,
 # subnet and ports only (C3): source inside / MISMATCH / MISSING / UNKNOWN. Never writes, never
@@ -924,12 +936,14 @@ _nftban_fwd_route_subnet_check() {
         [[ "$line" == route\|* ]] || continue
         IFS='|' read -r -a f <<<"$line"
         fam="${f[1]:-}" in="${f[2]:-}" src="${f[3]:-}"
-        [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
         tuple="route $(_nftban_fwd_route_name "$line") IPv$fam $in $src -> ${f[4]:-} ${f[5]:-} ${f[6]:-} ${f[7]:-} ${f[8]:-}"
-        if ! _nftban_fwd_member "$in" "${la[@]}"; then
-            echo "  $tuple: MISSING (no interface named $in: this row matches nothing)"
-            continue
-        fi
+        for ifn in "$in" "${f[4]:-any}"; do
+            [[ "$ifn" == any || "$ifn" == host ]] || _nftban_fwd_member "$ifn" "${la[@]}" || {
+                echo "  $tuple: MISSING (no interface named $ifn: this row matches nothing)"
+                continue 2
+            }
+        done
+        [[ "$in" != any && "$src" != any && "${f[4]:-}" != host ]] || continue
         cur="" hit=0 unk=""
         while IFS=$' \t' read -r _ ifn kind addr rest; do
             [[ "${ifn%@*}" == "$in" && " $rest " != *" scope link "* ]] || continue
@@ -1075,7 +1089,9 @@ Usage: nftban firewall forward <command>
                                  rules in the nftban forward chain, bridges, uplinks,
                                  published ports and NFTBan's verdict for each
   list                           print the stored allows (/etc/nftban/forward.d/forward.conf)
-  allow egress <bridge>  [--comment TEXT]   let a recognised Docker bridge reach the uplinks
+  allow egress <bridge>  [--comment TEXT]   let a Docker bridge (docker0, br-<12 hex>) reach the uplinks:
+                                 every destination, protocol and port. A bridge with a name of
+                                 your own takes a route row instead (allow route --in <bridge>)
   allow uplink <iface>   [--comment TEXT]   an interface container egress may leave by
   allow publish <port>/<tcp|udp> --from <addr|prefix|any> --family 4|6 [--comment TEXT]
                                  open one published host port to one source (per family)
@@ -1118,8 +1134,10 @@ the port/route rows above.
 Whitelist scope: on host input a whitelisted source is accepted before any ban, rate limit or
 port rule. On forwarded traffic it is only exempt from the bans: it is never accepted here,
 and a port/route row that denies it still denies it.
-Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; pin the name
-(driver_opts com.docker.network.bridge.name) or re-add the rows for the new bridge.
+Rows are keyed by interface name. Docker recreates br-<id> on compose down/up; set a name of your
+own (driver_opts com.docker.network.bridge.name) and allow it with a route row, or re-add the rows
+for the new bridge:
+  nftban firewall forward allow route --family 4 --in <bridge> --out <uplink> --proto any --action accept
 USAGE
 }
 
@@ -1229,7 +1247,9 @@ nftban_forward_allow_remove() {
     done
     kind="${key%%|*}"
     if [[ "$verb" == allow && "$kind" == egress ]] && ! nftban_forward_recognised_bridge "${key#egress|}"; then
-        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge (supported: the Docker CE bridge driver: docker0, br-<12 hex>)" >&2
+        echo "nftban: refused: '${key#egress|}' is not a recognised and tested bridge for an egress allow (docker0, br-<12 hex>)" >&2
+        echo "  A bridge with another name (a name set in the compose file) is allowed with a route row:" >&2
+        echo "  $(_nftban_fwd_route_advice "${key#egress|}")" >&2
         return 1
     fi
     if [[ "$verb" == allow ]]; then
@@ -1470,6 +1490,72 @@ _nftban_fwd_fib_supported() {
     [[ "$_NFTBAN_FWD_FIB" == yes ]]
 }
 
+# _nftban_fwd_publish_sources <records> <proto> <port> <nft family> : the sources with a stored
+# publish allow for this published port (v1.241 N-6: only allows of the DNAT's own family; inet = both).
+_nftban_fwd_publish_sources() {
+    printf '%s\n' "$1" | awk -F'|' -v p="$2" -v n="$3" -v f="$4" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true
+}
+
+# nftban_forward_verdict : the short form of `nftban firewall forward status` for `nftban status`.
+# Read-only, same readers. One line "key=value" each:
+#   ipv4 / ipv6              on | off | unknown      (kernel forwarding switch)
+#   policy_ipv4 / policy_ipv6  drop | accept | absent | unknown   (NFTBan forward chain)
+#   allows                   stored allow rows that open forwarded traffic, or unknown
+#   published / blocked      published ports, and those without a stored allow under a drop policy;
+#                            numbers or unknown;  blocked_ports  their names (port/proto, by comma)
+#   verdict                  off | ok | blocked | nothing_allowed | not_protected | unknown
+nftban_forward_verdict() {
+    local fam v sw on=0 unk=0 open=0 dn drc=0 recs rrc=0 allows=unknown pub=unknown nblk=unknown blk=""
+    local f _t p port _r
+    local -A sws=() pol=()
+    for fam in ip ip6; do
+        if [[ "$fam" == ip ]]; then sw="${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv4/ip_forward"
+        else sw="${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv6/conf/all/forwarding"; fi
+        v=""; [[ -r "$sw" ]] && read -r v < "$sw" || true
+        case "$v" in 0) sws[$fam]=off ;; [1-9]*) sws[$fam]=on; on=1 ;; *) sws[$fam]=unknown ;; esac
+        # No IPv6 in this kernel: nothing is forwarded.
+        [[ "$fam" == ip6 && ! -e "${NFTBAN_PROC_SYS_NET:-/proc/sys/net}/ipv6" ]] && sws[$fam]=off
+        [[ "${sws[$fam]}" == unknown ]] && unk=1
+        if v=$(nft list chain "$fam" nftban forward 2>&1); then
+            if [[ "$v" =~ policy\ ([a-z]+) ]]; then pol[$fam]="${BASH_REMATCH[1]}"; else pol[$fam]=unknown; fi
+        elif [[ "$v" == *"No such file or directory"* ]]; then pol[$fam]=absent
+        else pol[$fam]=unknown; fi
+        [[ "${sws[$fam]}" == on ]] || continue
+        case "${pol[$fam]}" in drop) ;; unknown) unk=1 ;; *) open=1 ;; esac
+    done
+    printf 'ipv4=%s\nipv6=%s\npolicy_ipv4=%s\npolicy_ipv6=%s\n' "${sws[ip]}" "${sws[ip6]}" "${pol[ip]}" "${pol[ip6]}"
+    if (( on )); then
+        recs=$(nftban_forward_records 2>/dev/null) || rrc=$?
+        if (( rrc == 0 )); then
+            allows=$(awk -F'|' '$1=="egress" || $1=="publish" || ($1=="route" && $9=="accept") {n++} END {print n+0}' <<<"$recs")
+        else unk=1; fi
+        dn=$(_nftban_fwd_read_published) || drc=$?
+        if (( drc != 0 )); then unk=1
+        else
+            pub=0; nblk=0
+            while IFS=$'\t' read -r f _t p port _r; do
+                [[ -n "$f" ]] || continue
+                pub=$((pub + 1))
+                if [[ ! "$port" =~ ^[0-9]+$ ]] || (( rrc != 0 )); then unk=1; nblk=unknown; continue; fi
+                [[ -n "$(_nftban_fwd_publish_sources "$recs" "$p" "$port" "$f")" ]] && continue
+                # inet DNAT serves both families: judged by the IPv4 chain, as forward status does.
+                [[ "$f" == ip6 ]] && v="${pol[ip6]}" || v="${pol[ip]}"
+                [[ "$v" == drop ]] || continue
+                [[ ",$blk," == *",$port/$p,"* ]] || blk+="${blk:+,}$port/$p"
+                [[ "$nblk" == unknown ]] || nblk=$((nblk + 1))
+            done <<<"$dn"
+        fi
+    fi
+    printf 'allows=%s\npublished=%s\nblocked=%s\nblocked_ports=%s\n' "$allows" "$pub" "$nblk" "$blk"
+    if (( ! on && ! unk )); then v=off
+    elif (( open )); then v=not_protected
+    elif [[ -n "$blk" ]]; then v=blocked
+    elif (( unk )); then v=unknown
+    elif [[ "$allows" == 0 ]]; then v=nothing_allowed
+    else v=ok; fi
+    printf 'verdict=%s\n' "$v"
+}
+
 nftban_forward_status() {
     local fam out rc tag untag recs _k4="-" _k6="-"
     echo "NFTBan forwarding (v1.241): forwarded traffic is dropped unless allowed below;"
@@ -1582,12 +1668,14 @@ nftban_forward_status() {
     if [[ $'\n'"$recs" == *$'\n'egress\|* || "$recs" == egress\|* ]]; then
         echo "Egress allows checked against live interfaces (read-only; nothing is changed):"
         _nftban_fwd_egress_check "$recs"
+        echo "  Egress scope: UNRESTRICTED (every destination, protocol and port, through the allowed uplinks)."
+        echo "  To limit it: add a route row with --action drop, or use route rows instead of the egress allow."
         echo ""
     fi
     # v1.241 S3 L2 (20_ FINAL §6): each route row's source checked against its in-interface.
     out=$(_nftban_fwd_route_subnet_check "$recs")
     if [[ -n "$out" ]]; then
-        echo "Route row sources checked against live interface addresses (read-only; nothing is changed):"
+        echo "Route rows checked against live interfaces (read-only; nothing is changed):"
         printf '%s\n' "$out"
         echo ""
     fi
@@ -1609,9 +1697,9 @@ nftban_forward_status() {
             if [[ $'\n'"$recs"$'\n' == *$'\n'"egress|${b}"[$'|\n']* ]]; then echo "  $b: egress ALLOWED (stored)"
             elif (( _brt > 0 )); then echo "  $b: forwarding out of it allowed by $_brt route row(s) (stored)"
             elif _nftban_fwd_enforcing; _bfe=$?; (( _bfe == 2 )); then echo "  $b: no egress or route allow; UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
-            elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: nftban firewall forward allow route --family 4 --in $b --out <uplink> --proto any --action accept"
+            elif (( _bfe == 1 )); then echo "  $b: no egress or route allow: forwarding out of it WOULD BE CUT at activation. To allow: $(_nftban_fwd_route_advice "$b")"
             elif nftban_forward_recognised_bridge "$b"; then echo "  $b: recognised (Docker bridge${_bident:+; $(_nftban_fwd_ident_text "$_bident")}); not allowed. To allow: nftban firewall forward allow egress $b"
-            else echo "  $b: not a recognised and tested bridge (not supported)"; fi
+            else echo "  $b: not allowed. To allow (a bridge with its own name takes a route row): $(_nftban_fwd_route_advice "$b")"; fi
         done < <(printf '%s\n' "$out" 2>/dev/null)
     fi
     echo "Uplink candidates (default routes):"
@@ -1655,8 +1743,7 @@ nftban_forward_status() {
                     if [[ -n "$_sn" ]]; then what+=" on ${_sn% *} ${_sn#* }"; else what+=" (subnet UNKNOWN)"; fi
                 fi
                 [[ "$port" =~ ^[0-9]+$ ]] || { echo "  $port/$p ($what): UNKNOWN (port not a single number)"; continue; }
-                # v1.241 N-6: only allows of the DNAT's own family apply to it (inet = both).
-                srcs=$(printf '%s\n' "$recs" | awk -F'|' -v p="$p" -v n="$port" -v f="$f" '$1=="publish" && $2==p && $3==n && (f=="inet" || (f=="ip" && $4=="4") || (f=="ip6" && $4=="6")) {print $5" (IPv"$4")"}' | paste -sd, - || true)
+                srcs=$(_nftban_fwd_publish_sources "$recs" "$p" "$port" "$f")
                 if [[ $_enf -eq 2 ]]; then echo "  $port/$p ($what): ${srcs:+stored allow for $srcs; }UNKNOWN whether the NFTBan forward policy is active (the forward chain could not be read)"
                 elif [[ -n "$srcs" && $_enf -eq 1 ]]; then echo "  $port/$p ($what): allowed for $srcs (stored; applied at the last rebuild)"
                 elif [[ -n "$srcs" ]]; then echo "  $port/$p ($what): allowed for $srcs at activation (stored; NFTBan forwarding policy not active now); every other source WOULD BE CUT"

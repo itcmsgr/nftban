@@ -96,7 +96,17 @@ grep -q '\[firewall_transition\]=' "$RENDER" && ok "render has firewall_transiti
 grep -qE 'for check in .*firewall_transition' "$RENDER" && ok "render loop iterates firewall_transition" || bad "render loop missing firewall_transition"
 
 echo "=== T5: orchestrator runs the check ==="
-grep -q 'nftban_health_check_firewall_transition' "$ORCH" && ok "orchestrator registers the check" || bad "orchestrator missing the check"
+# all_calls NAME RC: the real nftban_health_check_all with every check replaced; the check NAME answers RC.
+all_calls() {
+    bash -c 'src=$1; HEALTH_DISABLED=5; declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_ERROR_COUNT=0; NFTBAN_HEALTH_WARNING_COUNT=0
+        eval "$(sed -n "/^_nftban_health_run_if_on()/,/^}/p; /^nftban_health_check_all()/,/^}/p" "$src")"
+        for f in $(grep -oE "nftban_health_(check|init)[a-z0-9_]*" "$src" | sort -u) $(sed -n "s/^ *_nftban_health_run_if_on \([a-z0-9_]*\).*/nftban_health_check_\1/p" "$src"); do
+            [[ "$f" == nftban_health_check_all ]] || eval "$f() { :; }"; done
+        _nftban_health_derive_counts() { echo "errors=$errors warnings=$warnings"; }
+        eval "nftban_health_check_$2() { echo called; return $3; }"
+        nftban_health_check_all' _ "$ORCH" "$1" "$2" 2>&1 | paste -sd' ' || true
+}
+r="$(all_calls firewall_transition 2)"; [[ "$r" == "called errors=1 warnings=0" ]] && ok "nftban_health_check_all runs the check and counts its error" || bad "orchestrator missing the check: $r"
 
 echo "=== T6: status surfaces wired (text + json) ==="
 grep -q 'FW Transition' "$STATUS" && ok "status has FW Transition line" || bad "status text line missing"

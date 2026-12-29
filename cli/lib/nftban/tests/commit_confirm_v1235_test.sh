@@ -91,6 +91,10 @@ cat > "$STUB/systemctl" <<'EOF'
 echo "systemctl $*" >> "$SBX/calls.log"
 exit 0
 EOF
+cat > "$STUB/systemd-detect-virt" <<'EOF'
+#!/usr/bin/env bash
+[[ -e "$SBX/container" ]]
+EOF
 cat > "$STUB/logger" <<'EOF'
 #!/usr/bin/env bash
 echo "logger $*" >> "$SBX/calls.log"
@@ -126,6 +130,15 @@ cc(){  # snippet with the REAL engine loaded
 }
 REC="$SB/data/state/commit-confirm.state"
 get(){ sed -n "s/^$1=//p" "$REC" 2>/dev/null; }
+# v1.242: seconds from now to the --on-boot time of a unit, on the clock of the engine (_cc_timer_in).
+due_in(){  # unit
+    local b now
+    b=$(sed -n "s/^systemd-run .*--unit=$1 .*--on-boot=\([0-9]*\)s .*/\1/p" "$SB/calls.log" | tail -n 1)
+    now=$(awk '/^now at [0-9]+ nsecs/ { printf "%d", $3 / 1000000000; exit }' /proc/timer_list 2>/dev/null) || now=""
+    [[ -n "$now" ]] || now=$(awk '{ printf "%d", $1; exit }' /proc/uptime)
+    [[ -n "$b" ]] && echo $(( b - now )) || echo none
+}
+about(){ [[ "$1" =~ ^[0-9]+$ ]] && (( $1 <= $2 + 1 && $1 >= $2 - 15 )); }  # value expected (the test is read some seconds later)
 order_ok(){  # systemd-run logged before any "nft -f"
     awk '/^systemd-run /{if(!s) s=NR} /^nft -f /{if(!f) f=NR} END{exit !(s && (!f || s<f))}' "$SB/calls.log"
 }
@@ -160,8 +173,17 @@ else ko "D2 no-baseline refusal (rc=$rc)"; fi
 fresh; stage_pending 120
 if [[ "$(get status)" == "pending" && -n "$(get apply_id)" ]] && order_ok; then ok "D3 apply arms the rollback (systemd-run) and records pending"
 else ko "D3 pending apply"; fi
-if has "$SB/calls.log" "--on-active=120s" && has "$SB/calls.log" "firewall rollback $(get apply_id) --auto"; then ok "D4 rollback armed with the exact grace and the apply ID"
-else ko "D4 rollback arming arguments"; fi
+_due=$(due_in "nftban-commit-rollback-$(get apply_id)")
+if about "$_due" 120 && has "$SB/calls.log" "firewall rollback $(get apply_id) --auto"; then ok "D4 rollback armed with the exact grace and the apply ID"
+else ko "D4 rollback arming arguments (due in $_due s, want 120)"; fi
+# v1.242: 'systemctl daemon-reload' starts an --on-active countdown again from zero (systemd 252, 255, 257).
+if ! has "$SB/calls.log" "--on-active"; then ok "D4b no unit of the rollback counts from its own start: a daemon-reload does not move the deadline"
+else ko "D4b --on-active is used: each daemon-reload moves the deadline"; fi
+fresh; touch "$SB/container"; stage_pending 120; rm -f "$SB/container"
+_cal=$(sed -n "s/.*--unit=nftban-commit-rollback-$(get apply_id) .*--on-calendar=\([^ ]* [^ ]* UTC\) .*/\1/p" "$SB/calls.log"); _cal=$(date -u -d "${_cal:-1970-01-01}" +%s)
+if (( _cal >= $(date -u +%s) + 100 && _cal <= $(date -u +%s) + 122 )) && ! grep -q -e "--on-boot" -e "--on-active" "$SB/calls.log"; then ok "D4c in a container the wall clock holds the deadline: systemd counts the boot from its own start there"
+else ko "D4c container deadline (${_cal})"; fi
+fresh; stage_pending 120
 CS="$SB/data/state/commit-confirm/changeset"
 if has "$CS" "./conf.d/a.conf" && has "$CS" "./conf.d/new.conf" && has "$CS" "./ports.d/00-ssh.conf" && ! has "$CS" "untouched.conf"; then
     ok "D5 change set = modified + added + removed files only"
@@ -309,6 +331,7 @@ if [[ $rc -ne 0 && ! -e "$REC" ]] && has "$SB/cc.out" "could not be armed" && ! 
 else ko "D7 arm failure (rc=$rc)"; fi
 
 fresh; cc 'cc_record_applied_baseline "'"$SB"'/loaded.nft"' || true; : > "$SB/data/state/commit-confirm.rollback-failed"
+printf 'apply_id=X1\nstatus=rollback-failed\n' > "$REC"   # v1.242: a hold without a record has its own text
 rc=0; cc 'cc_apply_begin 120' || rc=$?
 if [[ $rc -ne 0 ]] && has "$SB/cc.out" "ROLLBACK FAILED"; then ok "D8 apply refused while a rollback has failed"
 else ko "D8 rollback-failed refusal (rc=$rc)"; fi
@@ -687,7 +710,8 @@ en(){  # run nftban_enable_all up to the firewall-conflict step
         CC_TRUST_UID="$(id -u)" CC_TRUST_TOP="$SB" \
         bash -c 'source "$1/lib/service_control.sh" >/dev/null 2>&1; set +e
             _firewall_publish_conf(){ echo "publish $2" >> "$SBX/calls.log"; mv -f "$1" "$2"; }
-            nftban_resolve_firewall_conflicts(){ echo "REACHED-NEXT-STEP"; return 1; }
+            _nftban_enable_refuse_beside_firewall(){ return 0; }; _nftban_enable_refuse_foreign_rules(){ return 0; }; nftban(){ :; }
+            _nftban_auto_whitelist_system_ip(){ echo "REACHED-NEXT-STEP"; exit 1; }
             nftban_enable_all' _ "$LIBDIR" > "$SB/en.out" 2>&1 || rc=$?
     return "$rc"
 }

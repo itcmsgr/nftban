@@ -28,14 +28,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itcmsgr/nftban/internal/installer/authority"
 	"github.com/itcmsgr/nftban/internal/installer/executor"
 	"github.com/itcmsgr/nftban/internal/installer/fhs"
 	"github.com/itcmsgr/nftban/internal/installer/history"
 	"github.com/itcmsgr/nftban/internal/installer/lock"
 	"github.com/itcmsgr/nftban/internal/installer/logging"
 	"github.com/itcmsgr/nftban/internal/installer/state"
-	"github.com/itcmsgr/nftban/internal/installer/switchop"
 	"github.com/itcmsgr/nftban/internal/installer/validate"
 	"github.com/itcmsgr/nftban/pkg/version"
 
@@ -158,12 +156,8 @@ func main() {
 
 	// v1.240 (OBS-UPDATE-PATH-CONVERGENCE-UNVERIFIED-SRV1-NFTBAN-UPDATE): drop runtime-path
 	// overrides exported by the nftban process that started the package manager.
-	for _, k := range scrubInheritedRuntimePaths() {
-		log.Info("ignored %s inherited from the calling nftban process; this package uses its own runtime path", k)
-	}
-	for _, k := range scrubInheritedExportedFunctions() {
-		log.Info("ignored %s inherited from the calling nftban process; this package uses its own shell functions", k)
-	}
+	logIgnoredInherited(log, "runtime path(s)", scrubInheritedRuntimePaths())
+	logIgnoredInherited(log, "shell function(s)", scrubInheritedExportedFunctions())
 
 	// v1.174 D-INSTALL-FAILED-UNITS-STALE-LATCHED-STATE: record the install-
 	// window start ONCE, before any phase runs, so post-install validation can
@@ -256,22 +250,13 @@ func main() {
 	sf.Mode = cfg.mode
 	sf.Version = version.Version
 
-	// Propagate --takeover flag to env so authority.Classify picks it up
-	// v1.240: never downgrade an explicit NFTBAN_TAKEOVER=apply (plan confirmation) to "1".
-	if cfg.takeover && os.Getenv("NFTBAN_TAKEOVER") == "" {
-		os.Setenv("NFTBAN_TAKEOVER", "1")
-	}
-
 	// v1.98.x PR-14-pre: propagate source-install mode to phase data so
 	// Prepare/Configure can branch into the source-install path when gated.
 	// Package installs (cfg.source == false) leave these as zero-value and
 	// never reach the gated code in phasePrepare/phaseConfigure.
 	globalPhaseData.source = cfg.source
 	globalPhaseData.sourceDir = cfg.sourceDir
-	// PR-22B: propagate panel-auto-takeover to phase data so phaseDetect's
-	// authority classifier honours the operator's explicit opt-in. Default
-	// false — panel presence alone no longer implicitly approves takeover.
-	globalPhaseData.panelAutoApprove = cfg.panelAutoTakeover
+	globalPhaseData.takeoverAsked = cfg.takeover || cfg.panelAutoTakeover // both also set by their variable
 	// PR26.2: propagate --no-panel so the panel-survival assertion's
 	// policy can opt out when the operator explicitly disables it.
 	globalPhaseData.noPanel = cfg.noPanel
@@ -394,9 +379,8 @@ func run(ctx context.Context, exec executor.Executor, sf *state.StateFile, cfg *
 		}
 		return runUninstallDryRun(ctx, exec, sf, cfg, log)
 	}
-	// v1.100 PR-24 restore-policy-engine dispatch. Pure decision only;
-	// performs NO kernel / service / filesystem mutation. flags.go
-	// validates that --mode=restore is not combined with mutation flags.
+	// --mode=restore reports only (v1.242, owner 2026-12-29): NO kernel, service, filesystem or
+	// install_state change. flags.go validates that it is not combined with mutation flags.
 	if cfg.mode == "restore" {
 		return runRestoreDecide(ctx, exec, sf, cfg, log)
 	}
@@ -696,6 +680,7 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 	// Without this, repair from SWITCH/CONFIGURE/VALIDATE would crash on nil
 	// distro because Detect was skipped.
 	if startPhase != state.PhaseDetect {
+		pd.rulesWereLoaded = rulesRequired && startPhase != state.PhasePrepare
 		log.Phase("Detect")
 		err := phaseDetect(ctx, exec, sf, log)
 		if err != nil {
@@ -707,13 +692,13 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 			// of a normal install.
 			switch {
 			case err != nil && sf.State == state.StateFailedAbort:
-				return report(sf, log) // takeover refused, or its plan waits for the confirmation
+				return report(sf, log) // refused beside another firewall; the stored choice stays
 			case err != nil: // nothing is loaded after a failed Detect; Validate gives the result
-			case len(pd.conflicts) > 0 && pd.decision != authority.Takeover:
+			case len(pd.conflicts) > 0:
 				// An earlier grant is not consent to load a drop policy next to a firewall that is
 				// active now (Classify answers AMBIGUOUS there, not ABORT).
-				pd.rulesHeld = "Another firewall is active (" + sf.Conflicts + "). --repair does not take over from it."
-				pd.rulesHeldNext = "To approve the takeover: sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair"
+				pd.rulesHeld = "Another firewall is active (" + sf.Conflicts + "). NFTBan does not change it."
+				pd.rulesHeldNext = "Please resolve the firewall conflict manually, then: /usr/lib/nftban/bin/nftban-installer --repair"
 			case !exec.ServiceActive("nftables"):
 				// This is what 'nftban nftables stop' leaves. Who stopped it is not recorded.
 				pd.rulesHeld = "nftables.service is not active. --repair does not start it."
@@ -790,7 +775,9 @@ func runRepair(ctx context.Context, exec executor.Executor, sf *state.StateFile,
 		}
 		return reportOffByChoice(exec, pd, log)
 	}
-	if rulesRequired {
+	// An installation that this run completed INACTIVE (container host, or beside another firewall)
+	// has no rules to look for; report() says that it is not active.
+	if rulesRequired && !pd.containerPrepared && !pd.conflictInactive {
 		if pd.rules = readRules(exec); pd.rules != rulesPresent && sf.State == state.StateCommitted {
 			if err := sf.Transition(state.StateDegraded, state.PhaseValidate, "the NFTBan rules are not confirmed in the kernel"); err != nil {
 				log.Debug("terminal transition returned: %v", err)
@@ -812,6 +799,10 @@ func reportOffByChoice(exec executor.Executor, pd *phaseData, log *logging.Logge
 		log.Result("[NFTBan] Rules loaded earlier are still in the kernel until the next reboot.")
 	} else {
 		log.Result("[NFTBan] NFTBan does not protect this host now.")
+	}
+	if names := otherProgramNames(serviceConflicts(exec), nil); len(names) > 0 && !pd.bypassActive {
+		log.Result("[NFTBan] Also on this server: %s. NFTBan does not change this.", strings.Join(names, ", "))
+		log.Result("[NFTBan] First: nftban health conflicts")
 	}
 	log.Result("[NFTBan] To turn it on: %s", next)
 	return state.ExitRefused
@@ -840,18 +831,6 @@ func committedSummaryLine(warnCount int, logPath string) string {
 	)
 }
 
-// reportDormant prints what the install did with competing firewalls that were installed but
-// not active (v1.240, BUG-INSTALL-ABORTS-ON-INSTALLED-BUT-INACTIVE-UFW).
-func reportDormant(log *logging.Logger) {
-	for _, l := range globalPhaseData.dormantResult.Lines() {
-		log.Result("[NFTBan] %s", l)
-	}
-	// v1.240 (BUG-INSTALL-TAKEOVER-ACTIVE-FIREWALL-NO-BACKUP): the backup written before takeover.
-	if d := switchop.TakeoverBackupDir; d != "" {
-		log.Result("[NFTBan] Backup of the firewall state before takeover: %s (restore commands in %s/RESTORE)", d, d)
-	}
-}
-
 // report prints the final status and returns the process exit code.
 func report(sf *state.StateFile, log *logging.Logger) int {
 	log.Info("")
@@ -873,7 +852,10 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		if r := globalPhaseData.skipReason(); r != "" {
 			log.Result("[NFTBan] %s", r)
 		}
-		reportDormant(log)
+		reportOtherFirewalls(log)
+		if globalPhaseData.conflictInactive {
+			reportGuide(log)
+		}
 	case state.StateAppliedUnverified:
 		emitAppliedUnverifiedBlock(sf, log)
 
@@ -894,7 +876,7 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		}
 		log.Result("[NFTBan] State: DEGRADED")
 		reportSessionWhitelistHint(sf, log)
-		reportDormant(log)
+		reportOtherFirewalls(log)
 		if sf.FailureReason != "" {
 			log.Result("[NFTBan] Issues: %s", sf.FailureReason)
 		}
@@ -934,160 +916,11 @@ func report(sf *state.StateFile, log *logging.Logger) int {
 		if globalPhaseData.rules != rulesPresent {
 			log.Result("[NFTBan] Then check: nftban status")
 		}
+		if globalPhaseData.conflictInactive {
+			reportGuide(log)
+		}
 	case state.StateFailedAbort:
-		// V126.2 UX hotfix: FAILED_AUTHORITY_ABORT gets a dedicated operator-friendly
-		// block. Replaces the generic FAILED block (default case) which offered
-		// `--repair` and `nftban firewall rebuild` as retry hints — both wrong for the
-		// ABORT case (those apply to FAILED_RENDER / FAILED_REBUILD recovery).
-		//
-		// Also replaces the duplicate ABORTED block previously emitted by RPM/DEB
-		// postinst scripts; the Go installer is now the single source of truth for
-		// this message (postinst scripts shall not duplicate it).
-		//
-		// Critical correctness fixes from dns1 evidence + Gemini/ChatGPT review:
-		//   - PRIOR DEB message instructed `NFTBAN_TAKEOVER=1 dpkg --configure nftban-core`
-		//     which fails with "package already installed and configured" because dpkg
-		//     considers the package configured after postinst returned (even with exit 3).
-		//     The verified-working recovery path is `nftban-installer --repair`, which
-		//     handles the FAILED_AUTHORITY_ABORT state-machine resume.
-		//   - PRIOR two-line `export NFTBAN_TAKEOVER=1 / sudo command` form was silently
-		//     stripped by `sudoers env_reset` defaults. The inline `sudo VAR=value command`
-		//     form survives env_reset.
-		//
-		// Scope: AUDIT_190_LIFECYCLE/V126_2_INSTALL_ABORT_UX_HOTFIX_SCOPE.md (REV 4)
-		log.Result("")
-		log.Result("════════════════════════════════════════════════════════════════════════════════")
-		log.Result("[!] NFTBan Installation Paused: Existing Firewalls Detected")
-		log.Result("════════════════════════════════════════════════════════════════════════════════")
-		log.Result("")
-		// v1.240 (FEAT-TAKEOVER-EXPLICIT-CHOICE-AND-ACCESS-PREVIEW): what the takeover request did
-		// (backup, access-change preview, plan id, or why it stopped).
-		if rep := globalPhaseData.takeoverReport; len(rep) > 0 {
-			for _, l := range rep {
-				log.Result("%s", l)
-			}
-			log.Result("")
-		}
-		log.Result("NFTBan found other firewall management software on this server:")
-		log.Result("")
-		if sf.Conflicts != "" {
-			for _, c := range strings.Split(sf.Conflicts, ",") {
-				c = strings.TrimSpace(c)
-				if c != "" {
-					log.Result("  • %s", c)
-				}
-			}
-		} else {
-			log.Result("  (detected conflicts could not be enumerated — check /var/log/nftban/installer.log)")
-		}
-		log.Result("")
-		log.Result("For safety, NFTBan did not activate automatically.")
-		log.Result("")
-		log.Result("Running multiple firewall managers at the same time can cause rules to")
-		log.Result("conflict or overwrite each other. In some cases, this can lock you out of")
-		log.Result("the server.")
-		log.Result("")
-		log.Result("NFTBan is installed, but its firewall is NOT active yet.")
-		log.Result("")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("OPTION 1: Let NFTBan Take Control")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("")
-		log.Result("Use this option only if you want NFTBan to become the main firewall manager")
-		log.Result("for this server.")
-		log.Result("")
-		log.Result("Run ONE of these single-line commands as root:")
-		log.Result("")
-		log.Result("   If you normally use sudo (most operators):")
-		log.Result("       sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair")
-		log.Result("")
-		log.Result("   If you are already logged in as root (a # prompt):")
-		log.Result("       NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair")
-		log.Result("")
-		log.Result("This tells NFTBan:")
-		log.Result("    \"I approve firewall takeover. Continue from where the install stopped.\"")
-		log.Result("")
-		log.Result("On a host where UFW is the only other firewall, this first step changes")
-		log.Result("nothing: NFTBan writes a backup, prints which ports change access (UFW today")
-		log.Result("vs the NFTBan policy, per port and IPv4/IPv6) and a plan id. UFW stays active.")
-		log.Result("To apply the NFTBan policy, confirm that plan explicitly:")
-		log.Result("       sudo NFTBAN_TAKEOVER=apply NFTBAN_TAKEOVER_CONFIRM=<plan id> /usr/lib/nftban/bin/nftban-installer --repair")
-		log.Result("The plan id changes when the UFW rules or the NFTBan policy change.")
-		log.Result("")
-		log.Result("On a host with an active container runtime (Docker, containerd, Podman) the")
-		log.Result("takeover stops after the backup: " + ContainerForwardWarning)
-		log.Result("")
-		log.Result("Otherwise NFTBan will then disable or clean up the conflicting firewall setup")
-		log.Result("(after a verified backup) and activate its own nftables firewall.")
-		// v1.241 (row 501): what the takeover changes and how SSH stays reachable, from
-		// switchop.DisableConflicts (stop + disable + mask) and phaseSwitch steps 1 and 9
-		// (InjectEmergencySSH before any service is stopped; HandOffEmergencySSH removes the
-		// table only after switchop.SSHHandoffProven, otherwise it is kept).
-		log.Result("Each conflicting service (for UFW: ufw.service) is stopped, disabled and masked.")
-		sshPort := "the detected SSH port"
-		if sf.SSHPort > 0 {
-			sshPort = fmt.Sprintf("the detected SSH port (%d)", sf.SSHPort)
-		}
-		log.Result("SSH stays reachable: before any service is stopped, NFTBan loads a temporary")
-		log.Result("nftables table (inet nftban_install_emergency) that accepts %s.", sshPort)
-		log.Result("It is removed only after the kernel shows that port allowed by NFTBan's own")
-		log.Result("rules; if that cannot be shown, the table is kept.")
-		log.Result("")
-		log.Result("The same command works on Debian/Ubuntu AND on RHEL/CentOS/AlmaLinux/Rocky —")
-		log.Result("the installer binary is the same on every supported distribution.")
-		log.Result("")
-		log.Result("IMPORTANT — do not press Ctrl+C while it is running.")
-		log.Result("    The takeover happens in phases (Detect → Prepare → Switch → Configure →")
-		log.Result("    Validate). Interrupting it can leave the install in an intermediate state")
-		log.Result("    requiring another --repair run.")
-		log.Result("")
-		log.Result("IMPORTANT — do not run dpkg --configure or rpm --reinstall again.")
-		log.Result("    If a package-manager command says \"package nftban-core is already installed")
-		log.Result("    and configured\", that is normal. The package manager has nothing left to do.")
-		log.Result("    Use the --repair command above instead.")
-		log.Result("")
-		log.Result("If this server is managed by a control panel such as DirectAdmin, cPanel,")
-		log.Result("Plesk, or Webmin, make sure you understand which firewall currently protects")
-		log.Result("the server before continuing.")
-		log.Result("")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("OPTION 2: Stop Here")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("")
-		log.Result("If you are not sure, stop here.")
-		log.Result("")
-		log.Result("No firewall takeover has been performed.")
-		log.Result("Your existing firewall setup remains in control.")
-		log.Result("NFTBan will remain installed but inactive until you approve takeover.")
-		log.Result("")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("After Running Option 1: Verify Status")
-		log.Result("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-		log.Result("")
-		log.Result("NFTBan health (works on any Linux):")
-		log.Result("    nftban version")
-		log.Result("    systemctl is-active nftband")
-		log.Result("    cat /var/lib/nftban/state/install_state")
-		log.Result("")
-		log.Result("Kernel-firewall actually applied (trust-but-verify):")
-		log.Result("    nft list tables")
-		log.Result("    nft list ruleset | grep -i nftban")
-		log.Result("")
-		log.Result("Optional package-state sanity (if you want extra reassurance):")
-		log.Result("    Debian/Ubuntu:")
-		log.Result("        dpkg -s nftban-core | grep -E \"Status|Version\"")
-		log.Result("        apt-get check")
-		log.Result("    RHEL/CentOS/AlmaLinux/Rocky:")
-		log.Result("        rpm -q nftban-core")
-		log.Result("        dnf check 2>&1 | head -5")
-		log.Result("")
-		log.Result("A healthy install should show:")
-		log.Result("    nftband is active")
-		log.Result("    INSTALL_STATE=COMMITTED")
-		log.Result("    nft tables include: ip nftban, ip6 nftban")
-		log.Result("    nft ruleset includes \"nftban\" rules")
-		log.Result("")
-		log.Result("════════════════════════════════════════════════════════════════════════════════")
+		reportRefusal(sf, log)
 	case state.StateRebuildRefusedBusy:
 		// ⛔ v1.230.0 Gate 6R F2 — MEASURED ON lab3: this state used to print
 		// "To retry: nftban-installer --repair". Executed live, the rebuild ran and
@@ -1382,4 +1215,16 @@ func scrubInheritedExportedFunctions() []string {
 		}
 	}
 	return removed
+}
+
+// logIgnoredInherited prints one line with the count; the names go to the log file only
+// (v1.242 UPDATE-05: an update from v1.240 printed about 80 lines, one per function).
+func logIgnoredInherited(log *logging.Logger, kind string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	log.Info("ignored %d %s inherited from the calling nftban process; this package uses its own (names: installer log)", len(names), kind)
+	for _, k := range names {
+		log.Debug("ignored inherited %s: %s", kind, k)
+	}
 }

@@ -198,8 +198,6 @@ EOF
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
 
     echo "  ┌─────────────────────────────────────────────────────────┐"
     echo "  │ SYSTEM INFORMATION                                      │"
@@ -269,6 +267,11 @@ EOF
     echo ""
 }
 
+# _update_version_newer <a> <b>: rc 0 when version a is newer than b.
+_update_version_newer() {
+    [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | LC_ALL=C sort -V | tail -n 1)" == "$1" ]]
+}
+
 _cmd_update_check() {
     # Check for available updates
     # Supports: --cache flag to write /var/cache/nftban/update_available.json
@@ -289,10 +292,10 @@ _cmd_update_check() {
     current_version=$(_get_current_version)
     latest_version=$(_get_latest_release)
 
+    # v1.242 FLEET-13: only a NEWER release is an available update (was: any different version).
     local update_available="false"
-    if [[ "$latest_version" != "unknown" && "$current_version" != "$latest_version" ]]; then
-        update_available="true"
-    fi
+    [[ "$latest_version" != "unknown" ]] && _update_version_newer "$latest_version" "$current_version" \
+        && update_available="true"
 
     # Determine channel eligibility
     local channel="${NFTBAN_UPDATE_CHANNEL:-stable}"
@@ -303,6 +306,8 @@ _cmd_update_check() {
         reason="blocked_check_failed"
     elif [[ "$current_version" == "$latest_version" ]]; then
         reason="blocked_same_version"
+    elif [[ "$update_available" != "true" ]]; then
+        reason="blocked_not_newer"
     else
         local cur_major cur_minor lat_major lat_minor
         IFS='.' read -r cur_major cur_minor _ <<< "$current_version"
@@ -335,8 +340,23 @@ _cmd_update_check() {
             _update_log ERROR "Failed to create temp file for cache"
             return 1
         }
-        printf '{"timestamp":"%s","current":"%s","latest":"%s","available":%s,"channel":"%s","eligible":%s,"reason":"%s"}\n' \
-            "$_ts" "$current_version" "$latest_version" "$update_available" "$channel" "$eligible" "$reason" > "$_tmp"
+        # v1.242 FLEET-13: a failed check keeps the last good value and its time; the attempt is
+        # recorded beside it. Nothing is eligible until a check succeeds again.
+        local _c_latest="$latest_version" _c_ts="$_ts" _c_avail="$update_available" _c_extra="" _old=""
+        if [[ "$latest_version" == "unknown" && -r "$cache_file" ]]; then
+            _old=$(<"$cache_file") || _old=""
+            if [[ "$_old" =~ \"latest\":\"([0-9]+(\.[0-9]+)+)\" ]]; then
+                _c_latest="${BASH_REMATCH[1]}"
+                if [[ "$_old" =~ \"timestamp\":\"([0-9TZ:-]+)\" ]]; then _c_ts="${BASH_REMATCH[1]}"; fi
+                _c_avail="false"
+                _update_version_newer "$_c_latest" "$current_version" && _c_avail="true"
+                _c_extra=",\"failed_attempt\":\"${_ts}\""
+            fi
+        fi
+        printf '{"timestamp":"%s","current":"%s","latest":"%s","available":%s,"channel":"%s","eligible":%s,"reason":"%s"%s}\n' \
+            "$_c_ts" "$current_version" "$_c_latest" "$_c_avail" "$channel" "$eligible" "$reason" "$_c_extra" > "$_tmp"
+        # The preflight reads the age from the file time: it must be the age of the value.
+        [[ -n "$_c_extra" ]] && { touch -d "$_c_ts" "$_tmp" 2>/dev/null || true; }
         mv -f "$_tmp" "$cache_file"
         chmod 0644 "$cache_file" 2>/dev/null || true
     fi
@@ -349,8 +369,6 @@ _cmd_update_check() {
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
 
     echo "  Install type:  $install_type"
     echo "  Current:       v$current_version"
@@ -359,6 +377,7 @@ _cmd_update_check() {
 
     if [[ "$latest_version" == "unknown" ]]; then
         _update_log ERROR "Failed to check GitHub releases"
+        [[ -n "${_c_extra:-}" ]] && _update_log INFO "The last good result is kept: v${_c_latest}, checked ${_c_ts}"
         return 1
     fi
 
@@ -369,6 +388,8 @@ _cmd_update_check() {
 
     if [[ "$current_version" == "$latest_version" ]]; then
         _update_log OK "Already up to date"
+    elif [[ "$update_available" != "true" ]]; then
+        _update_log INFO "The installed version is newer than the latest release; nothing to update"
     elif [[ "$eligible" == "true" ]]; then
         _update_log INFO "Update available: v$current_version → v$latest_version"
         echo ""
@@ -411,8 +432,6 @@ _cmd_update_main() {
     local source="${1:-auto}"
     local arg="${2:-}"
 
-    _update_banner
-    echo ""
 
     # Check root (pre-lock — nothing acquired yet, nothing to release)
     if [[ $EUID -ne 0 ]]; then
@@ -476,8 +495,7 @@ _cmd_update_main() {
 # classification here, in the same plain words, from THIS run's installer.log lines only.
 _update_render_module_off_info() {
     local _log="$1" _before="${2:-0}" _lines="" _l _unit _key
-    [[ -f "$_log" ]] || return 0
-    _lines=$(tail -n +$((_before + 1)) "$_log" 2>/dev/null | grep -F 'INFO_PREEXISTING_MODULE_OFF unit=' || true)
+    _lines=$(nftban_log_read "$_log" | tail -n +$((_before + 1)) | grep -F 'INFO_PREEXISTING_MODULE_OFF unit=' || true)
     [[ -n "$_lines" ]] || return 0
     while IFS= read -r _l; do
         _unit=$(sed -n 's/.*INFO_PREEXISTING_MODULE_OFF unit=\([^ ]*\) .*/\1/p' <<<"$_l")
@@ -604,7 +622,7 @@ _cmd_update_main_locked() {
     # left by a prior run.
     local _ilog_file="${NFTBAN_LOG_DIR:-/var/log/nftban}/installer.log"
     local _ilog_before_lines
-    _ilog_before_lines=$(wc -l < "$_ilog_file" 2>/dev/null || echo 0)
+    _ilog_before_lines=$(nftban_log_read "$_ilog_file" | wc -l) || true
     _ilog_before_lines=${_ilog_before_lines//[^0-9]/}; _ilog_before_lines=${_ilog_before_lines:-0}
 
     # Auto-detect source if needed
@@ -659,7 +677,11 @@ _cmd_update_main_locked() {
 
     # Create backup (H14 fix: abort if backup fails unless --force)
     _update_phase 1 "Backup"
-    if ! _create_backup; then
+    local _skip_why=""
+    if [[ "$source" == github ]] && _skip_why="$(_backup_skip_reason)"; then
+        _update_log WARN "No new backup: $_skip_why"
+        _update_log INFO "The existing backups are kept, none is deleted. The update goes on; it installs the package again."
+    elif ! _create_backup; then
         if [[ "$_NFTBAN_UPDATE_FORCE" -eq 1 ]]; then
             _update_log WARN "Backup failed but continuing (--force mode)"
         else
@@ -738,7 +760,7 @@ _cmd_update_main_locked() {
             result=1
             ;;
     esac
-    _update_heartbeat_stop $(( SECONDS - _install_started ))
+    _update_heartbeat_stop "$( (( result )) || echo $(( SECONDS - _install_started )) )"    # "completed" only on success
     # v1.198.3 PR-A: binary swap complete — restore exactly the timers we stopped
     # (covers success AND handled-failure; the failure block below returns AFTER
     # this) and clear the scoped interrupt trap.
@@ -753,27 +775,47 @@ _cmd_update_main_locked() {
     if [[ $result -ne 0 ]]; then
         local _update_duration=$(( SECONDS - _update_start_seconds ))
         _update_log ERROR "=== Update failed: v${current_version} (${_update_duration}s) ==="
-        _update_write_history "$current_version" "$current_version" "install_fail" "$install_type" "$_update_duration"
-        # Write failure marker for circuit breaker
-        local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
-        mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+        # v1.242: rc 3 and 4 mean that the package manager never ran. There is no failed
+        # installation to record, and the marker would stop automatic updates for 7 days.
+        if [[ $result -ne 3 && $result -ne 4 ]]; then
+            local _files_version="$current_version"
+            [[ $result -eq 5 ]] && _files_version=$(_get_current_version)
+            _update_write_history "$current_version" "$_files_version" "install_fail" "$install_type" "$_update_duration"
+            # Write failure marker for circuit breaker
+            local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
+            mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
+            nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
+        fi
         echo ""
         if [[ $result -eq 3 ]]; then
             # v1.234: preflight refusal — nothing was installed or changed.
             _update_log ERROR "Update refused before any change: restricted NFTBan package path(s) listed above"
             _update_log INFO "Installed version unchanged (v${current_version}); repair/rollback/force are not needed"
+        elif [[ $result -eq 4 ]]; then
+            _update_log ERROR "No usable update package (see the error above): nothing was installed or changed"
+            _update_log INFO "Installed version unchanged (v${current_version}); repair/rollback/force are not needed"
+            _update_log INFO "Next: check the network connection of this server, then run the same update command again"
+        elif [[ $result -eq 5 ]]; then
+            # v1.242: the package step reports the failure of the installer (packaging/deb/postinst).
+            _update_log ERROR "Update did NOT complete: the files of v${_files_version} are installed, but the NFTBan installer failed"
+            nftban_render_install_transaction_truth "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" \
+                "check it with 'nftban health'; an active firewall is NOT evidence that this update completed" || true
+            echo ""
+            _update_log INFO "Next: follow the 'To recover' steps that the package printed above; the last step is: dpkg --configure -a"
+        elif [[ "$source:$install_type" == github:rpm ]] && _update_too_many_entries; then
+            :   # the reason and the next step are printed
         else
             _update_log ERROR "Update failed"
             _update_log INFO "Run 'nftban update repair' to fix broken install state"
-            _update_log INFO "Run 'nftban update rollback' to restore previous version"
-            _update_log INFO "Run 'nftban update force' to force reinstall"
+            _update_log INFO "It names the next step and changes no version. If it finds no fault, run the update again"
         fi
         echo ""
         echo "  Log: $UPDATE_LOG_FILE"
         echo ""
         _forensic_installer_slice "$_RUN_ID"
         _forensic_end "$_RUN_ID" install-fail "$result"
+        [[ $result -eq 4 ]] && return 1    # the exit code of the command is unchanged
+        [[ $result -eq 5 ]] && return 2    # not committed, as in _update_finalize_verdict
         return $result
     fi
 
@@ -871,7 +913,7 @@ _cmd_update_main_locked() {
             if [[ $_ssh_in_durable -eq 0 ]] && \
                [[ -f /etc/nftban/nftban.conf.local ]] && \
                grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-               grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
+               grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
                 _ssh_in_durable=1
             fi
             # Report (per detected port)
@@ -920,6 +962,18 @@ _cmd_update_main_locked() {
         _update_log OK "VERSION: $new_version (reinstalled same version)"
     else
         _update_log WARN "VERSION: could not determine installed version"
+    fi
+    # The version above is the package record. After a package update the program files must be of the
+    # same version. (An update from git or a local tree replaces files and leaves the record.)
+    local _mixed_rc=2
+    if [[ "$source" == github ]]; then
+        _mixed_rc=0; _install_consistent || _mixed_rc=$?
+    fi
+    if [[ $_mixed_rc -eq 1 ]]; then
+        _update_log ERROR "Installation: $_IC_WHY"
+        _verify_fail=1
+    elif [[ $_mixed_rc -eq 0 ]]; then
+        _update_log OK "Installation: package record and program files are both $_IC_FILES"
     fi
 
     # V6: Invariant validation — kernel schema matches installed code expectations
@@ -971,11 +1025,15 @@ _cmd_update_main_locked() {
         # Write failure marker for circuit breaker
         local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
         mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+        nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
         echo ""
         _update_log ERROR "Post-update verification failed"
         _update_log INFO "Run 'nftban update verify' to re-check"
-        _update_log INFO "Run 'nftban update rollback' to restore previous version"
+        if [[ $_mixed_rc -eq 1 ]]; then
+            _update_log INFO "Install the package again: $(_install_package_step "$_IC_RECORD")"
+        else
+            _update_log INFO "Run 'nftban update rollback' to restore previous version"
+        fi
         echo ""
         echo "  Log: $UPDATE_LOG_FILE"
         echo ""
@@ -1014,19 +1072,16 @@ _cmd_update_main_locked() {
     # install_state resolved) + close the per-run record.
     _forensic_snapshot "$_RUN_ID" post-verify
     _forensic_installer_slice "$_RUN_ID"
-    _forensic_event "$_RUN_ID" run_end "state=$_installer_state" "new_version=$new_version" "rc=0"
-
     # v1.215.0 (OPEN_INSTALL_UPDATE_OBSERVABILITY, PR-1): warnings in THIS run's
     # installer.log slice, for the structured final summary (read once; passed to
     # _update_final_summary in each terminal arm below).
     local _summary_warnings=0
-    if [[ -f "$_ilog_file" ]]; then
-        _summary_warnings=$(tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null | grep -c -iE 'WARN|⚠' || true)
-        _summary_warnings=${_summary_warnings//[^0-9]/}; _summary_warnings=${_summary_warnings:-0}
-    fi
+    _summary_warnings=$(nftban_log_read "$_ilog_file" | tail -n +$((_ilog_before_lines + 1)) | grep -c -iE 'WARN|⚠' || true)
+    _summary_warnings=${_summary_warnings//[^0-9]/}; _summary_warnings=${_summary_warnings:-0}
     # v1.216.4: classify the raw warnings into action / recovered / accepted / external so
     # the summary and operator-readiness reflect only warnings that actually need action.
     _update_classify_warnings "$_ilog_file" "$_ilog_before_lines"
+    _update_collect_findings
 
     # v1.230.0 P0-D2: the terminal verdict and the STATE MUTATIONS it authorises
     # live in a separately callable function so a regression can assert the
@@ -1036,6 +1091,8 @@ _cmd_update_main_locked() {
     # visible to it through bash dynamic scoping.
     local _fv_rc=0
     _update_finalize_verdict || _fv_rc=$?
+    # v1.242: written after the verdict; it recorded rc=0 also when the update returned 1, 2, 3 or 14.
+    _forensic_event "$_RUN_ID" run_end "state=$_installer_state" "new_version=$new_version" "rc=$_fv_rc"
     return $_fv_rc
 }
 
@@ -1209,17 +1266,17 @@ _update_finalize_verdict() {
             # rule would contradict a COMMITTED verdict (non-structural degraded can
             # be COMMITTED). One block only — no second/contradictory verdict.
             local _rd_ready="PASS" _rd_action="NONE"
-            if [[ "${health_status:-0}" -ne 0 ]]; then _rd_ready="PASS_WITH_WARN"; _rd_action="WARN"; fi
+            if [[ "${health_status:-0}" -ne 0 ]]; then _rd_ready="PASS_WITH_WARN"; _rd_action="review the health result: nftban health"; fi
+            # v1.242: a log that could not be read is not "nothing to do".
+            if [[ "${_NFTBAN_WARN_SOURCE:-READABLE}" == "UNREADABLE" ]]; then
+                _rd_ready="PASS_WITH_WARN"; _rd_action="check the installer log (it could not be read)"
+            fi
             # v1.216.4 invariant: "Action needed: NONE" iff there are ZERO warnings requiring
             # action. Recovered/accepted/external advisories never force an action verdict —
             # only WARN_REAL (a genuine unresolved warning) does.
             if [[ "${_NFTBAN_WARN_REAL:-0}" -gt 0 ]]; then
-                _rd_ready="PASS_WITH_WARN"; _rd_action="review ${_NFTBAN_WARN_REAL} warning(s) requiring action"
+                _rd_ready="PASS_WITH_WARN"; _rd_action="review ${_NFTBAN_WARN_REAL} item(s) listed above"
             fi
-            printf "  %-20s %s\n" "Operational:" "YES"
-            printf "  %-20s %s\n" "Upgrade readiness:" "$_rd_ready"
-            printf "  %-20s %s\n" "Action needed:" "$_rd_action"
-            echo ""
             # v1.229.10: an operator told to "review N warning(s) requiring action" must be
             # able to act. Render the warnings the line just counted, from the SAME
             # classification authority, and always name the durable run record.
@@ -1234,10 +1291,13 @@ _update_finalize_verdict() {
             # systemd failed-state cleared), tell the operator. Scoped to THIS run's
             # installer.log lines so a clean COMMITTED with no recovery stays quiet.
             local _recovered_units=""
-            if [[ -f "$_ilog_file" ]] && tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null | grep -q "WARN_PRE_EXISTING_RECOVERED"; then
-                _recovered_units=$(tail -n +$((_ilog_before_lines + 1)) "$_ilog_file" 2>/dev/null \
-                    | sed -n 's/.*reset-failed \([^ ]*\): cleared stale.*/\1/p' | sort -u | tr '\n' ' ')
+            _recovered_units=$(nftban_log_read "$_ilog_file" | tail -n +$((_ilog_before_lines + 1)) \
+                | grep -E 'WARN_PRE_EXISTING_RECOVERED|: cleared stale') || true
+            if [[ "$_recovered_units" == *WARN_PRE_EXISTING_RECOVERED* ]]; then
+                _recovered_units=$(sed -n 's/.*reset-failed \([^ ]*\): cleared stale.*/\1/p' <<< "$_recovered_units" | sort -u | tr '\n' ' ')
                 _recovered_units="${_recovered_units% }"
+            else
+                _recovered_units=""
             fi
             if [[ -n "$_recovered_units" ]]; then
                 echo "  ℹ️  A pre-existing failed NFTBan unit was found before this upgrade:"
@@ -1248,11 +1308,9 @@ _update_finalize_verdict() {
             fi
 
             _update_render_module_off_info "${_ilog_file:-}" "${_ilog_before_lines:-0}"
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
             _update_session_whitelist_hint
-            _update_final_summary "COMMITTED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "$([[ "${health_status:-0}" -eq 0 ]] && echo "PASS" || echo "PASS_WITH_WARN")"
+            _update_final_summary "COMMITTED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "$([[ "${health_status:-0}" -eq 0 ]] && echo "PASS" || echo "PASS_WITH_WARN")" \
+                "$_rd_ready" "$_rd_action" "YES"
             return 0
             ;;
 
@@ -1274,11 +1332,6 @@ _update_finalize_verdict() {
             echo "  Update completed in DEGRADED state: v$current_version → v$new_version"
             echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
             echo ""
-            # v1.198 R1b-3: readiness line consistent with the DEGRADED verdict
-            # (install_state authoritative). Augments the single consolidated block.
-            printf "  %-20s %s\n" "Operational:" "YES (kernel firewall may be active)"
-            printf "  %-20s %s\n" "Upgrade readiness:" "FAIL"
-            printf "  %-20s %s\n" "Action needed:" "review / repair (below)"
             # v1.230.0 P0-D4: DEGRADED is not COMMITTED, so the same operator block
             # applies — the state and when it was recorded, TRANSACTION truth kept
             # separate from ENFORCEMENT truth, the cause, the exact recovery command,
@@ -1316,10 +1369,9 @@ _update_finalize_verdict() {
             echo "      systemctl is-active nftband"
             echo "      cat /var/lib/nftban/state/install_state"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "DEGRADED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "DEGRADED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "DEGRADED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "DEGRADED" \
+                "FAIL" "review / repair (see above)" "YES (kernel firewall may be active)"
             return 1
             ;;
 
@@ -1365,10 +1417,9 @@ _update_finalize_verdict() {
             echo "      nftban update rollback                          # restore previous version"
             echo "      nftban support                                  # diagnostic bundle"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "FAILED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "FAILED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "FAILED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "FAILED" \
+                "FAIL" "recover as described above"
             return 2
             ;;
 
@@ -1409,10 +1460,9 @@ _update_finalize_verdict() {
             echo "  See the installer output above for its RECOVERY_CLASS line — it is"
             echo "  the authority on which recovery mechanism applies to this state."
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "APPLIED_UNVERIFIED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "UNVERIFIED"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "APPLIED_UNVERIFIED" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "UNVERIFIED" \
+                "UNVERIFIED" "follow the RECOVERY_CLASS line of the installer"
             # 14 matches the installer's ExitAppliedUnverified. The same outcome
             # carries the same number on both planes — and 14 is the lowest value
             # free in BOTH exit-code namespaces (installer 0-10, update 0-3/10-13).
@@ -1444,10 +1494,9 @@ _update_finalize_verdict() {
             echo "      /usr/lib/nftban/bin/nftban-installer --repair   # re-runs post-install validation and rewrites install_state"
             echo "      nftban support                                  # diagnostic bundle"
             echo ""
-            echo "  Log: $UPDATE_LOG_FILE"
-            echo "  History: nftban update history"
-            echo ""
-            _update_final_summary "INDETERMINATE" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "INDETERMINATE"
+            _update_render_actionable_warnings "${FORENSIC_RUN_DIR:-}" "${_ilog_file:-}"
+            _update_final_summary "INDETERMINATE" "$current_version" "$new_version" "$_update_duration" "$_summary_warnings" "INDETERMINATE" \
+                "UNKNOWN" "re-establish the install record (see above)"
             # ⛔ rc=3 IS THE CONTRACT, NOT A SPARE NUMBER. See the OWNER RULING in
             # this function's header: INDETERMINATE must stay distinct from the FAIL
             # codes (1 and 2). Do not renumber it and do not merge this arm into one
@@ -1468,8 +1517,6 @@ _cmd_update_recommit() {
     # masking). This is the supported way to clear a stale DEGRADED marker once
     # the underlying cause (e.g. a pre-existing systemd failed-state latch) is
     # resolved — replacing manual edits of the machine-written state file.
-    _update_banner
-    echo ""
 
     if [[ $EUID -ne 0 ]]; then
         _update_log ERROR "PolicyKit/polkit authorization failed or insufficient privileges"
@@ -1497,29 +1544,114 @@ _cmd_update_recommit() {
 
 # v1.241: the steps of 'update repair' are about packages. They say nothing about the firewall, so a
 # clean result is reported only after the validator read the kernel.
-_update_repair_summary() {
+_update_repair_summary() { # $1 = 1: an immutable flag was not set again
     local rc=0
     nftban firewall validate &>/dev/null || rc=$?
-    if [[ $rc -eq 0 ]]; then
-        echo "  Package repair finished. The firewall check passed."
-        return 0
+    _update_repair_record "$rc" "${1:-0}"
+}
+
+# v1.242: the record of the installer says whether the last installation or update finished. 0 = finished,
+# the firewall check passed ($1 = 0) and every flag is set again ($2 = 0). 1 = finished in part, not
+# finished, or not known: the text says which, with the reason and one next step, whatever $1 and $2 are.
+_update_repair_record() {
+    local fw="the firewall check passed" flag="${2:-0}"
+    [[ "$1" -eq 0 ]] || fw="the firewall check did not pass (exit $1)"
+    local f="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" class="" state="" why="" ver=""
+    if declare -F nftban_install_state_classify >/dev/null 2>&1; then
+        class="$(nftban_install_state_classify "$f")" || class=""
+        state="$(nftban_install_state_field "$f" INSTALL_STATE)" || state=""
+        why="$(nftban_install_state_field "$f" FAILURE_REASON)" || why=""
+        ver="$(nftban_install_state_field "$f" INSTALL_VERSION)" || ver=""
+        ver="${ver#v}"; ver="${ver%%[-~+]*}"
     fi
-    echo "  Package repair finished, but the firewall check did not pass (exit $rc)."
-    echo "  The state and the reason:   nftban status"
-    echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+    # A finished record of another version: the installer of this package ended before it wrote its own.
+    [[ "$class" != COMMITTED || -z "${_IC_RECORD:-}" || "$ver" == "$_IC_RECORD" ]] || class=OTHER_VERSION
+    case "$class:$state" in
+        COMMITTED:*)
+            if [[ "$1" -ne 0 ]]; then
+                echo "  Package repair finished, but $fw."
+                echo "  The state and the reason:   nftban status"
+                echo "  To load missing rules:      /usr/lib/nftban/bin/nftban-installer --repair"
+            elif [[ "$flag" -ne 0 ]]; then
+                echo "  Repair is not complete: the installation is finished and $fw, but the protection of a file was not set again."
+                echo "  Next: see the message about chattr above."
+            else
+                echo "  Package repair finished. The firewall check passed."
+                return 0
+            fi
+            return 1 ;;
+        NOT_COMMITTED:APPLIED_UNVERIFIED)
+            if [[ "$1" -eq 0 ]]; then echo "  Finished in part: the firewall works, the update was not confirmed."
+            else echo "  Not finished: the update was applied and not confirmed, and $fw."; fi
+            echo "  State: $state. Reason: ${why:-not recorded}" ;;
+        NOT_COMMITTED:DEGRADED)
+            if [[ "$1" -eq 0 ]]; then echo "  Finished in part: the firewall works, but the last installation ended with warnings."
+            else echo "  Not finished: the last installation ended with warnings, and $fw."; fi
+            echo "  State: $state. Reason: ${why:-not recorded}" ;;
+        NOT_COMMITTED:*)
+            if [[ "$1" -eq 0 ]]; then echo "  Not finished: the firewall check passed, but the last installation or update stopped ($state)."
+            else echo "  Not finished: the last installation or update stopped ($state), and $fw."; fi
+            echo "  Reason: ${why:-not recorded}" ;;
+        OTHER_VERSION:*)
+            echo "  Not known: $fw, but the last finished installation is NFTBan ${ver:-without a version}, the package is $_IC_RECORD."
+            echo "  Record: $f" ;;
+        *)
+            echo "  Not known: $fw, and there is no usable record of the last installation."
+            echo "  Record: $f"
+            [[ -z "$why" ]] || echo "  Reason: $why" ;;
+    esac
+    [[ "$flag" -eq 0 ]] || echo "  Also: the protection of a file was not set again; see the message about chattr above."
+    # The class that the installer wrote decides. Without one, only the package step makes a new record.
+    if [[ "$class" == NOT_COMMITTED && "$(nftban_install_recovery_class "$f")" == REPAIR ]]; then
+        echo "  Next: remove the cause, then: /usr/lib/nftban/bin/nftban-installer --repair"
+    elif [[ -n "${_IC_MGR:-}" ]]; then
+        echo "  Next: install the same package again; this writes a new record:"
+        echo "    $(_install_package_step "$_IC_RECORD")"
+    else
+        echo "  Next: run the installation from the source again; this writes a new record."
+    fi
     return 1
 }
 
-_cmd_update_repair() {
-    # Repair a broken nftban installation
-    # This is the nuclear option - fixes dpkg, removes immutable flags,
-    # and optionally restores from backup
-    #
-    # Designed to work even when nftban itself is partially broken,
-    # e.g., after a dpkg failure mid-install
+# _dpkg_lock_holder — prints "process NAME, pid N" when another process holds a dpkg lock; 1 when none does.
+# Read from /proc/locks: no helper program is needed, and the lock files are never touched.
+_dpkg_lock_holder() {
+    local f ino pid name
+    for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock; do
+        ino="$(stat -c %i "$f" 2>/dev/null)" || continue
+        pid="$(awk -v i="$ino" '{ n = split($6, a, ":") } $4 == "WRITE" && a[n] == i { p = $5 } END { print p }' "${NFTBAN_PROC_LOCKS:-/proc/locks}" 2>/dev/null)" || pid=""
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        name="$(cat "/proc/$pid/comm" 2>/dev/null)" || name=""
+        printf 'process %s, pid %s' "${name:-unknown}" "$pid"
+        return 0
+    done
+    return 1
+}
 
-    _update_banner
-    echo ""
+# _repair_next_steps — the steps that finish the installation, by what is wrong with it (_IC_*). A package
+# that is not configured gets the same steps that the package itself prints (packaging/deb/postinst).
+_repair_next_steps() {
+    local class=""
+    if [[ "$_IC_FILES" != "$_IC_RECORD" ]]; then
+        echo "  Next: install the package again:"
+        echo "    $(_install_package_step "$_IC_RECORD")"
+        return 0
+    fi
+    class="$(sed -n '/^RECOVERY_CLASS=/{s///p;q;}' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/install_state" 2>/dev/null)" || class=""
+    echo "  Next: remove the cause that is named above, then:"
+    if [[ "$class" == REPAIR ]]; then
+        echo "    1. /usr/lib/nftban/bin/nftban-installer --repair"
+        echo "    2. dpkg --configure -a"
+    else
+        echo "    dpkg --configure -a"
+    fi
+}
+
+_cmd_update_repair() {
+    # Finish an interrupted NFTBan installation: package state and NFTBan-owned immutable flags.
+    # v1.242 (owner 2026-12-26): it never restores a backup. That put old program files over a new
+    # package, also on a healthy host where only another package was broken or dpkg was busy. Going
+    # back to a backup is 'nftban rollback'.
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -1531,133 +1663,68 @@ _cmd_update_repair() {
     _update_log INFO "Starting nftban repair..."
     echo ""
 
-    local repair_status=0
+    local repair_status=0 has_dpkg=0 holder="" ic=0 others=""
+    if command -v dpkg &>/dev/null; then has_dpkg=1; fi
+
+    if [[ $has_dpkg -eq 1 ]] && holder="$(_dpkg_lock_holder)"; then
+        _update_log ERROR "The package manager is busy ($holder). Nothing was changed."
+        _update_log INFO "Wait until it has finished, then run again: nftban update repair"
+        return 1
+    fi
 
     # Step 1: v1.234 — refuse on restrictions NFTBan does not own; unlock only
     # NFTBan-owned +i (re-locked at the end of repair).
-    echo "  [1/4] Checking immutable/read-only restrictions..."
+    echo "  [1/3] Checking immutable/read-only restrictions..."
     if ! _remove_immutable_flags; then
         _update_log ERROR "Repair refused: see the restricted paths above (nothing was changed)"
         return 1
     fi
 
-    # Step 2: Fix broken dpkg state (first pass)
+    # Step 2: finish what dpkg has open. The result is read from the package in step 3: a first try
+    # that failed, or another broken package, is not a failure of NFTBan.
     echo ""
-    echo "  [2/4] Checking dpkg state..."
-    if command -v dpkg &>/dev/null; then
-        if ! _fix_broken_dpkg; then
-            _update_log WARN "First dpkg repair pass had issues"
-            repair_status=1
-        fi
-    else
-        _update_log INFO "Not a dpkg-based system, skipping dpkg repair"
-    fi
-
-    # Step 3: Re-run dpkg configure to ensure clean state
-    echo ""
-    echo "  [3/4] Running dpkg configure (ensure clean state)..."
-    if command -v dpkg &>/dev/null; then
-        # Force remove any lock files that might be stale
-        if [[ -f /var/lib/dpkg/lock-frontend ]]; then
-            # Check if dpkg is actually running
-            if ! fuser /var/lib/dpkg/lock-frontend &>/dev/null 2>&1; then
-                rm -f /var/lib/dpkg/lock-frontend 2>/dev/null || true
-                rm -f /var/lib/dpkg/lock 2>/dev/null || true
-                _update_log INFO "Removed stale dpkg lock files"
-            fi
-        fi
-
-        # v1.241: the nftban update lock file is not removed here (see the force branch in
-        # nftban_cmd_update): a leftover file does not block, and without fuser this removed a LIVE lock.
-
-        # Run dpkg configure to finalize any pending configurations
-        # (v1.241: confdef+confold — an edited conffile is kept, no prompt)
+    echo "  [2/3] Finishing open package steps..."
+    if [[ $has_dpkg -eq 1 ]]; then
+        _fix_broken_dpkg || true
+        # v1.241: confdef+confold — an edited conffile is kept, no prompt
         if dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done; then
             _update_log OK "dpkg configure completed"
         else
             _update_log WARN "dpkg configure had issues"
-            repair_status=1
-        fi
-
-        # Verify nftban package state
-        local pkg_line
-        pkg_line=$(dpkg -l nftban-core 2>/dev/null | tail -1 || dpkg -l nftban 2>/dev/null | tail -1) || true
-        if [[ -n "$pkg_line" ]]; then
-            local pkg_status
-            pkg_status=$(echo "$pkg_line" | awk '{print $1}')
-            local pkg_version
-            pkg_version=$(echo "$pkg_line" | awk '{print $3}')
-            case "$pkg_status" in
-                ii)
-                    _update_log OK "nftban package status: installed ($pkg_version)"
-                    ;;
-                iF|iU|iW|iH)
-                    _update_log WARN "nftban package status: $pkg_status ($pkg_version) - still needs attention"
-                    repair_status=1
-                    ;;
-                rc)
-                    _update_log WARN "nftban package status: removed but config remains"
-                    ;;
-                *)
-                    _update_log WARN "nftban package status: $pkg_status"
-                    ;;
-            esac
         fi
     else
-        _update_log INFO "Not a dpkg-based system, skipping dpkg configure"
+        _update_log INFO "Not a dpkg-based system, no open package steps"
     fi
 
-    # Step 4: Offer backup restore if repair couldn't fully fix things
+    # Step 3: what is installed now?
     echo ""
-    echo "  [4/4] Checking backup availability..."
-    if [[ -d "$UPDATE_BACKUP_DIR" ]]; then
-        local latest_backup=""
-        while IFS= read -r -d '' f; do
-            latest_backup="$f"
-            break
-        done < <(find "$UPDATE_BACKUP_DIR" -maxdepth 1 -name "nftban-*.tar.gz" -print0 2>/dev/null | sort -rzV)
-
-        if [[ -n "$latest_backup" ]]; then
-            local backup_name
-            backup_name=$(basename "$latest_backup" .tar.gz)
-            if [[ $repair_status -ne 0 ]]; then
-                _update_log INFO "Backup available: $backup_name"
-                _update_log INFO "Restoring from backup to complete repair..."
-                if tar -xzf "$latest_backup" -C / 2>&1; then
-                    _update_log OK "Backup restored: $backup_name"
-                    # Final dpkg configure after restore
-                    if command -v dpkg &>/dev/null; then
-                        dpkg --force-confdef --force-confold --configure -a 2>&1 | while read -r line; do echo "    $line"; done || true
-                    fi
-                    repair_status=0
-                else
-                    _update_log ERROR "Backup restore failed"
-                fi
-            else
-                _update_log OK "Backup available: $backup_name (not needed, repair succeeded)"
-            fi
-        else
-            _update_log INFO "No backups found"
-            if [[ $repair_status -ne 0 ]]; then
-                _update_log WARN "No backup to restore from"
-                _update_log INFO "Try: nftban update force"
-            fi
+    echo "  [3/3] Checking the NFTBan package and its files..."
+    _install_consistent || ic=$?
+    case "$ic" in
+        0) _update_log OK "NFTBan $_IC_FILES: the package is configured, and the program files are of the same version" ;;
+        1) _update_log ERROR "NFTBan is not completely installed: $_IC_WHY"; repair_status=1 ;;
+        *) _update_log INFO "NFTBan is not installed from a package; no package check" ;;
+    esac
+    if [[ $has_dpkg -eq 1 ]]; then
+        others="$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}\n' 2>/dev/null \
+            | awk -F'|' '(substr($1,2,1) !~ /[icn]/ || substr($1,3,1) == "R") && $2 != "nftban-core" { printf "%s%s", s, $2; s = ", " }')" || others=""
+        if [[ -n "$others" ]]; then
+            _update_log WARN "Other packages are not completely installed: $others. This is not a fault of NFTBan; see: dpkg --audit"
         fi
-    else
-        _update_log INFO "No backup directory found"
     fi
 
-    _restore_owned_immutable_flags || repair_status=1
+    local flag=0
+    _restore_owned_immutable_flags || flag=1
 
     # Summary
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     if [[ $repair_status -eq 0 ]]; then
-        _update_repair_summary || repair_status=1
+        _update_repair_summary "$flag" || repair_status=1
     else
-        echo "  Repair completed with warnings"
-        echo "  If issues persist, try: nftban update force"
-        echo "  Check package state first: dpkg --audit (DEB) or rpm -V nftban-core (RPM)."
+        echo "  Repair is not complete"
+        [[ $ic -ne 1 ]] || _repair_next_steps
+        echo "  No backup was restored."
         echo "  Do not use --force-all / --nodeps: they hide the failure instead of fixing it."
     fi
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -1683,8 +1750,6 @@ _cmd_update_history() {
     fi
 
     # Human-readable output
-    _update_banner
-    echo ""
     echo "  UPDATE HISTORY (last 9)"
     echo "  ────────────────────────────────────────────────────"
 
@@ -1786,6 +1851,7 @@ _cmd_update_preflight() {
             _eligible=$(grep -o '"eligible":[a-z]*' "$cache_file" 2>/dev/null | head -1 | sed 's/.*://') || true
         fi
     fi
+    [[ "$_eligible" == true || "$_eligible" == false ]] || _eligible="not readable"
     if [[ "$_eligible" == "true" ]]; then
         _pf_check "Cache shows eligible update" "PASS"
     else
@@ -1821,7 +1887,7 @@ _cmd_update_preflight() {
                 _ssh_durable=1
             elif [[ -f /etc/nftban/nftban.conf.local ]] && \
                  grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
+                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
                 _ssh_durable=1
             fi
             if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
@@ -1885,11 +1951,8 @@ _cmd_update_preflight() {
     # PF9: Circuit breaker clear
     local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
     local _cooldown="${NFTBAN_UPDATE_FAILURE_COOLDOWN:-604800}"
-    if [[ -f "$_fail_marker" && "$_cooldown" != "0" ]]; then
-        local _now _marker_mtime _marker_age
-        _now=$(date +%s)
-        _marker_mtime=$(stat -c %Y "$_fail_marker" 2>/dev/null || echo "0")
-        _marker_age=$(( _now - _marker_mtime ))
+    local _marker_age
+    if [[ "$_cooldown" != "0" ]] && _marker_age=$(_update_failed_marker_age "$_fail_marker"); then
         if [[ $_marker_age -lt $_cooldown ]]; then
             _pf_check "Circuit breaker active (failure ${_marker_age}s ago, cooldown ${_cooldown}s)" "FAIL"
         else
@@ -1944,7 +2007,8 @@ _cmd_update_preflight() {
 
 _cmd_update_verify() {
     # Post-update verification (standalone)
-    # 6 checks: nft auth, SSH, health, daemon, VERSION, invariants
+    # The checks are the _vf_check calls below. Their number is printed only in the result line,
+    # where it is counted: a number in the title or the help was wrong as soon as VF7 was added.
     # Supports: --expected VERSION for exact match
 
     local expected_version=""
@@ -1956,7 +2020,7 @@ _cmd_update_verify() {
     done
 
     echo ""
-    echo "  POST-UPDATE VERIFICATION (6 checks)"
+    echo "  POST-UPDATE VERIFICATION"
     echo "  ────────────────────────────────────────────────────"
 
     local _vf_fail=0 _vf_count=0 _vf_pass=0
@@ -1989,29 +2053,33 @@ _cmd_update_verify() {
 
     # VF2: SSH port in service ports (V121 dual-surface — D-NONDEFAULT-SSH-PORT-CONFIG-DRIFT-001)
     if command -v nft &>/dev/null; then
-        local _ssh_port
-        _ssh_port=$(_update_detect_ssh_port)
-        local _ssh_kernel=0
+        local _ssh_port _ssh_ports_all
         local _tbl_v4="${NFTBAN_TABLE_IPV4:-ip nftban}"
         local _tbl_v6="${NFTBAN_TABLE_IPV6:-ip6 nftban}"
-        nft list set ${_tbl_v4} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
-        nft list set ${_tbl_v6} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
-        local _ssh_durable=0
-        if [[ -f /etc/nftban/nftban.conf.local ]] && \
-           grep -qE "^[[:space:]]*TCP_PORTS_IN=[^#]*\\b${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null; then
-            _ssh_durable=1
-        elif [[ -f /etc/nftban/nftban.conf.local ]] && \
-             grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
-             grep -qE "\\b${_ssh_port}\\b" /etc/nftban/nftables.conf 2>/dev/null; then
-            _ssh_durable=1
-        fi
-        if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
-            _vf_check "SSH port ${_ssh_port} in service ports (kernel + durable config)" "PASS"
-        elif [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 0 ]]; then
-            _vf_check "SSH port ${_ssh_port}: kernel YES, durable config NO — lockout risk on next reload/reboot" "WARN"
-        else
-            _vf_check "SSH port ${_ssh_port} NOT in service ports — lockout risk" "FAIL"
-        fi
+        _ssh_ports_all=$(_update_detect_ssh_port)
+        # Each port alone: joined in one pattern, a missing port was not seen.
+        while IFS= read -r _ssh_port; do
+            [[ "$_ssh_port" =~ ^[0-9]+$ ]] || continue
+            local _ssh_kernel=0
+            nft list set ${_tbl_v4} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
+            nft list set ${_tbl_v6} tcp_ports_in 2>/dev/null | grep >/dev/null 2>&1 "\\b${_ssh_port}\\b" && _ssh_kernel=1
+            local _ssh_durable=0
+            if [[ -f /etc/nftban/nftban.conf.local ]] && \
+               grep -qE "^[[:space:]]*TCP_PORTS_IN=[^#]*\\b${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null; then
+                _ssh_durable=1
+            elif [[ -f /etc/nftban/nftban.conf.local ]] && \
+                 grep -qE "^[[:space:]]*SSH_PORT=[\"']?${_ssh_port}\\b" /etc/nftban/nftban.conf.local 2>/dev/null && \
+                 grep -qE "\\b${_ssh_port}\\b" /etc/nftban/generated/nftban-boot.nft 2>/dev/null; then
+                _ssh_durable=1
+            fi
+            if [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 1 ]]; then
+                _vf_check "SSH port ${_ssh_port} in service ports (kernel + durable config)" "PASS"
+            elif [[ $_ssh_kernel -eq 1 && $_ssh_durable -eq 0 ]]; then
+                _vf_check "SSH port ${_ssh_port}: kernel YES, durable config NO — lockout risk on next reload/reboot" "WARN"
+            else
+                _vf_check "SSH port ${_ssh_port} NOT in service ports — lockout risk" "FAIL"
+            fi
+        done <<< "$_ssh_ports_all"
     else
         _vf_check "SSH port check: nft not available" "FAIL"
     fi
@@ -2055,6 +2123,14 @@ _cmd_update_verify() {
         fi
     else
         _vf_check "VERSION: $_cur_ver (valid)" "PASS"
+    fi
+    # The package record alone does not say which files are installed.
+    local _ic_rc=0
+    _install_consistent || _ic_rc=$?
+    if [[ $_ic_rc -eq 1 ]]; then
+        _vf_check "installation: $_IC_WHY. Install the package again: $(_install_package_step "$_IC_RECORD")" "FAIL"
+    elif [[ $_ic_rc -eq 0 ]]; then
+        _vf_check "installation: package record and program files are both $_IC_FILES" "PASS"
     fi
 
     # VF6: Invariant validator
@@ -2118,11 +2194,16 @@ _cmd_update_verify() {
             echo ""
             echo "  Auto-apply context detected — triggering rollback..."
             if declare -f _do_rollback >/dev/null 2>&1; then
+                local _rb_rc=0
                 _do_rollback 2>&1 | while IFS= read -r line; do
                     echo "    $line"
-                done
+                done || _rb_rc=$?
                 # Check rollback result
-                if command -v nft &>/dev/null && nft list tables 2>/dev/null | grep >/dev/null 2>&1 nftban; then
+                if [[ $_rb_rc -eq 3 ]]; then
+                    echo "  Rollback: files restored, package not finished — a person must do the step named above"
+                elif [[ $_rb_rc -ne 0 ]]; then
+                    echo "  Rollback: NOT done (reason above) — manual intervention required"
+                elif command -v nft &>/dev/null && nft list tables 2>/dev/null | grep >/dev/null 2>&1 nftban; then
                     echo "  Rollback: firewall authority restored"
                 else
                     echo "  Rollback: firewall authority NOT restored — manual intervention required"
@@ -2135,7 +2216,7 @@ _cmd_update_verify() {
         # Write failure marker (circuit breaker)
         local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
         mkdir -p "$(dirname "$_fail_marker")" 2>/dev/null || true
-        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$_fail_marker" 2>/dev/null || true
+        nftban_put_line "$_fail_marker" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" 027 || true
 
         echo ""
         return 1
@@ -2151,6 +2232,20 @@ _cmd_update_auto_apply() {
     # Does NOT assume preflight was run — self-sufficient safety
 
     local cache_file="${NFTBAN_CACHE_DIR:-/var/cache/nftban}/update_available.json"
+
+    # v1.242 (OBS-UPDATE-APPLY-HAS-NO-MASTER-SWITCH-GATE): an unattended update installs nothing on
+    # a host where the administrator switched NFTBan off. An unreadable or invalid switch refuses.
+    local _sw=0
+    declare -F nftban_is_enabled >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" 2>/dev/null || true
+    if declare -F nftban_is_enabled >/dev/null 2>&1; then nftban_is_enabled || _sw=$?; else _sw=2; fi
+    case "$_sw" in
+        0) ;;
+        1) _update_log INFO "NFTBan is switched off on this server: automatic update not applied. To update by hand: nftban update"
+           return 0 ;;
+        *) _update_log ERROR "The NFTBan main switch (NFTBAN_ENABLED) is not readable or not valid: automatic update not applied"
+           return 1 ;;
+    esac
 
     echo ""
     _update_log INFO "Auto-apply: validating cache..."
@@ -2172,18 +2267,20 @@ _cmd_update_auto_apply() {
     fi
 
     # 3. Parse cache
-    local _eligible="" _target="" _current="" _reason=""
+    local _eligible="" _target="" _reason=""
     if command -v jq &>/dev/null; then
         _eligible=$(jq -r '.eligible // false' "$cache_file" 2>/dev/null || echo "false")
         _target=$(jq -r '.latest // ""' "$cache_file" 2>/dev/null || echo "")
-        _current=$(jq -r '.current // ""' "$cache_file" 2>/dev/null || echo "")
         _reason=$(jq -r '.reason // ""' "$cache_file" 2>/dev/null || echo "")
     else
         _eligible=$(grep -o '"eligible":[a-z]*' "$cache_file" 2>/dev/null | head -1 | sed 's/.*://') || true
         _target=$(grep -o '"latest":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
-        _current=$(grep -o '"current":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
         _reason=$(grep -o '"reason":"[^"]*"' "$cache_file" 2>/dev/null | head -1 | sed 's/.*:"//;s/"//') || true
     fi
+
+    # v1.242: only text in the form that `update check --cache` writes is used and printed
+    [[ "$_reason" =~ ^[[:alnum:]_]{1,64}$ ]] || _reason=""
+    [[ "$_target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || _target=""
 
     # 3. Eligible
     if [[ "$_eligible" != "true" ]]; then
@@ -2192,8 +2289,8 @@ _cmd_update_auto_apply() {
     fi
 
     # 4. Target version present and valid
-    if [[ -z "$_target" ]] || ! [[ "$_target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        _update_log ERROR "Invalid target version in cache: '$_target'"
+    if [[ -z "$_target" ]]; then
+        _update_log ERROR "No valid target version in the cache. Run: nftban update check --cache"
         return 1
     fi
 
@@ -2283,7 +2380,8 @@ COMMANDS:
                         Also --force. Installs the package again when its version is
                         already installed; success only when files were replaced
     rollback            Restore previous version from backup (fixes dpkg first)
-    repair              Fix broken install (dpkg state, immutable flags, restore backup)
+    repair              Finish an interrupted install (dpkg state, immutable flags).
+                        Restores no backup; that is 'nftban rollback'
     recommit            Recompute a stale DEGRADED install_state from live post-install
                         assertions (no install/restart); → COMMITTED only if all pass
     list                List available backups
@@ -2291,7 +2389,7 @@ COMMANDS:
     auto [ACTION]       Manage auto-update timer (enable|disable|status)
                         Requires --email for enable (mandatory notification)
     preflight           Validate system readiness for auto-update (10 checks)
-    verify              Post-update health verification (6 checks)
+    verify              Post-update verification: firewall, SSH port, health, daemon, version
     verify --expected V Verify and confirm VERSION matches V exactly
     auto-apply          Install from cached eligibility (self-validates)
     help                Show this help message
@@ -2335,7 +2433,8 @@ EXAMPLES:
     # Force reinstall (fixes dpkg state, removes immutable flags, forces overwrite)
     nftban update force
 
-    # Repair broken install (fixes dpkg, removes immutable flags, restores backup)
+    # Finish an interrupted install (package state, NFTBan immutable flags; restores no backup)
+    # Exit code: 0 = finished; 1 = finished in part, not finished or not known (the text says which)
     nftban update repair
 
     # Rollback to previous version (fixes dpkg state first)
@@ -2374,8 +2473,9 @@ AUTO-UPDATE:
     works either way.
     The apply timer must be enabled explicitly with notification email:
       nftban update auto enable --email admin@example.com
-    Known limitation (v1.241): the automatic installation does not complete.
-    The update check works; install with 'nftban update'.
+    Known limitation: the automatic installation does not complete; the installed
+    version stays as it is. The daily update check works. To install a new
+    version, run: nftban update
 
     Email is resolved in order:
       1. --email argument (explicit)
@@ -2514,8 +2614,6 @@ _update_auto_enable() {
     local mail_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/mail.conf"
     local mail_config_local="${mail_config}.local"
 
-    _update_banner
-    echo ""
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -2594,19 +2692,22 @@ _update_auto_enable() {
     # Update local config with resolved email and enable flag
     mkdir -p "$(dirname "$config_local")" 2>/dev/null || true
 
-    cat > "$config_local" << EOF
-# NFTBan Auto-Update Local Configuration
-# Generated by: nftban update auto enable
-# Date: $(date '+%Y-%m-%d %H:%M:%S')
+    # v1.242: only these two keys are written; every other line of the file stays.
+    declare -F nftban_config_kv_set >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_config_kv.sh" || return 1
+    if [[ ! -f "$config_local" ]]; then
+        printf '%s\n' "# NFTBan Auto-Update Local Configuration" "# Created by: nftban update auto enable" "" \
+            > "$config_local" || return 1
+        chmod 640 "$config_local" 2>/dev/null || true
+        chown root:nftban "$config_local" 2>/dev/null || true
+    fi
+    if ! nftban_config_kv_set "$config_local" NFTBAN_UPDATE_AUTO_ENABLED "true" every \
+        || ! nftban_config_kv_set "$config_local" NFTBAN_UPDATE_NOTIFY_EMAIL "$resolved_email" every; then
+        _update_log ERROR "Auto-update settings NOT saved in $config_local; the timers were not changed"
+        return 1
+    fi
 
-# Auto-update enabled
-NFTBAN_UPDATE_AUTO_ENABLED="true"
-
-# Notification email (source: ${email_source})
-NFTBAN_UPDATE_NOTIFY_EMAIL="$resolved_email"
-EOF
-
-    _update_log OK "Configuration saved to: $config_local"
+    _update_log OK "Configuration saved to: $config_local (email source: ${email_source})"
 
     # Enable and start timer
     _update_log INFO "Enabling systemd timer..."
@@ -2628,8 +2729,9 @@ EOF
     echo "  Schedule:          Weekly, Sunday 4:00 AM (with 30min jitter)"
     echo "  Notification:      $resolved_email"
     echo "  Config:            $config_local"
-    echo "  Known limitation:  in v1.241 the automatic installation does not complete;"
-    echo "                     install a new version with: nftban update"
+    echo "  Known limitation:  the automatic installation does not complete; the installed"
+    echo "                     version stays as it is. The daily check works."
+    echo "                     To install a new version: nftban update"
 
     # Show next run time if apply timer is active
     local next_run=""
@@ -2651,8 +2753,6 @@ _update_auto_disable() {
     local config_file="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/update.conf"
     local config_local="${config_file}.local"
 
-    _update_banner
-    echo ""
 
     # Check root
     if [[ $EUID -ne 0 ]]; then
@@ -2720,8 +2820,6 @@ _update_auto_disable() {
 _update_auto_status() {
     # Show auto-update status
 
-    _update_banner
-    echo ""
     echo "AUTO-UPDATE STATUS"
     echo "════════════════════════════════════════════════════════════════"
     echo ""
@@ -2922,11 +3020,8 @@ _cmd_update_auto_run() {
     # Circuit breaker: skip if recent failure within cooldown period
     local _fail_marker="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/update_failed"
     local _cooldown="${NFTBAN_UPDATE_FAILURE_COOLDOWN:-604800}"
-    if [[ -f "$_fail_marker" && "$_cooldown" != "0" ]]; then
-        local _marker_age _marker_mtime _now
-        _now=$(date +%s)
-        _marker_mtime=$(stat -c %Y "$_fail_marker" 2>/dev/null || echo "0")
-        _marker_age=$(( _now - _marker_mtime ))
+    local _marker_age
+    if [[ "$_cooldown" != "0" ]] && _marker_age=$(_update_failed_marker_age "$_fail_marker"); then
         if [[ $_marker_age -lt $_cooldown ]]; then
             local _remaining=$(( _cooldown - _marker_age ))
             local _days=$(( _remaining / 86400 ))
@@ -3066,11 +3161,16 @@ _cmd_update_auto_run() {
         # Auto-rollback if enabled
         if [[ "${NFTBAN_UPDATE_AUTO_ROLLBACK:-true}" == "true" ]]; then
             _update_log WARN "Attempting auto-rollback..."
-            if _do_rollback 2>&1 | while IFS= read -r line; do
+            local _rb_rc=0
+            _do_rollback 2>&1 | while IFS= read -r line; do
                 _update_log INFO "  $line"
-            done; then
+            done || _rb_rc=$?
+            if [[ $_rb_rc -eq 0 ]]; then
                 _update_log OK "Rollback successful"
                 _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed, rolled back successfully"
+            elif [[ $_rb_rc -eq 3 ]]; then
+                _update_log WARN "Rollback not finished: the files of the old version are restored, the package is not (step above)"
+                _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed. The files of the old version are restored, but the package is not finished: a person must install the package of that version. The log and 'nftban status' name the step."
             else
                 _update_log ERROR "Rollback failed!"
                 _update_notify_email "failure" "$pre_update_version" "$latest_version" "Update failed and rollback also failed - manual intervention required"
@@ -3224,24 +3324,12 @@ _update_session_whitelist_hint() {
 _NFTBAN_HELP_OWNED_VERBS_update="rollback"
 
 nftban_cmd_update() {
-    # v1.117 (registry option update.options.--panel-auto-takeover):
-    # parse-and-forward to the installer via the env mirror that
-    # cmd/nftban-installer/flags.go:141 already honors. install.sh
-    # exec's the installer (install.sh:67) and inherits env, so this
-    # works for every update path (github / git / local / package).
-    # The flag is stripped from argv before the case dispatch so it
-    # doesn't pollute version/branch/path subcommand parsers.
-    #
-    # v1.124 fix (BUG-B / V124_TAKEOVER_CLI_GUIDANCE_AND_WRAPPER_FIX):
-    # This filter MUST run before `cmd="${1:-}"` extraction, otherwise
-    # the bare form `nftban update --panel-auto-takeover` (no subcommand
-    # between `update` and the flag) captures the flag as $cmd and falls
-    # through to the "Unknown command" branch. dns2 migration evidence:
-    # AUDIT_190_LIFECYCLE/DNS2_MIGRATION_EXECUTED_CLOSURE.md §4.2.
+    # v1.242 (owner 2026-12-28): NFTBan never changes another firewall, so --panel-auto-takeover has no
+    # effect. It is taken out before `cmd="${1:-}"`, so that an old script with it still updates.
     local _filtered_args=()
     for arg in "$@"; do
         if [[ "$arg" == "--panel-auto-takeover" ]]; then
-            export NFTBAN_PANEL_AUTO_TAKEOVER=1
+            echo "Note: --panel-auto-takeover has no effect any more: NFTBan never changes another firewall." >&2
         else
             _filtered_args+=("$arg")
         fi
@@ -3284,9 +3372,12 @@ nftban_cmd_update() {
     # The capture is best-effort and skipped silently for non-SSH invocations
     # (cron, systemd, local console). install.sh exec's the installer and
     # inherits env, so this works across all update paths.
-    if [[ -z "${NFTBAN_OPERATOR_SESSION_IP:-}" && -n "${SSH_CLIENT:-}" ]]; then
-        # SSH_CLIENT format: "<peer-ip> <peer-port> <local-port>"
-        export NFTBAN_OPERATOR_SESSION_IP="${SSH_CLIENT%% *}"
+    if [[ -z "${NFTBAN_OPERATOR_SESSION_IP:-}" ]]; then
+        # v1.242: also when sudo removed SSH_CLIENT (lib/ssh_admin_port_guard.sh).
+        local _op_ip=""
+        # shellcheck source=/dev/null
+        _op_ip="$(source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/ssh_admin_port_guard.sh" 2>/dev/null && nftban_ssh_active_admin_ip)" || _op_ip=""
+        [[ -z "$_op_ip" ]] || export NFTBAN_OPERATOR_SESSION_IP="$_op_ip"
     fi
 
     case "$cmd" in
@@ -3321,9 +3412,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;  # output flags only: _update_args_ok refused the others
                     *) version_arg="$1"; shift ;;
                 esac
@@ -3343,9 +3434,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;
                     *) branch_arg="$1"; shift ;;
                 esac
@@ -3365,9 +3456,9 @@ nftban_cmd_update() {
                         _cmd_update_repair; return $? ;;
                     rollback|--rollback)
                         # v1.139.2: pass "$@" so _do_rollback's help-guard sees --help/-h/help
-                        shift; _update_banner; echo ""; _do_rollback "$@"; return $? ;;
+                        shift; _do_rollback "$@"; return $? ;;
                     list|--list)
-                        _update_banner; _list_backups; return $? ;;
+                        _list_backups; return $? ;;
                     -*) shift ;;
                     *) path_arg="$1"; shift ;;
                 esac
@@ -3395,12 +3486,9 @@ nftban_cmd_update() {
             # because args were not parsed at any dispatcher site. The guard is
             # defended-in-depth: implemented in _do_rollback itself so all four
             # entry points (this one + the github/git/local sub-modes) are safe.
-            _update_banner
-            echo ""
             _do_rollback "$@"
             ;;
         list|--list|-l)
-            _update_banner
             _list_backups
             ;;
         history|--history)
@@ -3452,7 +3540,6 @@ nftban_cmd_update() {
                     _latv=$(_get_latest_release 2>/dev/null || echo "unknown")
                 fi
                 if [[ "$_curv" != "unknown" && "$_latv" != "unknown" && "$_curv" == "$_latv" ]]; then
-                    _update_banner 2>/dev/null || true
                     echo ""
                     echo "  Already on latest version: v${_curv}"
                     echo ""

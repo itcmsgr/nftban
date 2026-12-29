@@ -26,6 +26,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # v1.229.7 PR-3A: the apply/teardown halves consume a RESOLVED MODULE PLAN from
 # nftban_module_resolve_plan (lib/module_authority.sh). The daemon sources this
@@ -83,9 +85,8 @@ _nftban_portscan_log() {
     local level="$1"
     local message="$2"
 
-    mkdir -p "$(dirname "$NFTBAN_PORTSCAN_LOG_FILE")" 2>/dev/null || return 1
-
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message" >> "$NFTBAN_PORTSCAN_LOG_FILE"
+    nftban_make_dir "$(dirname "$NFTBAN_PORTSCAN_LOG_FILE")" || true
+    nftban_log_line "$NFTBAN_PORTSCAN_LOG_FILE" "[$(date '+%Y-%m-%d %H:%M:%S')] [PORTSCAN] [$level] $message" || true
 }
 
 # =============================================================================
@@ -112,7 +113,6 @@ nftban_portscan_banner() {
     cat <<'BANNER'
 ╔═══════════════════════════════════════════════════════════════════════════╗
 ║  🔍 Port Scan Detection (v1.0 Dual-Mode)                                  ║
-║  NFTBan — Open-source Linux IPS and nftables firewall manager             ║
 ╚═══════════════════════════════════════════════════════════════════════════╝
 BANNER
 }
@@ -351,17 +351,9 @@ nftban_portscan_init_dirs() {
 
     for dir in "${dirs[@]}"; do
         if [[ ! -d "$dir" ]]; then
-            mkdir -p "$dir" 2>/dev/null || true
-            chmod 750 "$dir" 2>/dev/null || true
+            nftban_make_dir "$dir" || true   # 0750, owner nftban when root makes it
         fi
     done
-
-    # Create log file if it doesn't exist
-    if [[ ! -f "$NFTBAN_PORTSCAN_LOG_FILE" ]]; then
-        touch "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-        chmod 640 "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-        chown nftban:nftban "$NFTBAN_PORTSCAN_LOG_FILE" 2>/dev/null || true
-    fi
 
     return 0
 }
@@ -514,7 +506,7 @@ nftban_portscan_reconcile() {
     # The old `if [[ -d ... ]]` had no else, so a missing runtime directory was a
     # silent no-op. Creating the directory we own is not inventing a plan; the
     # root still resolves, this only makes the resolved decision observable.
-    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban}"
+    local _dir="${NFTBAN_PLAN_RECORD_DIR:-/run/nftban-writers}"
     # ⛔ DO NOT create the canonical runtime directory here. /run/nftban is owned
     # by systemd-tmpfiles (see /usr/lib/tmpfiles.d/nftban.conf) and must carry
     # its declared ownership: the daemon's socket lives there. An earlier
@@ -1095,7 +1087,7 @@ nftban_portscan_disable() {
 # =============================================================================
 
 # _nftban_portscan_txn_status_lines — v1.233.1. Reports the runtime transaction
-# record (/run/nftban/module-txn-portscan.env) through the shared engine
+# record (/run/nftban-writers/module-txn-portscan.env) through the shared engine
 # (nftban_mtxn_status_lines). Sets _PS_TXN_UNSETTLED=true when the record shows a
 # transaction that is OPEN (in progress or interrupted) in this boot, or whose
 # terminal outcome is DEGRADED / PENDING_TIMED_OUT.
@@ -1737,7 +1729,7 @@ nftban_portscan_status() {
     echo "  nftban portscan enable         - Enable port scan detection"
     echo "  nftban portscan disable        - Disable port scan detection"
     echo "  nftban portscan history        - View detected port scans"
-    echo "  nftban portscan check          - Run manual detection now"
+    echo "  nftban portscan check          - Report the port scans in the recent log lines (no ban)"
     echo "  nftban portscan sync           - Sync logs from journalctl"
     echo "  nftban portscan help           - Show all available commands"
     echo ""
@@ -1785,12 +1777,12 @@ nftban_portscan_run() {
 
     # v1.239 (BUG-PORTSCAN-CYCLE-STOPS-AFTER-A-FAILED-BAN): a refused classic ban no
     # longer aborts the cycle (the remaining detections and sources still run), but it
-    # stays VISIBLE: the cycle's result is rc 1, which nftband records as the module's
-    # last error (internal/portscan/module.go runCycle). Details: portscan-classic.log
+    # stays VISIBLE: the cycle's result is rc 80, which nftband records as the module's
+    # last error and counts apart from failed runs (internal/portscan/module.go rcBansRefused). Details: portscan-classic.log
     # PORTSCAN_BAN_FAILED.
     if (( ${_PORTSCAN_CLASSIC_BAN_FAILURES:-0} > 0 )); then
         echo "nftban: ERROR portscan: ${_PORTSCAN_CLASSIC_BAN_FAILURES} ban(s) failed this cycle (see portscan-classic.log PORTSCAN_BAN_FAILED)" >&2
-        return 1
+        return 80
     fi
     return 0
 }
@@ -1816,7 +1808,7 @@ nftban_portscan_cli() {
             nftban_portscan_status
             ;;
         run|process)
-            nftban_portscan_run
+            nftban_portscan_run || return 1
             ;;
         mode)
             echo "Configured: ${PORTSCAN_MODE:-auto}"
@@ -1872,7 +1864,14 @@ fi
 
 # Check/process logs for portscan detection
 # Supports both traditional log files and journalctl
+# nftban_portscan_check [--ban] SOURCE — reports the port scans in the recent log lines. Only with --ban
+# does it act like the detector (ban, alert, event, read position).
 nftban_portscan_check() {
+    local _PORTSCAN_CLASSIC_REPORT_ONLY=true
+    if [[ "${1:-}" == "--ban" ]]; then
+        _PORTSCAN_CLASSIC_REPORT_ONLY=false
+        shift
+    fi
     local log_source="${1:-}"
 
     # Load classic module if needed
@@ -1924,6 +1923,9 @@ nftban_portscan_check() {
     echo "Detection Summary:"
     echo "  IPs tracked: $tracked"
     echo "  IPs blocked: $blocked"
+    if [[ "$_PORTSCAN_CLASSIC_REPORT_ONLY" == true ]]; then
+        echo "  This was a report: nothing was banned and nothing was changed."
+    fi
 
     return 0
 }
@@ -1937,14 +1939,14 @@ nftban_portscan_sync_logs() {
     # Ensure log directory exists
     local log_dir
     log_dir=$(dirname "$portscan_log")
-    mkdir -p "$log_dir" 2>/dev/null || true
+    nftban_make_dir "$log_dir" || true
 
     echo "Syncing portscan logs from journalctl (last $time_range)..."
 
     # Extract portscan entries from journalctl and append to log
     if command -v journalctl &>/dev/null; then
         journalctl -k --since "$time_range ago" --no-pager 2>/dev/null | \
-            grep "$log_prefix" >> "$portscan_log" 2>/dev/null || true
+            { grep "$log_prefix" 2>/dev/null || true; } | nftban_log_append "$portscan_log" || true
         echo "Logs synced to: $portscan_log"
     else
         echo "ERROR: journalctl not available" >&2

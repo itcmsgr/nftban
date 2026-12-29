@@ -46,6 +46,7 @@ for b in jq cp; do command -v "$b" >/dev/null || { echo "  NOT_EXECUTED: $b miss
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 cp -r "$ROOT/cli/lib/nftban" "$W/lib"
 mkdir -p "$W/lib/bin" "$W/etc/conf.d/botscan" "$W/data/botscan" "$W/data/botguard" "$W/state" "$W/log" "$W/run" "$W/cache" "$W/stub"
+printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$W/state/install_state"   # a host where NFTBan may write rules
 
 # A real validator document (lab host, protected) with status/findings replaced per arm.
 cat > "$W/doc.json" <<'DOC'

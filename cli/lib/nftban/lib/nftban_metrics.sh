@@ -33,6 +33,154 @@ if ! command -v nftban_distro_get_service &>/dev/null; then
 fi
 
 # ==============================================================================
+# Shared: which Prometheus / Node Exporter units exist, and which are NFTBan's own
+# ==============================================================================
+# v1.242: another application can use the same Prometheus and Node Exporter. NFTBan starts them when
+# they are stopped, never restarts a running one, and stops only a unit that it wrote itself.
+
+# Args: prometheus | node_exporter. Prints the names of the installed units, one per line.
+_nftban_metrics_units() {
+    local n d seen=$'\n'
+    local -a names=(prometheus)
+    [[ "$1" != node_exporter ]] || names=(prometheus-node-exporter node_exporter node-exporter)
+    d=$(nftban_distro_get_service "$1" 2>/dev/null) || d=""
+    for n in "$d" "${names[@]}"; do
+        [[ -n "$n" && "$seen" != *$'\n'"$n"$'\n'* ]] || continue
+        seen+="$n"$'\n'
+        if systemctl cat "${n}.service" &>/dev/null; then printf '%s\n' "$n"; fi
+    done
+}
+
+# The unit files of the binary installation. nftban_metrics_disable recognises a unit of NFTBan by
+# this exact text, also on hosts installed by an earlier version: do not change it without keeping
+# the old text recognised.
+_nftban_metrics_unit_text() {
+    case "$1" in
+        prometheus) cat << 'PROMSERVICE'
+[Unit]
+Description=Prometheus Time Series Database
+Documentation=https://prometheus.io/docs/introduction/overview/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prometheus
+Group=prometheus
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/prometheus/ \
+  --web.console.templates=/etc/prometheus/consoles \
+  --web.console.libraries=/etc/prometheus/console_libraries \
+  --web.listen-address=0.0.0.0:9090
+
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+PROMSERVICE
+            ;;
+        node_exporter) cat << 'NODESERVICE'
+[Unit]
+Description=Prometheus Node Exporter
+Documentation=https://github.com/prometheus/node_exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nftban
+Group=nftban
+ExecStart=/usr/local/bin/node_exporter \
+  --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+NODESERVICE
+            ;;
+    esac
+}
+
+# Args: prometheus | node_exporter, unit name. True only when NFTBan wrote the unit file. A unit
+# from a distribution package or from an administrator has an unknown origin: not NFTBan's.
+_nftban_metrics_unit_is_ours() {
+    local f have want
+    f=$(systemctl show -p FragmentPath --value "$2.service" 2>/dev/null) || return 1
+    [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
+    have=$(cat "$f") || return 1
+    want=$(_nftban_metrics_unit_text "$1")
+    [[ -n "$want" && "$have" == "$want" ]]
+}
+
+# Args: prometheus | node_exporter, label, verbose. Starts the service only when it does not run.
+_nftban_metrics_start_unit() {
+    local kind="$1" label="$2" verbose="$3" u
+    local -a units=()
+    mapfile -t units < <(_nftban_metrics_units "$kind")
+    for u in "${units[@]}"; do
+        if systemctl is-active "$u" &>/dev/null; then
+            [[ "$verbose" == "true" ]] && echo "  ✓ $label already runs ($u); not changed"
+            return 0
+        fi
+    done
+    for u in "${units[@]}"; do
+        systemctl enable "$u" &>/dev/null || true
+        systemctl start "$u" &>/dev/null || true
+        sleep 1  # Give service time to start
+        if systemctl is-active "$u" &>/dev/null; then
+            [[ "$verbose" == "true" ]] && echo "  ✓ $label started ($u)"
+            return 0
+        fi
+    done
+    if [[ ${#units[@]} -eq 0 ]]; then
+        [[ "$verbose" == "true" ]] && echo "  ❌ $label service not found"
+    else
+        [[ "$verbose" == "true" ]] && echo "  ❌ $label failed to start (${units[*]})"
+    fi
+    return 1
+}
+
+# Args: prometheus | node_exporter, label, verbose. Stops NFTBan's own unit; names every other one
+# and leaves it as it is. rc 1 = a unit of NFTBan still runs.
+_nftban_metrics_stop_unit() {
+    local kind="$1" label="$2" verbose="$3" u rc=0
+    local -a units=()
+    mapfile -t units < <(_nftban_metrics_units "$kind")
+    for u in "${units[@]}"; do
+        systemctl is-active "$u" &>/dev/null || systemctl is-enabled "$u" &>/dev/null || continue
+        if ! _nftban_metrics_unit_is_ours "$kind" "$u"; then
+            [[ "$verbose" == "true" ]] && echo "  $label ($u): left as it is. NFTBan did not install this service, or cannot tell; another application can use it. To stop it yourself: systemctl disable --now $u"
+            continue
+        fi
+        systemctl stop "$u" &>/dev/null || true
+        systemctl disable "$u" &>/dev/null || true
+        if systemctl is-active "$u" &>/dev/null; then
+            echo "  ❌ $label ($u) was not stopped" >&2
+            rc=1
+        else
+            [[ "$verbose" == "true" ]] && echo "  ✓ $label stopped ($u, installed by NFTBan)"
+        fi
+    done
+    return "$rc"
+}
+
+# The textfile directory: created for the exporter user when it is absent. An existing one keeps its
+# owner and mode: it can belong to another application.
+_nftban_metrics_textfile_dir() {
+    local d="${NFTBAN_PROMETHEUS_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}"
+    [[ -d "$d" ]] && return 0
+    install -d -o nftban -g nftban -m 0755 "$d" 2>/dev/null || mkdir -p "$d"
+}
+
+# ==============================================================================
 # Shared: Start Prometheus Stack (used by both gui and metrics commands)
 # ==============================================================================
 nftban_metrics_start_stack() {
@@ -41,63 +189,9 @@ nftban_metrics_start_stack() {
 
     local verbose="${1:-true}"  # Show output by default
 
-    # Create textfile collector directory with correct ownership (no -R needed)
-    install -d -o nftban -g nftban -m 0755 /var/lib/node_exporter/textfile_collector 2>/dev/null || \
-        mkdir -p /var/lib/node_exporter/textfile_collector || return 1
-    chown nftban:nftban /var/lib/node_exporter/textfile_collector 2>/dev/null || true
-
-    # Start Node Exporter (get service name from distro config, fallback to common names)
-    local node_exporter_started=false
-    local node_exporter_service=""
-
-    # First try distro config
-    node_exporter_service=$(nftban_distro_get_service node_exporter 2>/dev/null || echo "")
-
-    # Build list of services to try (distro config first, then common fallbacks)
-    local services_to_try=()
-    [[ -n "$node_exporter_service" ]] && services_to_try+=("$node_exporter_service")
-    services_to_try+=("prometheus-node-exporter" "node_exporter" "node-exporter")
-
-    for svc in "${services_to_try[@]}"; do
-        # Check if service exists (avoid pipefail issues with grep)
-        if systemctl list-unit-files "${svc}.service" &>/dev/null; then
-            node_exporter_service="$svc"
-            systemctl enable "$svc" &>/dev/null || true
-            systemctl restart "$svc" &>/dev/null || true
-            sleep 1  # Give service time to start
-            if systemctl is-active "$svc" &>/dev/null; then
-                node_exporter_started=true
-                break
-            fi
-        fi
-    done
-
-    if [[ "$node_exporter_started" == "true" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-    else
-        [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
-        return 1
-    fi
-
-    # Start Prometheus (get service name from distro config)
-    local prometheus_service
-    prometheus_service=$(nftban_distro_get_service prometheus 2>/dev/null || echo "prometheus")
-
-    # Check if service exists (avoid pipefail issues with grep)
-    if systemctl list-unit-files "${prometheus_service}.service" &>/dev/null; then
-        systemctl enable "$prometheus_service" &>/dev/null || true
-        systemctl restart "$prometheus_service" &>/dev/null || true
-        sleep 1  # Give service time to start
-        if systemctl is-active "$prometheus_service" &>/dev/null; then
-            [[ "$verbose" == "true" ]] && echo "  ✓ Prometheus running ($prometheus_service)"
-        else
-            [[ "$verbose" == "true" ]] && echo "  ❌ Prometheus failed to start"
-            return 1
-        fi
-    else
-        [[ "$verbose" == "true" ]] && echo "  ❌ Prometheus service not found"
-        return 1
-    fi
+    _nftban_metrics_textfile_dir || return 1
+    _nftban_metrics_start_unit node_exporter "Node Exporter" "$verbose" || return 1
+    _nftban_metrics_start_unit prometheus "Prometheus" "$verbose" || return 1
 
     # Start NFTBan metrics exporter timer
     local metrics_timer="${NFTBAN_TIMER_METRICS_EXPORTER:-nftban-unified-exporter.timer}"
@@ -125,40 +219,20 @@ nftban_metrics_start_stack() {
 # Shared: Stop Prometheus Stack
 # ==============================================================================
 nftban_metrics_stop_stack() {
-    # Stop Node Exporter, Prometheus, and NFTBan metrics exporter
-    # Returns: 0 on success
+    # Stop Prometheus and Node Exporter when NFTBan installed them
+    # Returns: 0 on success, 1 when a service of NFTBan still runs
 
     local verbose="${1:-true}"  # Show output by default
+    local rc=0
 
-    # Stop NFTBan metrics exporter
-    local metrics_timer="${NFTBAN_TIMER_METRICS_EXPORTER:-nftban-unified-exporter.timer}"
-    local metrics_svc="${NFTBAN_SERVICE_METRICS_EXPORTER:-nftban-unified-exporter.service}"
-    if systemctl list-unit-files 2>/dev/null | grep -q "$metrics_timer"; then
-        systemctl stop "$metrics_timer" &>/dev/null || true
-        systemctl stop "$metrics_svc" &>/dev/null || true
-        systemctl disable "$metrics_timer" &>/dev/null || true
-        [[ "$verbose" == "true" ]] && echo "  ✓ NFTBan metrics exporter stopped"
-    fi
+    # v1.242: the exporter timer stays. Every installation enables it (health expects it), and it also
+    # serves Zabbix, the connectors and the metrics cache; NFTBAN_EXPORT_PROMETHEUS=false is what ends
+    # the Prometheus file. (The old stop here worked only by chance: 'list | grep -q' under pipefail.)
+    [[ "$verbose" == "true" ]] && echo "  NFTBan exporter timer: left running; it also serves Zabbix, the connectors and the metrics cache"
 
-    # Stop Prometheus
-    local prometheus_service
-    prometheus_service=$(nftban_distro_get_service prometheus 2>/dev/null || echo "prometheus")
-    if systemctl list-unit-files "${prometheus_service}.service"; then
-        systemctl stop "$prometheus_service" &>/dev/null || true
-        systemctl disable "$prometheus_service" &>/dev/null || true
-        [[ "$verbose" == "true" ]] && echo "  ✓ Prometheus stopped"
-    fi
-
-    # Stop Node Exporter
-    local node_exporter_service
-    node_exporter_service=$(nftban_distro_get_service node_exporter 2>/dev/null || echo "prometheus-node-exporter")
-    if systemctl list-unit-files "${node_exporter_service}.service"; then
-        systemctl stop "$node_exporter_service" &>/dev/null || true
-        systemctl disable "$node_exporter_service" &>/dev/null || true
-        [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter stopped"
-    fi
-
-    return 0
+    _nftban_metrics_stop_unit prometheus "Prometheus" "$verbose" || rc=1
+    _nftban_metrics_stop_unit node_exporter "Node Exporter" "$verbose" || rc=1
+    return "$rc"
 }
 
 # ==============================================================================
@@ -194,17 +268,8 @@ nftban_metrics_check_deps() {
 
     NFTBAN_METRICS_MISSING=()
 
-    # Check Prometheus
-    if ! command -v prometheus &>/dev/null; then
-        NFTBAN_METRICS_MISSING+=("prometheus")
-    fi
-
-    # Check Node Exporter
-    local node_exporter_service
-    node_exporter_service=$(nftban_distro_get_service node_exporter 2>/dev/null || echo "prometheus-node-exporter")
-    if ! systemctl list-unit-files "${node_exporter_service}.service"; then
-        NFTBAN_METRICS_MISSING+=("node-exporter")
-    fi
+    [[ -n "$(_nftban_metrics_units prometheus)" ]] || NFTBAN_METRICS_MISSING+=("prometheus")
+    [[ -n "$(_nftban_metrics_units node_exporter)" ]] || NFTBAN_METRICS_MISSING+=("node-exporter")
 
     if [[ ${#NFTBAN_METRICS_MISSING[@]} -gt 0 ]]; then
         return 1  # Missing packages
@@ -234,7 +299,7 @@ nftban_metrics_install_deps() {
         debian|ubuntu)
             # Debian/Ubuntu have Prometheus in repos
             apt-get update -qq &>/dev/null || true
-            if apt-get install -y prometheus prometheus-node-exporter &>/dev/null; then
+            if apt-get install -y --no-upgrade prometheus prometheus-node-exporter &>/dev/null; then
                 [[ "$verbose" == "true" ]] && echo "  ✓ Dependencies installed from APT repositories"
                 return 0
             else
@@ -293,6 +358,10 @@ nftban_metrics_install_from_binaries() {
     # Latest stable versions (update periodically)
     local prom_ver="2.54.1"
     local node_ver="1.8.2"
+    # v1.242: install only what is missing; a Prometheus or Node Exporter that is there is not replaced.
+    local need_prom=true need_node=true
+    [[ -z "$(_nftban_metrics_units prometheus)" ]] || need_prom=false
+    [[ -z "$(_nftban_metrics_units node_exporter)" ]] || need_node=false
     # R17: Use mktemp for secure temp dirs (v1.19.12)
     local tmp_dir
     tmp_dir=$(nftban_mktemp_dir nftban-metrics-install)
@@ -322,16 +391,16 @@ nftban_metrics_install_from_binaries() {
     cd "$tmp_dir" || return 1
 
     # Download Prometheus
-    [[ "$verbose" == "true" ]] && echo "  ⬇️  Downloading Prometheus..."
-    if ! "${fetch[@]}" "https://github.com/prometheus/prometheus/releases/download/v${prom_ver}/prometheus-${prom_ver}.linux-amd64.tar.gz"; then
+    [[ "$verbose" == "true" && "$need_prom" == "true" ]] && echo "  ⬇️  Downloading Prometheus..."
+    if [[ "$need_prom" == "true" ]] && ! "${fetch[@]}" "https://github.com/prometheus/prometheus/releases/download/v${prom_ver}/prometheus-${prom_ver}.linux-amd64.tar.gz"; then
         [[ "$verbose" == "true" ]] && echo "  ❌ Failed to download Prometheus"
         rm -rf "$tmp_dir"
         return 1
     fi
 
     # Download Node Exporter
-    [[ "$verbose" == "true" ]] && echo "  ⬇️  Downloading Node Exporter..."
-    if ! "${fetch[@]}" "https://github.com/prometheus/node_exporter/releases/download/v${node_ver}/node_exporter-${node_ver}.linux-amd64.tar.gz"; then
+    [[ "$verbose" == "true" && "$need_node" == "true" ]] && echo "  ⬇️  Downloading Node Exporter..."
+    if [[ "$need_node" == "true" ]] && ! "${fetch[@]}" "https://github.com/prometheus/node_exporter/releases/download/v${node_ver}/node_exporter-${node_ver}.linux-amd64.tar.gz"; then
         [[ "$verbose" == "true" ]] && echo "  ❌ Failed to download Node Exporter"
         rm -rf "$tmp_dir"
         return 1
@@ -341,7 +410,8 @@ nftban_metrics_install_from_binaries() {
     [[ "$verbose" == "true" ]] && echo "  📦 Extracting archives..."
     # The directory is in /run (memory): left behind after a failed unpack it filled /run, and the
     # next firewall render failed for lack of space.
-    if ! tar xzf "prometheus-${prom_ver}.linux-amd64.tar.gz" || ! tar xzf "node_exporter-${node_ver}.linux-amd64.tar.gz"; then
+    if { [[ "$need_prom" == "true" ]] && ! tar xzf "prometheus-${prom_ver}.linux-amd64.tar.gz"; } \
+        || { [[ "$need_node" == "true" ]] && ! tar xzf "node_exporter-${node_ver}.linux-amd64.tar.gz"; }; then
         echo "  ❌ Could not unpack the archives in $tmp_dir (free space: $(df -hP "$tmp_dir" 2>/dev/null | awk 'NR==2{print $4}'))" >&2
         cd / || true
         rm -rf "$tmp_dir"
@@ -350,26 +420,27 @@ nftban_metrics_install_from_binaries() {
 
     # Install Prometheus binaries
     [[ "$verbose" == "true" ]] && echo "  📂 Installing binaries..."
-    install -m 0755 "prometheus-${prom_ver}.linux-amd64/prometheus" /usr/local/bin/prometheus
-    install -m 0755 "prometheus-${prom_ver}.linux-amd64/promtool" /usr/local/bin/promtool
-    install -m 0755 "node_exporter-${node_ver}.linux-amd64/node_exporter" /usr/local/bin/node_exporter
+    if [[ "$need_prom" == "true" ]]; then
+        install -m 0755 "prometheus-${prom_ver}.linux-amd64/prometheus" /usr/local/bin/prometheus
+        install -m 0755 "prometheus-${prom_ver}.linux-amd64/promtool" /usr/local/bin/promtool
 
-    # Create Prometheus user if doesn't exist
-    if ! id prometheus &>/dev/null; then
-        useradd --system --no-create-home --shell /usr/sbin/nologin prometheus 2>/dev/null || true
+        # Create Prometheus user if doesn't exist
+        if ! id prometheus &>/dev/null; then
+            useradd --system --no-create-home --shell /usr/sbin/nologin prometheus 2>/dev/null || true
+        fi
+
+        # Create directories with correct ownership (no -R needed for fresh dirs)
+        install -d -o prometheus -g prometheus -m 0755 /etc/prometheus 2>/dev/null || mkdir -p /etc/prometheus
+        install -d -o prometheus -g prometheus -m 0755 /var/lib/prometheus 2>/dev/null || mkdir -p /var/lib/prometheus
+        chown prometheus:prometheus /etc/prometheus /var/lib/prometheus 2>/dev/null || true
     fi
-
-    # Create directories with correct ownership (no -R needed for fresh dirs)
-    install -d -o prometheus -g prometheus -m 0755 /etc/prometheus 2>/dev/null || mkdir -p /etc/prometheus
-    install -d -o prometheus -g prometheus -m 0755 /var/lib/prometheus 2>/dev/null || mkdir -p /var/lib/prometheus
-    install -d -o nftban -g nftban -m 0755 /var/lib/node_exporter/textfile_collector 2>/dev/null || \
-        mkdir -p /var/lib/node_exporter/textfile_collector || return 1
-
-    chown prometheus:prometheus /etc/prometheus /var/lib/prometheus 2>/dev/null || true
-    chown nftban:nftban /var/lib/node_exporter /var/lib/node_exporter/textfile_collector 2>/dev/null || true
+    if [[ "$need_node" == "true" ]]; then
+        install -m 0755 "node_exporter-${node_ver}.linux-amd64/node_exporter" /usr/local/bin/node_exporter
+    fi
+    _nftban_metrics_textfile_dir || return 1
 
     # Create minimal Prometheus config if doesn't exist
-    if [[ ! -f /etc/prometheus/prometheus.yml ]]; then
+    if [[ "$need_prom" == "true" && ! -f /etc/prometheus/prometheus.yml ]]; then
         cat > /etc/prometheus/prometheus.yml << 'PROMCONFIG'
 global:
   scrape_interval: 15s
@@ -422,57 +493,14 @@ nftban_metrics_create_systemd_services() {
 
     [[ "$verbose" == "true" ]] && echo "  ⚙️  Creating systemd services..."
 
-    # Prometheus service
-    cat > /etc/systemd/system/prometheus.service << 'PROMSERVICE'
-[Unit]
-Description=Prometheus Time Series Database
-Documentation=https://prometheus.io/docs/introduction/overview/
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=prometheus
-Group=prometheus
-ExecStart=/usr/local/bin/prometheus \
-  --config.file=/etc/prometheus/prometheus.yml \
-  --storage.tsdb.path=/var/lib/prometheus/ \
-  --web.console.templates=/etc/prometheus/consoles \
-  --web.console.libraries=/etc/prometheus/console_libraries \
-  --web.listen-address=0.0.0.0:9090
-
-Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-PROMSERVICE
-
-    # Node Exporter service (HLD: upstream name is node_exporter.service)
-    cat > /etc/systemd/system/node_exporter.service << 'NODESERVICE'
-[Unit]
-Description=Prometheus Node Exporter
-Documentation=https://github.com/prometheus/node_exporter
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=nftban
-Group=nftban
-ExecStart=/usr/local/bin/node_exporter \
-  --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
-
-Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-NODESERVICE
+    # Never over an existing unit: it can belong to another application.
+    if [[ -z "$(_nftban_metrics_units prometheus)" ]]; then
+        _nftban_metrics_unit_text prometheus > /etc/systemd/system/prometheus.service
+    fi
+    # HLD: the upstream name is node_exporter.service
+    if [[ -z "$(_nftban_metrics_units node_exporter)" ]]; then
+        _nftban_metrics_unit_text node_exporter > /etc/systemd/system/node_exporter.service
+    fi
 
     # Reload systemd
     systemctl daemon-reload
@@ -489,43 +517,8 @@ nftban_metrics_start_stack_victoriametrics() {
 
     local verbose="${1:-true}"  # Show output by default
 
-    # Create textfile collector directory with correct ownership (no -R needed)
-    install -d -o nftban -g nftban -m 0755 /var/lib/node_exporter/textfile_collector 2>/dev/null || \
-        mkdir -p /var/lib/node_exporter/textfile_collector || return 1
-    chown nftban:nftban /var/lib/node_exporter/textfile_collector 2>/dev/null || true
-
-    # Start Node Exporter (get service name from distro config, fallback to common names)
-    local node_exporter_started=false
-    local node_exporter_service=""
-
-    # First try distro config
-    node_exporter_service=$(nftban_distro_get_service node_exporter 2>/dev/null || echo "")
-
-    # Build list of services to try (distro config first, then common fallbacks)
-    local services_to_try=()
-    [[ -n "$node_exporter_service" ]] && services_to_try+=("$node_exporter_service")
-    services_to_try+=("prometheus-node-exporter" "node_exporter" "node-exporter")
-
-    for svc in "${services_to_try[@]}"; do
-        # Check if service exists (avoid pipefail issues with grep)
-        if systemctl list-unit-files "${svc}.service" &>/dev/null; then
-            node_exporter_service="$svc"
-            systemctl enable "$svc" &>/dev/null || true
-            systemctl restart "$svc" &>/dev/null || true
-            sleep 1  # Give service time to start
-            if systemctl is-active "$svc" &>/dev/null; then
-                node_exporter_started=true
-                break
-            fi
-        fi
-    done
-
-    if [[ "$node_exporter_started" == "true" ]]; then
-        [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter running ($node_exporter_service)"
-    else
-        [[ "$verbose" == "true" ]] && echo "  ❌ Node Exporter service not found"
-        return 1
-    fi
+    _nftban_metrics_textfile_dir || return 1
+    _nftban_metrics_start_unit node_exporter "Node Exporter" "$verbose" || return 1
 
     # Start VictoriaMetrics
     if systemctl list-unit-files "victoriametrics.service" &>/dev/null; then
@@ -590,14 +583,7 @@ nftban_metrics_stop_stack_victoriametrics() {
         [[ "$verbose" == "true" ]] && echo "  ✓ VictoriaMetrics stopped"
     fi
 
-    # Stop Node Exporter
-    local node_exporter_service
-    node_exporter_service=$(nftban_distro_get_service node_exporter 2>/dev/null || echo "prometheus-node-exporter")
-    if systemctl list-unit-files "${node_exporter_service}.service"; then
-        systemctl stop "$node_exporter_service" &>/dev/null || true
-        systemctl disable "$node_exporter_service" &>/dev/null || true
-        [[ "$verbose" == "true" ]] && echo "  ✓ Node Exporter stopped"
-    fi
+    _nftban_metrics_stop_unit node_exporter "Node Exporter" "$verbose" || return 1
 
     return 0
 }

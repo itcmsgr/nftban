@@ -359,12 +359,18 @@ jobs:
 
       # v1.241 IFS sweep (#1760 class) — the same strict mode sets IFS=$'\n\t' (no
       # space), so a space-separated value read into two names, or looped over
-      # unquoted, is never split. The selftest is blocking; the product scan runs in
-      # REPORT mode until the remaining sites are fixed, then IFS_SPLIT_MODE=blocking.
-      - name: Check IFS-sensitive splits under the CLI IFS (v1.241, selftest BLOCKING, scan REPORT)
+      # unquoted, is never split. v1.242 (IFS-GATE): every shipped site is fixed; the
+      # selftest and the product scan are both BLOCKING, with no list of exceptions.
+      - name: Check IFS-sensitive splits under the CLI IFS (v1.242, BLOCKING)
         run: |
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split-selftest
           ./scripts/ci/check-pipefail-epipe-shortcircuit.sh --ifs-split
+
+      # v1.242 (LOCALE-STATIC-CHECK): programs that systemd, a package manager or an
+      # administrator starts must set a fixed locale; no translated text, letter range or
+      # local time with a Z. BLOCKING against scripts/ci/data/locale-dependence-baseline.tsv.
+      - name: Check dependence on language, locale and timezone (v1.242, BLOCKING, counted baseline)
+        run: ./scripts/ci/check-locale-dependence.sh
 
       # v1.235 H1 BLOCKING — the other half of the pipefail story. `var=$(grep ...)`
       # under errexit aborts on grep's no-match exit 1 ("the key is not set"); in
@@ -674,13 +680,11 @@ jobs:
           fi
 
       # v1.241 FS-NOFOLLOW-001: by-name writes by root into a directory another account can
-      # change (fhs-spec fs_contract). REPORT mode: prints every finding and passes. It flips
-      # to BLOCKING (FS_NOFOLLOW_MODE=blocking) in the same change as the last writer
-      # conversion, so its first blocking run is green. rc=2 (an engine could not run, empty
-      # scan, degenerate spec parse) fails the job in either mode. Zero allowlist.
-      - name: Check FS-NOFOLLOW-001 writers (v1.241, REPORT)
-        env:
-          FS_NOFOLLOW_MODE: report
+      # change (fhs-spec fs_contract). v1.242 (D14-GATE): BLOCKING against the counted
+      # baseline scripts/ci/data/fs-nofollow-baseline.tsv, keyed by file and content. A new
+      # finding and a stale row both fail. rc=2 (an engine could not run, empty scan,
+      # degenerate spec parse) fails the job too.
+      - name: Check FS-NOFOLLOW-001 writers (v1.242, BLOCKING, counted baseline)
         run: |
           set +e
           output="$(./scripts/ci/check-artifact-class-authority.sh --fs-nofollow 2>&1)"

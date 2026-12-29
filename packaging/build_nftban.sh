@@ -454,6 +454,8 @@ BuildRequires:  make
 Requires:       nftables >= 0.9.0
 # v1.235 I2: uptime/free/ps/pgrep are called by the CLI (~40 sites); minimal images lack them.
 Requires:       procps-ng
+# v1.242: ip is called by the CLI and the scriptlets; minimal images lack it.
+Requires:       iproute
 Requires:       systemd
 Requires:       bash >= 4.0
 Requires:       bash-completion
@@ -1005,7 +1007,6 @@ if command -v iptables >/dev/null 2>&1 || command -v ip6tables >/dev/null 2>&1; 
         echo "[i] INFO: iptables-nft detected (advisory)"
         echo "    iptables-nft translates iptables rules into nftables and may"
         echo "    create conflicting tables (e.g. 'ip filter')."
-        echo "    Recommended: switch to iptables-legacy or remove iptables-nft"
     else
         echo "[i] INFO: iptables detected (co-exists with nftables)"
         echo "    iptables-legacy uses a separate kernel API from nftables."
@@ -1056,14 +1057,14 @@ nftban_fw_pkg_wording() {
     if [ "\$fw_active" -eq 1 ]; then
         echo "[!] WARNING: \$fw_name is installed and ACTIVE (conflicts with nftables)"
         echo "    NFTBan manages nftables directly. An active \$fw_name will conflict."
-        echo "    Recommended: \$fw_remove (or stop/disable \$fw_unit)"
+        echo "    NFTBan does not change \$fw_name. Please resolve the conflict manually."
         LEGACY_FOUND=1
     elif [ "\$fw_masked" -eq 1 ]; then
         echo "[i] INFO: \$fw_name is installed but masked — will not start; acceptable"
     elif [ "\$fw_enabled" -eq 1 ]; then
         echo "[!] WARNING: \$fw_name is installed and enabled but inactive"
         echo "    It will start on boot and may then conflict with NFTBan."
-        echo "    Recommended: disable \$fw_unit if unused"
+        echo "    NFTBan does not change \$fw_name. Please resolve the conflict manually."
     else
         echo "[i] INFO: \$fw_name is installed but inactive — no conflict now"
         echo "    Remove (\$fw_remove) or keep it disabled."
@@ -1113,52 +1114,19 @@ fi
 echo ""
 echo "Checking for conflicting firewall services..."
 
-CONFLICTS_FOUND=0
-
-# Check firewalld
-if systemctl is-active firewalld >/dev/null 2>&1; then
-    echo "[!] WARNING: firewalld is ACTIVE"
-    echo "    NFTBan manages nftables directly and may conflict with firewalld."
-    echo "    Recommended action:"
-    echo "      systemctl stop firewalld"
-    echo "      systemctl disable firewalld"
-    echo ""
-    CONFLICTS_FOUND=1
-fi
-
-# Check ufw
-if command -v ufw >/dev/null 2>&1; then
-    if LANGUAGE="" LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
-        echo "[!] WARNING: ufw is ACTIVE"
-        echo "    NFTBan manages nftables directly and may conflict with ufw."
-        echo "    Recommended action:"
-        echo "      ufw disable"
-        echo ""
-        CONFLICTS_FOUND=1
+# v1.242 (owner 2026-12-29): another firewall or Fail2ban never stops the package and is never changed.
+# The answer first: in a pipe its exit code is lost (1 = not checked, which is not "no conflict").
+if _nxf_found=\$(nftban_exclusive_firewall_conflicts); then _nxf_checked=1; else _nxf_checked=0; fi
+CONFLICTS=\$(printf '%s\n' "\$_nxf_found" | cut -d'|' -f1 | paste -sd ' ' -)
+if [ "\$_nxf_checked" -eq 0 ] || [ -n "\$CONFLICTS" ]; then
+    [ -z "\$CONFLICTS" ] || echo "[!] Also on this server: \$CONFLICTS"
+    [ "\$_nxf_checked" -eq 1 ] || echo "[!] WARNING: NOT CHECKED whether another firewall or Fail2ban runs: systemctl gives no answer (for example in a chroot)."
+    if [ "\$1" -eq 1 ] 2>/dev/null && [ ! -e /usr/lib/nftban/VERSION ]; then
+        echo "    NFTBan will be installed, but NOT ACTIVE. The steps follow at the end."
+    else
+        echo "    The update goes on and does not change this. Details: nftban health conflicts"
     fi
-fi
-
-# Check iptables services - differentiate iptables-nft (conflict) vs iptables-legacy (OK)
-for svc in iptables ip6tables; do
-    if systemctl is-active \$svc >/dev/null 2>&1; then
-        IPT_SVC_VERSION=\$(iptables --version 2>/dev/null || echo "")
-        if echo "\$IPT_SVC_VERSION" | grep -q "nf_tables"; then
-            echo "[!] WARNING: \$svc service is ACTIVE (iptables-nft backend)"
-            echo "    iptables-nft creates nftables tables that may conflict with NFTBan."
-            echo "    Recommended action:"
-            echo "      systemctl stop \$svc"
-            echo "      systemctl disable \$svc"
-            echo ""
-            CONFLICTS_FOUND=1
-        else
-            echo "[i] INFO: \$svc service is ACTIVE (iptables-legacy backend)"
-            echo "    iptables-legacy co-exists with nftables (separate kernel APIs)."
-            echo "    cPanel/WHM, CSF/LFD, and cPHulk may require this service."
-        fi
-    fi
-done
-
-if [ \$CONFLICTS_FOUND -eq 0 ]; then
+else
     echo "[✓] No conflicting firewall services detected"
 fi
 
@@ -1214,19 +1182,6 @@ if [ \$PREREQ_FAILED -eq 1 ]; then
     # Print root cause to stderr as well (survives RPM/DNF noise)
     [ -n "\$PREREQ_ERRORS" ] && echo "NFTBan: \$PREREQ_ERRORS" >&2
     exit 1
-fi
-
-if [ \$CONFLICTS_FOUND -eq 1 ]; then
-    echo "[!] WARNING: Firewall conflicts detected"
-    echo ""
-    echo "NFTBan can still be installed, but conflicts may cause issues."
-    echo "Recommended: Disable conflicting firewalls before continuing."
-    echo ""
-    echo "To proceed anyway, you can ignore this warning."
-    echo "To abort installation, press Ctrl+C now (waiting 10 seconds)..."
-    echo "════════════════════════════════════════════════════════════════════════════════"
-    echo ""
-    sleep 10
 fi
 
 echo "[✓] All critical prerequisites satisfied"
@@ -1335,46 +1290,38 @@ fi
 # v1.146 Phase-D: CVE-2025-NFTBAN-001 inet-filter classify-then-act
 # =============================================================================
 # Drift-checked twin of packaging/deb/postinst:_nftban_classify_inet_filter
-# (RPM previously had NO inet-filter guard at all). Empty/default distro
-# skeleton -> auto-remove (both modes; it would shadow nftban). Populated,
-# operator-owned table -> never delete: fresh install prints the runbook and
-# SKIPS activation via exit 0 (the rpm post scriptlet cannot cleanly abort; a non-zero exit
-# leaves a confusing scriptlet-failed-but-installed state); upgrade warns and
-# continues.
+# v1.242 (owner 2026-12-29): it deletes nothing; the installer decides about the table after its
+# check for other firewalls. Populated, operator-owned table: fresh install prints the
+# runbook, skips activation and fails this scriptlet, as the DEB postinst does (v1.242,
+# owner 2026-12-24); upgrade warns and continues; beside another firewall or Fail2ban a
+# fresh install goes on too, because NFTBan then stays inactive.
 _nftban_classify_inet_filter() {
     command -v nft >/dev/null 2>&1 || { echo NONE; return 0; }
     nft list table inet filter >/dev/null 2>&1 || { echo NONE; return 0; }
     _rules=\$(nft list table inet filter 2>/dev/null \
         | grep -vE '^[[:space:]]*(table|chain|type |policy|[}]|#)' \
         | grep -cE '[^[:space:]]' || true)
-    if [ "\${_rules:-0}" -eq 0 ]; then
-        # nftban:outside-boundary — a foreign table, never part of an NFTBan replacement.
-        nft delete table inet filter 2>/dev/null || true
-        echo REMOVED; return 0
-    fi
-    # Explicit opt-in NFTBAN_ALLOW_REMOVE_INET_FILTER=1 authorises a high-risk
-    # removal of a populated/operator-owned table (deterministic + logged; no
-    # interactive prompt — rpm installs run non-interactively).
-    if [ "\${NFTBAN_ALLOW_REMOVE_INET_FILTER:-0}" = "1" ]; then
-        # nftban:outside-boundary — a foreign table, never part of an NFTBan replacement.
-        nft delete table inet filter 2>/dev/null || true
-        echo REMOVED_OVERRIDE; return 0
-    fi
+    if [ "\${_rules:-0}" -eq 0 ]; then echo EMPTY; return 0; fi
+    # Explicit opt-in for a host that is KNOWN to carry a stale populated table. No
+    # interactive prompt: installs run non-interactively (apt/dnf -y, cloud-init, panels).
+    if [ "\${NFTBAN_ALLOW_REMOVE_INET_FILTER:-0}" = "1" ]; then echo OVERRIDE; return 0; fi
     echo POPULATED; return 0
 }
 _ifverdict=\$(_nftban_classify_inet_filter)
 case "\$_ifverdict" in
-    REMOVED)
-        echo "[NFTBan] Removed default accept-all inet filter skeleton due to CVE-2025-NFTBAN-001 guard." ;;
-    REMOVED_OVERRIDE)
-        echo "[NFTBan WARN] HIGH-RISK: removed a POPULATED operator-owned 'inet filter' table because NFTBAN_ALLOW_REMOVE_INET_FILTER=1 was set (explicit opt-in). Any rules it held are gone." >&2 ;;
+    OVERRIDE)
+        echo "[NFTBan WARN] HIGH-RISK: NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set: the installer removes the POPULATED 'inet filter' table with its rules, unless another firewall is found." >&2 ;;
     POPULATED)
         if [ "\$1" -ge 2 ] 2>/dev/null; then
             echo "[NFTBan WARN] Populated 'inet filter' table present - NOT removed (operator-owned)." >&2
             echo "[NFTBan WARN] It may shadow nftban blocking (CVE-2025-NFTBAN-001)." >&2
+        elif ! _ifothers=\$(. /usr/lib/nftban/lib/nftban_immutable_owned.sh && nftban_exclusive_firewall_conflicts); then
+            echo "[NFTBan WARN] Populated 'inet filter' table present - NOT changed. The check for other firewalls could not run. NFTBan stays inactive." >&2
+        elif [ -n "\$_ifothers" ]; then
+            echo "[NFTBan WARN] Populated 'inet filter' table present - NOT changed. NFTBan stays inactive." >&2
         else
             echo "[NFTBan ERROR] nftban installed but firewall activation was skipped because an operator-owned inet filter table exists. Remove or migrate the conflicting table, then run: nftban-installer --repair" >&2
-            exit 0
+            exit 1
         fi ;;
 esac
 
@@ -1646,7 +1593,7 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
     # Run the Go installer — it handles everything:
     #   - SSH port detection (4 sources)
     #   - Panel detection (8 panels)
-    #   - Conflict detection + takeover
+    #   - Conflict detection
     #   - Authority classification
     #   - FHS directory creation + permissions
     #   - nftables.conf rendering + validation
@@ -1718,9 +1665,14 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
     fi
     # --- end Item 2 --------------------------------------------------------------
 
-    if [ \$INSTALLER_EXIT -eq 0 ]; then
+    if [ \$INSTALLER_EXIT -eq 0 ] && ! grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
         echo "[NFTBan] ========================================"
         echo "[NFTBan]  NFTBan v\${NFTBAN_VERSION} — COMMITTED"
+        echo "[NFTBan] ========================================"
+    elif [ \$INSTALLER_EXIT -eq 0 ]; then
+        # v1.242 (owner 2026-12-29): beside another firewall or Fail2ban.
+        echo "[NFTBan] ========================================"
+        echo "[NFTBan]  NFTBan v\${NFTBAN_VERSION} — INSTALLED, NOT ACTIVE"
         echo "[NFTBan] ========================================"
     elif [ \$INSTALLER_EXIT -eq 1 ]; then
         echo "[NFTBan] ========================================"
@@ -1745,14 +1697,9 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         echo "[NFTBan] running firewall matches them."
         echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line printed above by the installer."
     elif [ \$INSTALLER_EXIT -eq 3 ]; then
-        # V126.2 UX hotfix: FAILED_AUTHORITY_ABORT block is now emitted by the Go
-        # installer (cmd/nftban-installer/main.go report() StateFailedAbort case)
-        # as the single source of truth. Postinst MUST NOT duplicate the message.
-        # Prior message advised "NFTBAN_TAKEOVER=1 nftban-installer --rpm --mode=\$INSTALL_MODE"
-        # which required operator to know \$INSTALL_MODE value and the --rpm flag.
-        # New canonical command is sudo-safe and unified across DEB/RPM:
-        #   sudo NFTBAN_TAKEOVER=1 /usr/lib/nftban/bin/nftban-installer --repair
-        # See AUDIT_190_LIFECYCLE/V126_2_INSTALL_ABORT_UX_HOTFIX_SCOPE.md (REV 4).
+        # FAILED_AUTHORITY_ABORT: the installer has printed the message; it is not repeated
+        # here. v1.242 (owner 2026-12-29): another firewall alone does not end here any more
+        # (exit 0, inactive), only when that could not be recorded.
         :
     else
         echo "[NFTBan] ========================================"
@@ -1771,30 +1718,29 @@ if [ -x "\$NFTBAN_INSTALLER" ]; then
         echo "[NFTBan] Recovery: follow the RECOVERY_CLASS line, if the installer printed one above."
     fi
 
-    # v1.235 (owner 2026-10-10, HANDLES:289 messaging only — the exit status is unchanged and
-    # stays an open GA requirement): when the installer did not activate the firewall, say so
-    # in words that cannot be read as success of the whole install.
+    # v1.235 (owner 2026-10-10): when the installer did not activate the firewall, say so in
+    # words that cannot be read as success of the whole install. v1.242 (owner 2026-12-24): this
+    # scriptlet then also fails, at its end.
     case "\$INSTALLER_EXIT" in
         0|1|14) ;;
         *)
             _nb_st=\$(sed -n 's/^INSTALL_STATE=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
             if [ "\$_nb_st" = "COMMITTED" ]; then
                 # v1.241: the record of an earlier install (see packaging/deb/postinst).
-                echo "[NFTBan] PACKAGE INSTALLED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] PACKAGE STEP FAILED — THIS INSTALL STEP DID NOT FINISH (installer exit \${INSTALLER_EXIT})."
                 echo "[NFTBan] INSTALL_STATE=COMMITTED is the record of an earlier install, not of this one. The firewall"
                 echo "[NFTBan] loaded before is not removed by this; check it: nftban status."
-                echo "[NFTBan] When no other installer is running: /usr/lib/nftban/bin/nftban-installer --repair"
             else
-                echo "[NFTBan] PACKAGE INSTALLED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
-                echo "[NFTBan] rpm reports the package files only. NFTBan has no firewall authority on this host:"
-                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery above is run."
+                echo "[NFTBan] PACKAGE STEP FAILED — FIREWALL NOT ACTIVATED (INSTALL_STATE=\${_nb_st:-unknown}, installer exit \${INSTALLER_EXIT})."
+                echo "[NFTBan] The files are installed, but NFTBan has no firewall authority on this host:"
+                echo "[NFTBan] its daemon, timers and repairs change nothing until the recovery is run."
             fi
             ;;
     esac
 
     # v1.235 K2/K2-c (owner 2026-10-08): the installer refused because the master switch became
     # INVALID or unreadable after the pre-install check. The banner and the state file do not replace the exit
-    # status: THIS scriptlet fails (only for this state). rpm keeps the package installed and
+    # status: THIS scriptlet fails, here and not at its end: the later steps must not touch this host. rpm keeps the package installed and
     # reports the scriptlet failure; nothing is rolled back, nothing switch-dependent changed.
     if [ "\$INSTALLER_EXIT" -eq 2 ] && grep -qx 'INSTALL_STATE=FAILED_CONFIG_INVALID' /var/lib/nftban/state/install_state 2>/dev/null; then
         echo "[NFTBan] ERROR: NFTBan master switch NFTBAN_ENABLED is not usable (see the Reason above): this %%post FAILS." >&2
@@ -1882,6 +1828,7 @@ else
     echo "[NFTBan ERROR] Installer binary not found: \$NFTBAN_INSTALLER"
     echo "[NFTBan ERROR] Package may be corrupt. Try reinstalling."
     echo "[NFTBan] Files have been installed but firewall is NOT active."
+    INSTALLER_EXIT=127
     # --- v1.228.0 Item 2: no-installer path --------------------------------------
     # The boundary must answer on EVERY path. Left silent, a missing or
     # non-executable installer produces a transaction dnf reports as Complete!
@@ -2009,8 +1956,35 @@ if [ -r /usr/lib/nftban/lib/displaced_config.sh ]; then
     unset _nftban_dsp_out _nftban_dsp_line
 fi
 
-# Ensure the post scriptlet exits 0 (RPM treats non-zero as scriptlet failure)
-exit 0
+# v1.242 (PACKAGE_TRANSACTION_SUCCEEDS_WHILE_INSTALLER_TERMINAL_FAILURE, owner 2026-12-24): the
+# package reports the failure of its installer (twin of packaging/deb/postinst). 0 COMMITTED,
+# 1 DEGRADED and 14 APPLIED_UNVERIFIED are results of a finished installer run; every other
+# result (127 = no installer binary) ends this scriptlet with 1, after all steps above ran as
+# before. rpm then reports the scriptlet failure and keeps the package installed; rpm and dnf can
+# still return 0 themselves, so the printed text and the NFTBAN_PACKAGE_* lines carry the result.
+case "\$INSTALLER_EXIT" in
+    0|1|14)
+        # v1.242 (owner 2026-12-29): the last word of an installation beside another firewall.
+        if grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
+            echo "[NFTBan WARN] NFTBan is installed, but NOT ACTIVE. What to do: nftban health conflicts"
+        fi
+        exit 0 ;;
+esac
+_pr_class=\$(sed -n 's/^RECOVERY_CLASS=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
+echo "[NFTBan ERROR] PACKAGE STEP FAILED: the NFTBan installer ended with exit \$INSTALLER_EXIT."
+if [ "\$INSTALLER_EXIT" -eq 127 ]; then
+    echo "[NFTBan ERROR] To recover, install the package again: dnf reinstall <the nftban .rpm file>"
+elif [ "\$INSTALLER_EXIT" -eq 75 ]; then
+    echo "[NFTBan ERROR] To recover, wait until no other NFTBan installer is running, then:"
+    echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
+elif [ "\$_pr_class" = "REPAIR" ]; then
+    echo "[NFTBan ERROR] To recover, remove the cause named above, then:"
+    echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
+else
+    echo "[NFTBan ERROR] To recover, remove the cause named above, then install the package again:"
+    echo "[NFTBan ERROR]   dnf reinstall <the nftban .rpm file>"
+fi
+exit 1
 
 %preun
 # Remove NFTBan-owned immutable flags before a COMPLETE uninstall only.
@@ -2323,9 +2297,6 @@ if [ \$1 -eq 0 ]; then
     # Defined at the top of this scriptlet; reports NOT_OBSERVED instead of
     # failing the erase. Not gated on nft (it may be gone by now).
     _nftban_uninstall_synproxy_raw
-
-    # Reload nftables.service so it picks up config without our includes
-    systemctl reload nftables.service 2>/dev/null || true
 
     # STEP 5: Remove auxiliary config files
     rm -f /etc/tmpfiles.d/nftban.conf 2>/dev/null || true
@@ -2683,7 +2654,7 @@ Section: net
 Priority: optional
 Architecture: amd64
 Pre-Depends: nftables (>= 0.9.0)
-Depends: nftables (>= 0.9.0), systemd, bash (>= 4.0), bash-completion, jq, curl, tar, gzip, bc, gawk, socat, acl, logrotate, procps, polkitd | policykit-1
+Depends: nftables (>= 0.9.0), systemd, bash (>= 4.0), bash-completion, jq, curl, tar, gzip, bc, gawk, socat, acl, logrotate, procps, iproute2, polkitd | policykit-1
 Recommends: dnsutils, mailutils, netmask, whiptail, conntrack
 Maintainer: NFTBan Team <noreply@nftban.com>
 Description: Open-source Linux IPS and nftables firewall manager

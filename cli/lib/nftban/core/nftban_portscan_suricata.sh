@@ -24,6 +24,8 @@
 # =============================================================================
 
 set -Eeuo pipefail
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_log_line nftban_log_append nftban_log_tee nftban_make_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../lib/log_append.sh" || true
 
 # Prevent double sourcing
 [[ -n "${_NFTBAN_PORTSCAN_SURICATA_LOADED:-}" ]] && return 0
@@ -100,7 +102,7 @@ _nftban_portscan_suricata_log() {
     local message="$2"
     local log_file="${PORTSCAN_SURICATA_LOG_FILE:-${NFTBAN_LOG_DIR:-/var/log/nftban}/portscan-suricata.log}"
 
-    mkdir -p "$(dirname "$log_file")" 2>/dev/null || return 1
+    nftban_make_dir "$(dirname "$log_file")" || true
 
     # Use library timestamp if available, fallback to date
     local timestamp
@@ -110,7 +112,7 @@ _nftban_portscan_suricata_log() {
         timestamp="[$(date '+%Y-%m-%d %H:%M:%S')]"
     fi
 
-    echo "${timestamp} [SURICATA] [$level] $message" >> "$log_file"
+    nftban_log_line "$log_file" "${timestamp} [SURICATA] [$level] $message" || true
 }
 
 # =============================================================================
@@ -348,6 +350,8 @@ nftban_portscan_suricata_load_state() {
 
     [[ -f "$state_file" ]] || return 0
 
+    # v1.242: a record is used only when its address is an address and its value has the written form.
+    local type key data bad=0
     while IFS='|' read -r type key data; do
         [[ "$type" =~ ^# ]] && continue
         [[ -z "$type" ]] && continue
@@ -359,14 +363,19 @@ nftban_portscan_suricata_load_state() {
             EVE_OFFSET)
                 [[ "$data" =~ ^[0-9]+$ ]] && _PORTSCAN_SURICATA_EVE_OFFSET="$data"
                 ;;
-            SCORE)
-                _PORTSCAN_SURICATA_IP_SCORES["$key"]="$data"
+            SCORE)        # as bc writes it: 1.0, .7500, 0
+                if nftban_addr_ok "$key" && [[ "$data" =~ ^([0123456789]{1,9}([.][0123456789]{0,20})?|[.][0123456789]{1,20})$ ]]; then
+                    _PORTSCAN_SURICATA_IP_SCORES["$key"]="$data"
+                else bad=$((bad + 1)); fi
                 ;;
-            BLOCKED)
-                _PORTSCAN_SURICATA_IP_BLOCKED["$key"]="$data"
+            BLOCKED)      # the time of the ban
+                if nftban_addr_ok "$key" && [[ "$data" =~ ^[0123456789]{1,12}(:[0123456789]{1,12})?$ ]]; then
+                    _PORTSCAN_SURICATA_IP_BLOCKED["$key"]="$data"
+                else bad=$((bad + 1)); fi
                 ;;
         esac
     done < "$state_file"
+    (( bad == 0 )) || _nftban_portscan_suricata_log "WARN" "PORTSCAN_STATE_RECORDS_DROPPED records=${bad} file=${state_file}: not in the form this module writes" || true
 
     return 0
 }
@@ -446,7 +455,7 @@ nftban_portscan_suricata_read_eve() {
     complete=$(( len - partial ))
     (( complete > 0 )) || return 0
 
-    local count=0 rec start line end rc handled_end=0 stop_at=-1
+    local count=0 rec start line end rc handled_end=0 stop_at=-1 no_addr=0
     while IFS= read -r rec; do
         start=${rec%%:*}; line=${rec#*:}
         end=$(( start + ${#line} + 1 ))
@@ -459,6 +468,7 @@ nftban_portscan_suricata_read_eve() {
             echo "nftban: WARN portscan-suricata: a ban for an EVE alert failed; it is retried next cycle (see portscan-suricata.log)" >&2
             break
         fi
+        (( rc != 3 )) || no_addr=$((no_addr + 1))
         handled_end=$end
         count=$((count + 1))
         (( count >= batch_size )) && break
@@ -466,6 +476,7 @@ nftban_portscan_suricata_read_eve() {
              grep -ab -E '"event_type"\s*:\s*"alert"' | \
              grep -iE "$sig_patterns")
 
+    (( no_addr == 0 )) || _nftban_portscan_suricata_log "WARN" "PORTSCAN_ALERTS_DROPPED alerts=${no_addr}: the source is not a plain address" || true
     if (( stop_at >= 0 )); then
         _PORTSCAN_SURICATA_EVE_OFFSET=$(( off + stop_at ))
     elif (( count >= batch_size )); then
@@ -541,6 +552,10 @@ nftban_portscan_suricata_record_alert() {
     local severity="$2"
     local signature="$3"
     local category="$4"
+
+    # v1.242: the address becomes the key of the tracking tables. Anything else is not an alert to act on
+    # (3: the reader counts it and reports once).
+    nftban_addr_ok "$src_ip" || return 3
 
     local current_time
     # Use library function if available, fallback to date
@@ -881,7 +896,10 @@ nftban_portscan_suricata_send_alert() {
 
     # Webhook notification
     if [[ "${PORTSCAN_NOTIFY_WEBHOOK:-false}" == "true" && -n "${PORTSCAN_NOTIFY_WEBHOOK_URL:-}" ]]; then
-        curl -s -X POST "${PORTSCAN_NOTIFY_WEBHOOK_URL}" \
+        # The webhook URL can hold a secret: curl reads it on a pipe, not as an argument.
+        declare -F nftban_curl_opt >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_secret.sh" || return 0
+        curl -s -X POST -K <(nftban_curl_opt url "${PORTSCAN_NOTIFY_WEBHOOK_URL}") \
             -H "Content-Type: application/json" \
             -d "{\"type\":\"portscan\",\"mode\":\"suricata\",\"ip\":\"${ip}\",\"level\":\"${level}\",\"score\":${score},\"alerts\":${alert_count}}" \
             2>/dev/null || true
@@ -948,11 +966,11 @@ nftban_portscan_suricata_cleanup() {
         if [[ $age -gt $alert_window ]]; then
             # Check if blocked, keep those for longer
             if [[ -z "${_PORTSCAN_SURICATA_IP_BLOCKED[$ip]:-}" ]]; then
-                unset "_PORTSCAN_SURICATA_IP_SCORES[$ip]"
-                unset "_PORTSCAN_SURICATA_IP_ALERTS[$ip]"
-                unset "_PORTSCAN_SURICATA_IP_FIRST_SEEN[$ip]"
-                unset "_PORTSCAN_SURICATA_IP_LAST_SEEN[$ip]"
-                unset "_PORTSCAN_SURICATA_IP_SCAN_TYPES[$ip]"
+                unset '_PORTSCAN_SURICATA_IP_SCORES[$ip]'
+                unset '_PORTSCAN_SURICATA_IP_ALERTS[$ip]'
+                unset '_PORTSCAN_SURICATA_IP_FIRST_SEEN[$ip]'
+                unset '_PORTSCAN_SURICATA_IP_LAST_SEEN[$ip]'
+                unset '_PORTSCAN_SURICATA_IP_SCAN_TYPES[$ip]'
             fi
         fi
     done
@@ -967,11 +985,11 @@ nftban_portscan_suricata_cleanup() {
             [[ $removed -ge $count_to_remove ]] && break
             [[ -n "${_PORTSCAN_SURICATA_IP_BLOCKED[$ip]:-}" ]] && continue
 
-            unset "_PORTSCAN_SURICATA_IP_SCORES[$ip]"
-            unset "_PORTSCAN_SURICATA_IP_ALERTS[$ip]"
-            unset "_PORTSCAN_SURICATA_IP_FIRST_SEEN[$ip]"
-            unset "_PORTSCAN_SURICATA_IP_LAST_SEEN[$ip]"
-            unset "_PORTSCAN_SURICATA_IP_SCAN_TYPES[$ip]"
+            unset '_PORTSCAN_SURICATA_IP_SCORES[$ip]'
+            unset '_PORTSCAN_SURICATA_IP_ALERTS[$ip]'
+            unset '_PORTSCAN_SURICATA_IP_FIRST_SEEN[$ip]'
+            unset '_PORTSCAN_SURICATA_IP_LAST_SEEN[$ip]'
+            unset '_PORTSCAN_SURICATA_IP_SCAN_TYPES[$ip]'
 
             # v1.19.20 FIX
             ((removed++)) || true

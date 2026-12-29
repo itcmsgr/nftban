@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-06"
-# meta:description="Owner 2026-12-06 (srv4 status block: 'I understand nothing from this'). Sources the REAL cli/lib/nftban/cli/cmd_status.sh in a sandbox (fixture config, BotScan run-state, install_state, /proc/uptime fixture via NFTBAN_STATUS_PROC_UPTIME, systemctl stub) and renders the SYSTEM, FIREWALL and PROTECTION sections. Owner acceptance arm A: uptime 4 min, last recorded BotScan scan 12m52s ago (before boot), action=alert, health DEGRADED_BACKLOG_GROWING -> Firewall PROTECTED in words, BotScan 'ON · Alerts only · Timer active', 'Current boot ... Awaiting first recorded scan', 'Before reboot', coverage Partial, the health token printed once, no enforcement/UNPROVEN wording and no Bans row next to alert mode, no unlabelled counters. Arms B (scan after boot, full coverage 31 of 31), C (action=ban, durable ban evidence -> Bans recorded Yes), C2 (action=ban, no evidence -> None recorded, not a fault), D (disabled -> OFF), E (BotGuard OFF in words), F (Local ban set, admin and module bans), G (Last install/upgrade 'Completed successfully' at minute precision UTC; Installed version CONSISTENT in words). FAILS on origin/main before v1.240 (old labels), PASSES on the fix. Sandbox only; no traffic, no firewall change."
+# meta:description="Owner 2026-12-06 (srv4 status block: 'I understand nothing from this'). Sources the REAL cli/lib/nftban/cli/cmd_status.sh in a sandbox (fixture config, BotScan run-state, install_state, /proc/uptime fixture via NFTBAN_STATUS_PROC_UPTIME, systemctl stub) and renders the SYSTEM, FIREWALL and PROTECTION sections. Owner acceptance arm A: uptime 4 min, last recorded BotScan scan 12m52s ago (before boot), action=alert, health DEGRADED_BACKLOG_GROWING -> Firewall PROTECTED in words, BotScan 'ON · Alerts only · Timer active', 'Current boot ... Awaiting first recorded scan', 'Before reboot', coverage Partial, the health token printed once, no enforcement/UNPROVEN wording and no Bans row next to alert mode, no unlabelled counters. Arms B (scan after boot, full coverage 31 of 31), C (action=ban, durable ban evidence -> Bans recorded Yes), C2 (action=ban, no evidence file -> UNKNOWN since v1.242, an empty file -> None recorded, not a fault), D (disabled -> OFF), E (BotGuard OFF in words), F (Local ban set, admin and module bans), G (Last install/upgrade 'Completed successfully' at minute precision UTC; Installed version CONSISTENT in words). FAILS on origin/main before v1.240 (old labels), PASSES on the fix. Sandbox only; no traffic, no firewall change."
 # meta:input="cli/lib/nftban/cli/cmd_status.sh (repo, read-only); temp dirs"
 # meta:output="Pass/fail assertions; exit 0 on all-pass, 1 on any failure, 2 NOT_EXECUTED"
 # meta:depends="bash,mktemp,grep,sed,jq,timeout"
@@ -95,7 +95,7 @@ has "$(row "$out" Action)" "Alerts only — BotScan records detections and is no
 has "$(row "$out" 'Current boot')" "Awaiting first recorded scan" && ok "A first result of this boot is pending" || no "A Current boot row" "$(row "$out" 'Current boot')"
 lr=$(sed -n '/^    Last recorded scan/p' <<<"$out")
 has "$lr" "Before reboot · 12m 5" && has "$lr" "duration 34s" && ok "A last recorded scan: before reboot, 12m5Xs ago, duration 34s" || no "A last recorded scan" "$lr"
-has "$(row "$out" 'Scan coverage')" "Partial — some log sources were not scanned in that run" && ok "A coverage: Partial" || no "A coverage" "$(row "$out" 'Scan coverage')"
+has "$(row "$out" 'Scan coverage')" "Partial — log lines were left unread [DEGRADED_BACKLOG_GROWING]" && ok "A coverage: Partial, with the cause (v1.242)" || no "A coverage" "$(row "$out" 'Scan coverage')"
 n=$(grep -o 'DEGRADED_BACKLOG_GROWING' <<<"$out" | wc -l)
 [[ "$n" -eq 1 ]] && ok "A the health token appears once" || no "A health token count" "$n"
 bs=$(sed -n '/^  BotScan\.\.\./,/^    Details\.\.\./p' <<<"$out")
@@ -119,6 +119,9 @@ has "$(row "$out" 'Bans recorded')" "Yes — BotScan bans are on record" && ok "
 
 echo "=== C2: action=ban, no ban recorded ==="
 sb=$(fixture C2 true ban OK_SCANNED_NO_BOTS 120 86400 5 0 no); out=$(render "$sb" active)
+# v1.242 STATUS-BANS-RECORDED: no record file is UNKNOWN (this arm wanted "None recorded"); an empty one is None.
+has "$(row "$out" 'Bans recorded')" "UNKNOWN — there is no ban record yet" && ok "C2 no record file = UNKNOWN" || no "C2 bans row, no file" "$(row "$out" 'Bans recorded')"
+: > "$sb/data/state/botscan_ban_evidence.jsonl"; out=$(render "$sb" active)
 has "$(row "$out" 'Bans recorded')" "None recorded — normal when no attack has needed a ban" && ok "C2 no ban = not a fault" || no "C2 bans row" "$(row "$out" 'Bans recorded')"
 
 echo "=== D: BotScan disabled ==="

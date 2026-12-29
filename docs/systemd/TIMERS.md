@@ -52,7 +52,7 @@ These are installed but disabled by default. Enable manually if needed.
 | `nftban-snapshot.timer` | Hourly | State snapshots for rollback/forensics | Low overhead, useful for supportability |
 | `nftban-rbl-check.timer` | Every 12h | RBL/DNSBL reputation verification | Makes external DNS lookups |
 | `nftban-update-check.timer` | Daily 03:30 | Update availability check (read-only) | Opt-in as of v1.241 (off on a fresh install; an upgrade keeps its state); writes cache only |
-| `nftban-update-apply.timer` | Weekly Sun 04:00 | Auto-update apply (gated) | Admin opt-in via `nftban update auto enable` |
+| `nftban-update-apply.timer` | Weekly Sun 04:00 | Auto-update apply (gated) | Admin opt-in via `nftban update auto enable`. Known limitation as of v1.242: the automatic installation does not complete; the installed version stays as it is |
 
 ### PRO Timers (subscription only)
 
@@ -61,6 +61,7 @@ Not installed in the free edition. Available with NFTBan Pro.
 | Timer | Schedule | Purpose |
 |-------|----------|---------|
 | `nftban-pro-inventory.timer` | Daily 04:00 | Server inventory collection |
+| `nftban-pro-health.timer` | Every 5 min | Health report, as of v1.242; started by `nftban pro enroll`, stopped by `nftban pro disable` |
 | `nftban-pro-license.timer` | Every 6h | License validation |
 
 ### ON-DEMAND Units (static)

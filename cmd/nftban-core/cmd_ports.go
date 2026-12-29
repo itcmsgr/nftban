@@ -217,7 +217,7 @@ func cmdPortsStatus(portsDir string) error {
 	client := ipc.NewClient()
 	if err := client.Ping(); err != nil {
 		fmt.Println("  ⚠️  Daemon not running")
-		fmt.Println("     Start with: sudo systemctl start nftband")
+		fmt.Printf("     Start with: %s\n", daemonStartHint(defaultConfigDir))
 	} else {
 		fmt.Println("  ✅ Daemon is running")
 

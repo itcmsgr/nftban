@@ -163,7 +163,7 @@ func TestRepair_RulesNotLoaded_IsNoSuccess(t *testing.T) {
 			h.m.Services["firewalld.service"] = true
 			before := h.generation()
 			_, rc, out := h.runRepairMechanism(t)
-			mustNotSucceed(t, rc, out, "rules are not loaded", "does not take over", "NFTBAN_TAKEOVER=1")
+			mustNotSucceed(t, rc, out, "rules are not loaded", "NFTBan does not change it", "resolve the firewall conflict manually")
 			if h.generation() != before || !h.m.Services["firewalld.service"] {
 				t.Error("the other firewall was taken over")
 			}
@@ -171,9 +171,9 @@ func TestRepair_RulesNotLoaded_IsNoSuccess(t *testing.T) {
 	}
 }
 
-// Takeover refused, and takeover approved for a UFW host whose plan is not confirmed yet: both stop.
+// Beside an active UFW the repair stops, also with the variable of earlier versions.
 func TestRepair_LostRules_TakeoverNotGranted(t *testing.T) {
-	for name, approve := range map[string]string{"refused": "", "plan not confirmed": "1"} {
+	for name, approve := range map[string]string{"refused": "", "old variable": "1"} {
 		t.Run(name, func(t *testing.T) {
 			h := newKernelHost(t, state.StateCommitted)
 			rec := state.NewStateFile(h.dir)

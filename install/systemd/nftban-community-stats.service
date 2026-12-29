@@ -47,6 +47,12 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 
 # Filesystem access (read-only except stats write)
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban-writers: scratch files (nftban_mktemp)
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban-writers
 ReadOnlyPaths=/etc/nftban /var/lib/nftban /proc /sys /etc/os-release
 ReadWritePaths=/var/lib/nftban/community
 

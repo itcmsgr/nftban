@@ -52,7 +52,12 @@ SuccessExitStatus=0 1
 # SECURITY HARDENING — read-only, no privileges
 # =============================================================================
 NoNewPrivileges=true
+# v1.242: strict alone does not close /run (see nftban-firewall-validate.service), so it is closed here.
+# Open below /run, and why:
+#   /run/nftban: scratch files (nftban_mktemp)
 ProtectSystem=strict
+ReadOnlyPaths=/run
+ReadWritePaths=/run/nftban
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/cache/nftban

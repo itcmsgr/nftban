@@ -134,8 +134,11 @@ _nftban_feeds_master_effective() {
 
 # _nftban_feeds_enforcement_text <feeds-effective-json> — one line: what NFTBan enforces and why.
 _nftban_feeds_enforcement_text() {
-    jq -r '(.enforced // []) as $e | ($e | map(ascii_upcase) | join(", ")) as $n | .state as $s |
-        if $s == "CONFLICT_KEPT" then "\($n) retained from before the upgrade (CONFLICT_KEPT)"
+    # v1.242: a feed whose stored list is damaged is never called enforced, nor the state consistent.
+    jq -r '(.damaged // []) as $d | ((.enforced // []) - $d) as $e | ($e | map(ascii_upcase) | join(", ")) as $n | .state as $s |
+        if ($d | length) > 0 then
+            (if ($e | length) > 0 then "\($n) enforced; " else "" end) + "\($d | map(ascii_upcase) | join(", ")) DAMAGED (stored list broken or incomplete)"
+        elif $s == "CONFLICT_KEPT" then "\($n) retained from before the upgrade (CONFLICT_KEPT)"
         elif ($e | length) > 0 then "\($n) enforced (\($s))"
         else "no feed enforced (\($s))" end' <<<"$1" 2>/dev/null
 }
@@ -149,7 +152,7 @@ nftban_feeds_select() {
 
     echo ""
     echo "╔══════════════════════════════════════════════════════════════════╗"
-    echo "║         NFTBan v${NFTBAN_VERSION:-1.0.0} - Threat Feeds Selection                  ║"
+    echo "║                      Threat Feeds Selection                      ║"
     echo "╚══════════════════════════════════════════════════════════════════╝"
     echo ""
 
@@ -424,7 +427,7 @@ nftban_feeds_list() {
 
     echo ""
     echo "╔══════════════════════════════════════════════════════════════════╗"
-    echo "║        NFTBan v${NFTBAN_VERSION:-1.0.0} - Available Threat Feeds                   ║"
+    echo "║                      Available Threat Feeds                      ║"
     echo "╚══════════════════════════════════════════════════════════════════╝"
     echo ""
 
@@ -634,7 +637,7 @@ nftban_feeds_status_json() {
                     selected: [$feeds[].name],
                     authority: (if $authority == null then null else
                         {state: $authority.state, master: $authority.master, enforced: ($authority.enforced // []),
-                         reasons: ($authority.reasons // []), texts: ($authority.texts // [])} end),
+                         damaged: ($authority.damaged // []), reasons: ($authority.reasons // []), texts: ($authority.texts // [])} end),
                     enabled_feeds: $feeds,
                     removed_from_catalogue: $removed
                 }')

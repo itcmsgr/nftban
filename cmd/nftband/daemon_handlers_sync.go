@@ -21,6 +21,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
@@ -32,7 +33,6 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/itcmsgr/nftban/internal/feeds"
-	"github.com/itcmsgr/nftban/internal/geoban"
 	"github.com/itcmsgr/nftban/internal/metrics"
 	"github.com/itcmsgr/nftban/internal/netutil"
 	"github.com/itcmsgr/nftban/internal/nftbackend"
@@ -134,10 +134,21 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		return *refusal
 	}
 
+	// v1.242: an address unbanned from here on is not imported from the lists read below.
+	defer nftsync.CollectUnbans()()
+
 	// Components that did not commit what was requested (effect "partial").
 	var partialReasons []string
+	// v1.242: ban sources (blacklist.d, country lists, GeoBan switch) that exist and cannot be read.
+	// Their ranges are unknown, not removed: the replace of blacklist_ipv4/_ipv6 then also carries the
+	// permanent ranges the kernel holds, and the sync answers "partial" with the name of the file.
+	var unreadSources []error
 
 	_, configDir, _, _ := getDaemonPaths()
+
+	// Network bans and unbans from here on are not in the lists read below; replaceBanRanges adds them.
+	banChanges := nftsync.BeginBanRangeSync()
+	defer banChanges.End()
 
 	// Initialize RuntimeState
 	state := runtime.NewRuntimeState(configDir)
@@ -148,6 +159,9 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 
 	if err := state.LoadBlacklists(); err != nil {
 		return SocketResponse{Success: false, Error: "failed to load blacklists: " + err.Error()}
+	}
+	if err := state.BlacklistReadError(); err != nil {
+		unreadSources = append(unreadSources, err)
 	}
 
 	// Load ports from ALL sources
@@ -304,7 +318,7 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	// membership exemption (whitelist/system/live-SSH/host-owned).
 	//
 	// v1.236 safety lane stage 1: the surviving IPs are then applied in ONE call per family
-	// (setsync.UpsertPermanentElements: additive, one read, one atomic transaction per plan, the
+	// (setsync.UpsertPermanentElements: additive, in parts of 1000 with one transaction each, the
 	// same per-element semantics as AddIPWithTimeout(ip, 0) incl. the H11 timed->permanent replace)
 	// instead of 2-3 netlink transactions per IP, which made a ~3200-ban sync take 15-30 s.
 	//
@@ -327,24 +341,19 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 		manualAdded += st.IPsAdded
 		manualReplaced += st.IPsReplaced
 		if err == nil {
-			log.Printf("[SYNC] blacklist.d %s -> manual set: %d added, %d timed->permanent, %d already permanent, %d invalid, converged=%t (%v)",
-				family, st.IPsAdded, st.IPsReplaced, st.IPsUnchanged, st.IPsInvalid, st.Converged, st.Duration)
+			log.Printf("[SYNC] blacklist.d %s -> manual set: %d added, %d timed->permanent, %d already permanent, %d invalid, %d unbanned meanwhile, converged=%t (%v)",
+				family, st.IPsAdded, st.IPsReplaced, st.IPsUnchanged, st.IPsInvalid, st.IPsUnbanned, st.Converged, st.Duration)
 			if !st.Converged {
 				partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_not_verified_converged")
 			}
 			return
 		}
-		partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_per_ip_fallback_uncounted")
-		// Upsert failed (nothing beyond the acknowledged counts was applied): keep the previous
-		// behaviour, each IP tried with AddIPWithTimeout (its own H11 delete+add transaction), each
-		// failure logged, so one bad element never drops the rest. Effect of this path: not counted.
-		log.Printf("[SYNC] Warning: blacklist.d %s upsert failed after %d added / %d timed->permanent (%v); applying per IP, effect not counted",
+		// v1.242: every part that could be written is loaded and nothing that was in the set is lost; the
+		// next sync adds what is missing. There is no second try address by address: with a large list it
+		// ran for minutes, and bans, unbans, feeds and a rebuild had to wait.
+		partialReasons = append(partialReasons, "blacklist_manual_"+strings.ToLower(family)+"_not_all_loaded")
+		log.Printf("[SYNC] Warning: blacklist.d %s not all loaded: %d added, %d timed->permanent; %v",
 			family, st.IPsAdded, st.IPsReplaced, err)
-		for _, ip := range ips {
-			if err := nft.AddIPWithTimeout(set, ip, 0); err != nil {
-				log.Printf("[SYNC] Warning: blacklist.d %s %s -> manual hash set: %v", family, ip, err)
-			}
-		}
 	}
 	applyPermanent("IPv4", manualV4Set, bannable("IPv4", blacklistIPv4Single))
 	applyPermanent("IPv6", manualV6Set, bannable("IPv6", blacklistIPv6Single))
@@ -441,6 +450,10 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 					Data: map[string]any{ipc.KeyEffect: string(ipc.EffectRefused)}}
 			}
 			feedDecision = fd
+			if fd.DamagedErr != nil {
+				// v1.242: a damaged list is unknown, not switched off (see unreadSources).
+				unreadSources = append(unreadSources, fmt.Errorf("feed lists: %w", fd.DamagedErr))
+			}
 			if fd.NeedsRecord {
 				reason := ""
 				if len(fd.Reasons) > 0 {
@@ -557,76 +570,77 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 	if !quickMode {
 		// v1.241: the switch comes first. Switched off = no country prefixes in the union, so the
 		// replace below removes them from the kernel; the country files stay on disk.
-		if util.GeobanSwitchedOff(configDir) {
+		if off, serr := util.GeobanSwitch(configDir); off && serr != nil {
+			// "off" may be wrong without that file (v1.242)
+			unreadSources = append(unreadSources, fmt.Errorf("geoban switch: %w", serr))
+		} else if off {
 			log.Printf("[SYNC] Geoban: switched off (GEOBAN_ENABLED); no country is blocked")
 		} else if safety.ShouldSkipGeoban() { // memory pressure
 			log.Printf("[SYNC] Memory pressure %s: skipping geoban", safety.GetMemoryPressureLevel())
 			geobanSkipped = true
 		} else {
-			geobanDir := configDir + "/geoban.d"
-
-			// Check if geoban directory exists and has ban files (50-ban-*.conf)
-			if entries, err := os.ReadDir(geobanDir); err == nil {
-				hasBanFiles := false
-				for _, e := range entries {
-					if strings.HasPrefix(e.Name(), "50-ban-") && strings.HasSuffix(e.Name(), ".conf") {
-						hasBanFiles = true
-						break
+			// v1.242: a list that cannot be read is unknown, not removed (see unreadSources).
+			geobanData, geoErr := ruleset.CountryBans(configDir + "/geoban.d")
+			if geoErr != nil {
+				unreadSources = append(unreadSources, geoErr)
+			}
+			if geobanData != nil {
+				// Memory safety check before loading geoban into nftables
+				// Geoban can have 20K+ CIDRs per country (CN, RU, etc.)
+				const bytesPerCIDR = 300 // conservative estimate
+				totalGeoCIDRs := len(geobanData.IPv4) + len(geobanData.IPv6)
+				estimatedGeoBytes := int64(totalGeoCIDRs) * bytesPerCIDR
+				if !safety.CanAllocate(estimatedGeoBytes) {
+					log.Printf("[SYNC] Warning: Skipping geoban - insufficient memory for %d CIDRs (need ~%s)",
+						totalGeoCIDRs, safety.FormatBytes(estimatedGeoBytes))
+					// Track protection trigger for visibility
+					geobanSkipped = true
+					geobanCIDRCount = totalGeoCIDRs
+					geobanMemNeeded = estimatedGeoBytes
+					// Skip geoban but continue with sync - don't fail entirely
+				} else {
+					// v1.241 row 1297: public address classes only, refusals counted and logged.
+					geoRefused := classRefusals{}
+					geobanData.IPv4 = admitPublic(geobanData.IPv4, geoRefused)
+					geobanData.IPv6 = admitPublic(geobanData.IPv6, geoRefused)
+					if t := geoRefused.total(); t > 0 {
+						log.Printf("[SYNC] Geoban: %d entries refused, not a public address class (%s)", t, geoRefused)
 					}
-				}
-
-				if hasBanFiles {
-					// Load all geoban countries
-					geobanData, geoErr := geoban.Build(geobanDir, nil) // nil = load all
-					if geoErr == nil && geobanData != nil {
-						// Memory safety check before loading geoban into nftables
-						// Geoban can have 20K+ CIDRs per country (CN, RU, etc.)
-						const bytesPerCIDR = 300 // conservative estimate
-						totalGeoCIDRs := len(geobanData.IPv4) + len(geobanData.IPv6)
-						estimatedGeoBytes := int64(totalGeoCIDRs) * bytesPerCIDR
-						if !safety.CanAllocate(estimatedGeoBytes) {
-							log.Printf("[SYNC] Warning: Skipping geoban - insufficient memory for %d CIDRs (need ~%s)",
-								totalGeoCIDRs, safety.FormatBytes(estimatedGeoBytes))
-							// Track protection trigger for visibility
-							geobanSkipped = true
-							geobanCIDRCount = totalGeoCIDRs
-							geobanMemNeeded = estimatedGeoBytes
-							// Skip geoban but continue with sync - don't fail entirely
-						} else {
-							// v1.241 row 1297: public address classes only, refusals counted and logged.
-							geoRefused := classRefusals{}
-							geobanData.IPv4 = admitPublic(geobanData.IPv4, geoRefused)
-							geobanData.IPv6 = admitPublic(geobanData.IPv6, geoRefused)
-							if t := geoRefused.total(); t > 0 {
-								log.Printf("[SYNC] Geoban: %d entries refused, not a public address class (%s)", t, geoRefused)
-							}
-							// INC3: queue geoban CIDRs for the unified canonical replace (feeds +
-							// geoban + blacklist.d CIDRs in ONE flush-first replace — closes the
-							// pre-existing feed-vs-geoban clobber where the second replace wiped the
-							// first). All ban sources share blacklist_ipv4/_ipv6.
-							if len(geobanData.IPv4) > 0 {
-								unifiedBlacklistV4 = append(unifiedBlacklistV4, geobanData.IPv4...)
-								geobanIPv4Loaded = len(geobanData.IPv4)
-								log.Printf("[SYNC] Geoban IPv4: %d input CIDRs queued for unified replace", len(geobanData.IPv4))
-							}
-
-							// IPv6 geoban → unified replace
-							if len(geobanData.IPv6) > 0 {
-								unifiedBlacklistV6 = append(unifiedBlacklistV6, geobanData.IPv6...)
-								geobanIPv6Loaded = len(geobanData.IPv6)
-								log.Printf("[SYNC] Geoban IPv6: %d input CIDRs queued for unified replace", len(geobanData.IPv6))
-							}
-							// Memory cleanup: clear geoban data to allow garbage collection
-							// Geoban can hold 200-400MB that's no longer needed after loading
-							geobanData.IPv4 = nil
-							geobanData.IPv6 = nil
-							geobanData = nil
-						} // end else CanAllocate
+					// INC3: queue geoban CIDRs for the unified canonical replace (feeds +
+					// geoban + blacklist.d CIDRs in ONE flush-first replace — closes the
+					// pre-existing feed-vs-geoban clobber where the second replace wiped the
+					// first). All ban sources share blacklist_ipv4/_ipv6.
+					if len(geobanData.IPv4) > 0 {
+						unifiedBlacklistV4 = append(unifiedBlacklistV4, geobanData.IPv4...)
+						geobanIPv4Loaded = len(geobanData.IPv4)
+						log.Printf("[SYNC] Geoban IPv4: %d input CIDRs queued for unified replace", len(geobanData.IPv4))
 					}
-				}
+
+					// IPv6 geoban → unified replace
+					if len(geobanData.IPv6) > 0 {
+						unifiedBlacklistV6 = append(unifiedBlacklistV6, geobanData.IPv6...)
+						geobanIPv6Loaded = len(geobanData.IPv6)
+						log.Printf("[SYNC] Geoban IPv6: %d input CIDRs queued for unified replace", len(geobanData.IPv6))
+					}
+					// Memory cleanup: clear geoban data to allow garbage collection
+					// Geoban can hold 200-400MB that's no longer needed after loading
+					geobanData.IPv4 = nil
+					geobanData.IPv6 = nil
+					geobanData = nil
+				} // end else CanAllocate
 			}
 		} // end else ShouldSkipGeoban
 	} // end if !quickMode (geoban)
+
+	for _, err := range unreadSources {
+		log.Printf("[SYNC] Warning: ban source unreadable: %v; its entries are not loaded, the ranges already in blacklist_ipv4 and blacklist_ipv6 are kept", err)
+		if quickMode {
+			continue // a quick sync does not write these two sets: nothing it was asked for is missing
+		}
+		for _, set := range []string{"blacklist_ipv4", "blacklist_ipv6"} {
+			partialReasons = append(partialReasons, fmt.Sprintf("%s_source_unreadable (%v)", set, err))
+		}
+	}
 
 	// INC3: ONE canonical replace of the interval blacklist sets with the UNION of
 	// feeds + geoban + blacklist.d CIDRs. AddCIDRElementsWithStats →
@@ -690,10 +704,11 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 				partialReasons = append(partialReasons, u.name+"_replace_skipped_ipv4_failed")
 				continue
 			}
-			durable, carried, reason, err := d.unifiedBlacklistElements(u.family, u.name, u.union)
-			if err == nil {
-				err = nft.ReplaceCIDRUnion(u.set, append(durable, carried...))
-				reason = u.name + "_replace_failed"
+			durable, carried, reason, err := d.replaceBanRanges(nft, u.set, u.family, u.name, u.union, len(unreadSources) > 0, banChanges)
+			if errors.Is(err, nftsync.ErrBanLifetimes) {
+				log.Printf("[SYNC] Warning: unified %s loaded, but: %v", u.name, err)
+				partialReasons = append(partialReasons, u.name+"_lifetimes_not_exact")
+				continue
 			}
 			if err != nil {
 				log.Printf("[SYNC] Warning: unified %s replace not applied (set unchanged): %v", u.name, err)
@@ -703,7 +718,7 @@ func (d *Daemon) runSyncLocked(quickMode bool) SocketResponse {
 				}
 				continue
 			}
-			log.Printf("[SYNC] Unified %s replace: %d durable elements (feeds+geoban+blacklist.d), %d timed kept", u.name, len(durable), len(carried))
+			log.Printf("[SYNC] Unified %s replace: %d durable elements (feeds+geoban+blacklist.d), %d timed kept", u.name, durable, carried)
 		}
 	}
 
@@ -875,6 +890,9 @@ func (d *Daemon) handleLoadCIDRsRequest(params map[string]any) SocketResponse {
 			fd, ferr := feeds.Evaluate(fcfg.ConfigDir, fcfg.DataDir, eff.FeedsEnabled)
 			if ferr != nil {
 				return SocketResponse{Success: false, Error: "feed authority undecidable, nothing loaded: " + ferr.Error()}
+			}
+			if fd.DamagedErr != nil { // v1.242: this request replaces the set, so it needs every list
+				return SocketResponse{Success: false, Error: "stored feed list damaged, nothing loaded: " + fd.DamagedErr.Error()}
 			}
 			if len(fd.Enforced) == 0 {
 				return SocketResponse{Success: true, Data: map[string]any{"loaded": 0, "note": "no enforced feeds"}}
@@ -1090,6 +1108,17 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 		return *refusal
 	}
 
+	// The list replaces the stored part of a ban set; the live timed bans are kept (as in the full
+	// sync). An explicit empty replace and a whitelist are written as they are.
+	replace := func(set *nftables.Set, family, name string, elements []string) error {
+		if explicitEmpty || !nftsync.IsBanRangeSetName(name) {
+			defer nftsync.LockBanRanges()()
+			return nft.ReplaceCIDRUnion(set, elements)
+		}
+		_, _, _, err := d.replaceBanRanges(nft, set, family, name, elements, false, nil)
+		return err
+	}
+
 	// Load IPv4 CIDRs (one flush+add transaction per set)
 	if len(canon4) > 0 || explicitEmpty {
 		tableIPv4, err := nft.GetOrCreateTable(nftables.TableFamilyIPv4)
@@ -1102,7 +1131,7 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 			return SocketResponse{Success: false, Error: "failed to get " + setNameV4 + " set: " + err.Error()}
 		}
 
-		if err := nft.ReplaceCIDRUnion(setIPv4, canon4); err != nil {
+		if err := replace(setIPv4, "ip", setNameV4, canon4); err != nil {
 			// Check for overlap errors (not fatal)
 			// Note: nftables kernel returns this as a string - no typed error available
 			if !strings.Contains(err.Error(), "conflicting intervals") {
@@ -1123,7 +1152,7 @@ func (d *Daemon) loadCIDRsIntoSets(setType string, ipv4CIDRs, ipv6CIDRs []string
 			return SocketResponse{Success: false, Error: "failed to get " + setNameV6 + " set: " + err.Error()}
 		}
 
-		if err := nft.ReplaceCIDRUnion(setIPv6, canon6); err != nil {
+		if err := replace(setIPv6, "ip6", setNameV6, canon6); err != nil {
 			return SocketResponse{Success: false, Error: "failed to load IPv6 CIDRs: " + err.Error()}
 		}
 	}
@@ -1366,35 +1395,63 @@ func (d *Daemon) handleQueueStatusRequest() SocketResponse {
 	}
 }
 
-// unifiedBlacklistElements returns the canonical durable union for one interval blacklist
-// set and the live timed elements to carry through its replace (v1.236 F6): every kernel
-// element with a timeout, with its remaining lifetime (ruleset.TimedCarry, the reload
-// content's rule), except one that covers a never-ban address or lies inside a durable
-// CIDR (kept by that CIDR). If the live set cannot be read the replace is refused, so the
-// timed bans are never wiped blind (partial reason <set>_timed_unreadable).
-func (d *Daemon) unifiedBlacklistElements(family, set string, union []string) ([]string, []string, string, error) {
-	var durable []string
-	if len(union) > 0 {
-		c, _, err := nftsync.CanonicalCIDRElements(union)
+// replaceBanRanges replaces one interval blacklist set with the canonical durable union and the live
+// timed elements (v1.236 F6), and returns how many of each it wrote. The union is prepared first,
+// without a lock. The live read and the replace are one step for every network ban of the daemon
+// (nftsync.LockBanRanges): a ban accepted before it is carried, a later one lands on the new content.
+// changes are the bans and unbans since the durable lists were read.
+//
+// A live element with a timeout keeps its remaining lifetime (ruleset.TimedCarry, the reload
+// content's rule), except one that covers a never-ban address or lies inside a durable CIDR (kept by
+// that CIDR). If the live set cannot be read the replace is refused, so the timed bans are never wiped
+// blind (partial reason <set>_timed_unreadable). keepPermanent (v1.242, a ban source is unreadable)
+// adds the live permanent ranges to the union, never-ban addresses taken out.
+func (d *Daemon) replaceBanRanges(nft *nftsync.NFTManager, kset *nftables.Set, family, set string, union []string, keepPermanent bool, changes *nftsync.BanRangeSync) (durable, carried int, reason string, err error) {
+	if keepPermanent {
+		live, err := ruleset.NftSetReader(family, set)
 		if err != nil {
-			return nil, nil, set + "_replace_failed", err
+			return 0, 0, set + "_timed_unreadable", fmt.Errorf("live elements unreadable: %w", err)
 		}
-		durable = c
+		kept, _, omitted := d.backend.SubtractExempt(ruleset.PermanentPrefixes(live))
+		if len(omitted) > 0 {
+			log.Printf("[SYNC] Warning: %s: %d live ranges not kept (never-ban split limit): %v", set, len(omitted), omitted)
+		}
+		union = append(union[:len(union):len(union)], kept...)
+	}
+	var elements []string
+	if len(union) > 0 {
+		if elements, _, err = nftsync.CanonicalCIDRElements(union); err != nil {
+			return 0, 0, set + "_replace_failed", err
+		}
+	}
+	covered := prefixSet(elements)
+
+	defer nftsync.LockBanRanges()()
+	release, err := nftsync.BeginWrite() // no reload or rebuild between the read and the replace either
+	if err != nil {
+		return 0, 0, set + "_replace_failed", err
+	}
+	defer release()
+	if now, changed := changes.Apply(elements, family == "ip"); changed {
+		elements, covered = now, prefixSet(now)
 	}
 	live, err := ruleset.NftSetReader(family, set)
 	if err != nil {
-		return nil, nil, set + "_timed_unreadable", fmt.Errorf("live timed elements unreadable: %w", err)
+		return 0, 0, set + "_timed_unreadable", fmt.Errorf("live elements unreadable: %w", err)
 	}
-	covered := make(map[netip.Prefix]bool, len(durable))
-	for _, c := range durable {
-		if p, perr := netip.ParsePrefix(c); perr == nil {
-			covered[p.Masked()] = true
-		}
+	timed := d.carriedTimedBans(live, covered)
+	if err := nft.ReplaceCIDRUnion(kset, append(elements[:len(elements):len(elements)], timed...)); err != nil {
+		return 0, 0, set + "_replace_failed", err
 	}
+	return len(elements), len(timed), "", nil
+}
+
+// carriedTimedBans renders the live timed elements that a replace has to keep.
+func (d *Daemon) carriedTimedBans(live []ruleset.Element, covered map[netip.Prefix]bool) []string {
 	var carried []string
 	for _, e := range live {
 		if !e.HasTimeout {
-			continue // permanent elements are re-derived from their sources
+			continue // permanent elements are re-derived from their sources (or kept by the caller)
 		}
 		if !strings.Contains(e.Key, "-") { // a kernel-merged range is carried as is
 			if _, removed, omitted := d.backend.SubtractExempt([]string{e.Key}); removed > 0 || len(omitted) > 0 {
@@ -1408,7 +1465,17 @@ func (d *Daemon) unifiedBlacklistElements(family, set string, union []string) ([
 			carried = append(carried, v)
 		}
 	}
-	return durable, carried, "", nil
+	return carried
+}
+
+func prefixSet(cidrs []string) map[netip.Prefix]bool {
+	out := make(map[netip.Prefix]bool, len(cidrs))
+	for _, c := range cidrs {
+		if p, err := netip.ParsePrefix(c); err == nil {
+			out[p.Masked()] = true
+		}
+	}
+	return out
 }
 
 // insideDurable reports whether an address or prefix lies inside one of the durable CIDRs

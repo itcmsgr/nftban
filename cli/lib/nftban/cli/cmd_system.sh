@@ -151,6 +151,12 @@ nftban_system_enable() {
             echo "  suricata  - Enable Suricata IDS"
             echo "  login     - Enable login monitoring"
             echo "  timers    - List timers by class (enable one: nftban timers enable <timer>)"
+            echo ""
+            echo "Exit codes of 'nftban enable':"
+            echo "  0   Activated. It is rolled back unless you confirm it with the command shown"
+            echo "  20  Another firewall or fail2ban runs or starts at boot. Nothing was changed."
+            echo "      See: nftban health conflicts"
+            echo "  1   Any other reason; the text names it"
             return 0
             ;;
         *)
@@ -269,7 +275,7 @@ nftban_system_disable() {
         [[ "$target" == "all" && "$_da" == "--flush-rules" ]] || _extra+=("$_da")
     done
     (( ${#_extra[@]} == 0 )) || nftban_refuse_extra_args "disable ${target}" \
-        "Usage: nftban disable <all|nftables|suricata|login|timers>. Only 'all' takes an option: --flush-rules. One timer: nftban timers disable <timer>" "${_extra[@]}" || return 1
+        "Usage: nftban disable <all|nftables|suricata|login|timers>. Only 'all' takes options: --flush-rules, --yes. One timer: nftban timers disable <timer>" "${_extra[@]}" || return 1
 
     # Require explicit target for safety
     if [[ -z "$target" ]]; then
@@ -289,6 +295,7 @@ nftban_system_disable() {
         echo ""
         echo "Options:"
         echo "  --flush-rules  Also flush nft firewall rules from kernel (with 'all' only)"
+        echo "  --yes          Do not ask (with 'all' only); needed when there is no terminal"
         echo ""
         echo "WARNING: 'nftban disable all' is for emergencies only!"
         echo "         Your server will be UNPROTECTED!"
@@ -308,21 +315,14 @@ nftban_system_disable() {
 
     case "$target" in
         all)
-            echo "WARNING: This will disable ALL NFTBan services!"
-            local has_flush=false
+            local has_flush=false _eff
             for _f in "${extra_flags[@]}"; do [[ "$_f" == "--flush-rules" ]] && has_flush=true; done
             if [[ "$has_flush" == "true" ]]; then
-                echo "         Firewall rules WILL BE FLUSHED from kernel."
+                _eff="ALL NFTBan services stop, and the NFTBan firewall rules are removed from the kernel now."
             else
-                echo "         Firewall rules will remain active but unmanaged."
-                echo "         Use --flush-rules to also remove firewall rules."
+                _eff="ALL NFTBan services stop. The rules stay loaded, unmanaged, until the next reboot (--flush-rules removes them now)."
             fi
-            echo ""
-            read -r -p "Are you sure? (yes/no): " confirm
-            if [[ "$confirm" != "yes" ]]; then
-                echo "Aborted."
-                return 1
-            fi
+            nftban_confirm_protection_end "disable all$([[ "$has_flush" == "true" ]] && echo " --flush-rules")" "$_eff" "nftban enable" "${extra_flags[@]}" || return 1
 
             # Single source of truth: nftban_disable_all (v1.22.0)
             nftban_disable_all "${extra_flags[@]}" || return $?
@@ -585,6 +585,7 @@ nftban_system_status() {
             "nftban-suricata-update.timer"
             "nftban-snapshot.timer"
             "nftban-pro-inventory.timer"
+            "nftban-pro-health.timer"
             "nftban-pro-license.timer"
             "nftban-update-check.timer"
         "nftban-update-apply.timer"
@@ -669,6 +670,7 @@ _nftban_timers_control() {
         "nftban-suricata-update.timer"
         "nftban-snapshot.timer"
         "nftban-pro-inventory.timer"
+        "nftban-pro-health.timer"
         "nftban-pro-license.timer"
         "nftban-update-check.timer"
         "nftban-update-apply.timer"
@@ -709,6 +711,7 @@ _nftban_timers_status() {
         "nftban-suricata-update.timer"
         "nftban-snapshot.timer"
         "nftban-pro-inventory.timer"
+        "nftban-pro-health.timer"
         "nftban-pro-license.timer"
         "nftban-update-check.timer"
         "nftban-update-apply.timer"
@@ -829,7 +832,7 @@ EXAMPLES:
     # Check status (JSON for scripts/automation)
     nftban services status --json
 
-    # EMERGENCY: Disable all NFTBan (asks for 'yes'; the rules stay loaded, unmanaged)
+    # EMERGENCY: Disable all NFTBan (asks for 'yes', --yes without a terminal; the rules stay loaded, unmanaged)
     nftban disable all
 
     # EMERGENCY: also remove the NFTBan rules from the kernel now

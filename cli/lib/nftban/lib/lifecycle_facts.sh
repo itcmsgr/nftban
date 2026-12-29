@@ -56,6 +56,65 @@ _nftban_lf_load_authorities() {
     return 0
 }
 
+# --- the hold after a failed rollback (state/commit-confirm.rollback-failed) ------------------
+# One classification for every reader: commit_confirm.sh, `nftban enable`, status and health.
+# nftban_cc_hold_kind STATE_DIR: prints one word.
+#   none        no hold                      failed     the record says rollback-failed
+#   pending     the apply is still pending   stale      the record says confirmed, rolled-back or abandoned
+#   unreadable  the record cannot be read    unknown    the record has no status that is known
+#   traces      no record, but parts of an apply are there (see nftban_cc_hold_traces)
+#   no-record   no record and no trace
+nftban_cc_hold_kind() {
+    local d="$1" rec st=""
+    [[ -e "$d/commit-confirm.rollback-failed" || -L "$d/commit-confirm.rollback-failed" ]] || { printf 'none'; return 0; }
+    rec="$d/commit-confirm.state"
+    if [[ -e "$rec" || -L "$rec" ]]; then
+        [[ -f "$rec" && ! -L "$rec" && -r "$rec" ]] || { printf 'unreadable'; return 0; }
+        st="$(sed -n 's/^status=//p' "$rec" 2>/dev/null)" || { printf 'unreadable'; return 0; }
+        case "$st" in
+            rollback-failed) printf 'failed' ;;
+            pending)         printf 'pending' ;;
+            confirmed|rolled-back|abandoned) printf 'stale' ;;
+            *)               printf 'unknown' ;;
+        esac
+    elif [[ -n "$(nftban_cc_hold_traces "$d")" ]]; then printf 'traces'
+    else printf 'no-record'; fi
+}
+
+# nftban_cc_hold_traces STATE_DIR: one line for each part of an apply that is there without a record.
+# Timers that cannot be listed count as a trace: "none" is said only when it was read.
+nftban_cc_hold_traces() {
+    local d="$1" t="" u _rest
+    [[ ! -e "$d/commit-confirm" && ! -L "$d/commit-confirm" ]] || printf 'folder %s\n' "$d/commit-confirm"
+    if t="$(systemctl list-units --all --plain --no-legend 'nftban-commit-rollback-*' 2>/dev/null)"; then
+        while IFS=$' \t' read -r u _rest; do [[ -z "$u" ]] || printf 'unit %s\n' "$u"; done <<<"$t"
+    else
+        printf 'the rollback timers could not be listed\n'
+    fi
+    return 0
+}
+
+# nftban_cc_hold_text KIND [APPLY_ID]: what the hold is. nftban_cc_hold_next: the step that ends it.
+nftban_cc_hold_text() {
+    case "$1" in
+        failed)     printf 'the rollback of apply %s FAILED' "${2:-UNKNOWN}" ;;
+        pending)    printf 'the rollback of apply %s was interrupted and the apply is still pending' "${2:-UNKNOWN}" ;;
+        stale)      printf 'a rollback hold is left over: apply %s is finished' "${2:-UNKNOWN}" ;;
+        unreadable) printf 'a rollback hold is set and the record of the apply cannot be read' ;;
+        traces)     printf 'a rollback hold without a record is set, cause unknown, and parts of an apply are there' ;;
+        no-record)  printf 'a rollback hold without a record is set, cause unknown' ;;
+        *)          printf 'a rollback hold is set and the state of the apply is not known' ;;
+    esac
+}
+nftban_cc_hold_next() {
+    case "$1" in
+        failed)     printf 'nftban firewall rollback %s (retry), or after recovery: nftban firewall rollback --abandon' "${2:-}" ;;
+        pending)    printf 'nftban firewall rollback %s' "${2:-}" ;;
+        stale|no-record) printf 'nftban firewall rollback --abandon' ;;
+        *)          printf 'nftban disable all, then nftban enable and its confirm, with no restart of the server in between' ;;
+    esac
+}
+
 # nftban_lifecycle_collect: sets the LF_* globals and the LF_NOTES array.
 nftban_lifecycle_collect() {
     local rc
@@ -162,7 +221,13 @@ nftban_lifecycle_collect() {
                 else
                     LF_CC="PENDING apply ${c_id:-UNKNOWN}: deadline UNKNOWN; confirm with: nftban firewall confirm ${c_id:-<apply_id>}"
                 fi ;;
-            confirmed|rolled-back|rollback-failed) LF_CC="last outcome: ${c_st}${c_at:+ at $c_at}${c_id:+ (apply $c_id)}" ;;
+            confirmed|rolled-back|rollback-failed) LF_CC="last outcome: ${c_st}${c_at:+ at $c_at}${c_id:+ (apply $c_id)}"
+                # v1.242: what happened to the firewall that this apply had switched off.
+                local c_pf="" c_pd=""
+                c_pf="$(grep -m1 -E '^previous_firewall_result=' "$cs" 2>/dev/null || true)"; c_pf="${c_pf#previous_firewall_result=}"
+                c_pd="$(grep -m1 -E '^previous_firewall_due=.' "$cs" 2>/dev/null || true)"
+                if [[ -n "$c_pd" ]]; then LF_CC+="; the earlier firewall was NOT confirmed as active yet${c_pf:+: $c_pf}"
+                elif [[ -n "$c_pf" ]]; then LF_CC+="; earlier firewall: $c_pf"; fi ;;
             # commit_confirm.sh `firewall rollback --abandon`: the operator gave up a
             # failed rollback; normal operation may resume. A last outcome, not a fault.
             abandoned) LF_CC="last outcome: abandoned (a failed rollback, abandoned by the operator)${c_at:+ at $c_at}${c_id:+ (apply $c_id)}" ;;
@@ -190,6 +255,9 @@ nftban_lifecycle_collect() {
 
     # --- ON REBOOT ---------------------------------------------------------------------
     LF_NFTSVC="$(systemctl is-enabled nftables.service 2>/dev/null || true)"; LF_NFTSVC="${LF_NFTSVC:-UNKNOWN}"
+    # v1.242: a disabled nftables.service is still started at boot by the enabled nftband.service.
+    LF_LOADER=unknown
+    declare -F nftban_rules_boot_loader >/dev/null 2>&1 && LF_LOADER="$(nftban_rules_boot_loader)"
     LF_INCLUDE=UNKNOWN
     local dc=""
     # NFTBAN_LF_DISTRO_CONFS: test-only override of the two distro locations.
@@ -230,6 +298,11 @@ nftban_lifecycle_collect() {
     # --- named mismatches ---------------------------------------------------------------
     # v1.235 audit K6: D10 KEEPS the kernel state (owner); report the recorded kernel fact, never
     # "rules removed". Unrestored conflicts mean the rollback is INCOMPLETE: a divergence.
+    local _hold; _hold="$(nftban_cc_hold_kind "${NFTBAN_STATE_DIR:-/var/lib/nftban/state}")" || _hold=unknown
+    case "$_hold" in
+        none|failed) ;;
+        *) LF_NOTES+=("DIVERGENCE: HOLD: $(nftban_cc_hold_text "$_hold" "$c_id"): NFTBan writers are held. Next, as root: $(nftban_cc_hold_next "$_hold" "$c_id")") ;;
+    esac
     [[ "$LF_CC_STATUS" == rollback-failed ]] && LF_NOTES+=("DIVERGENCE: ROLLBACK FAILED (D10 hold): NFTBan writers are held until the operator retries the rollback or abandons it; kernel: ${LF_CC_KERNEL:-UNKNOWN (not recorded)}")
     [[ -n "$LF_CC_CONFLICTS" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: file(s) edited again after the apply were NOT restored, left untouched: ${LF_CC_CONFLICTS}")
     [[ -n "$LF_CC_RESTORE_DIFF" ]] && LF_NOTES+=("DIVERGENCE: rollback INCOMPLETE: restored file(s) differ from the baseline (mode/owner/group/ACL/SELinux): ${LF_CC_RESTORE_DIFF}; repair as the rollback printed, then retry it")
@@ -251,7 +324,8 @@ nftban_lifecycle_collect() {
             [[ "$LF_TABLES" == partial* ]] && LF_NOTES+=("DIVERGENCE: stored enabled, NFTBan tables ${LF_TABLES}")
             [[ "$LF_PROJECTION" == inert ]] && LF_NOTES+=("DIVERGENCE: stored enabled, projection inert (NFTBan rules will not load at reboot)")
             [[ "$LF_PROJECTION" == missing ]] && LF_NOTES+=("DIVERGENCE: stored enabled, projection missing (NFTBan rules will not load at reboot)")
-            [[ "$LF_NFTSVC" != enabled && "$LF_NFTSVC" != UNKNOWN ]] && LF_NOTES+=("DIVERGENCE: stored enabled, nftables.service is ${LF_NFTSVC} (the projection is not loaded at boot)")
+            [[ "$LF_LOADER" == none ]] && LF_NOTES+=("DIVERGENCE: stored enabled, nftables.service is ${LF_NFTSVC} and nothing starts it at boot (the projection is not loaded at boot)")
+            [[ "$LF_LOADER" == unknown ]] && LF_NOTES+=("UNKNOWN: whether nftables.service is started at boot was not read")
             [[ "$LF_INCLUDE" == absent ]] && LF_NOTES+=("DIVERGENCE: stored enabled, the NFTBan include is absent from the distro nftables config") ;;
         disabled)
             if [[ "$LF_TABLES" == present || "$LF_TABLES" == partial* ]]; then
@@ -275,12 +349,13 @@ nftban_lifecycle_collect() {
 
 # nftban_lifecycle_render: human block (call after nftban_lifecycle_collect)
 nftban_lifecycle_render() {
-    local n
+    local n by=""
     echo ""
     echo "  Protection lifecycle"
     printf "  %-20s %s\n" "Stored choice......." "$LF_STORED"
     printf "  %-20s %s\n" "Applied now........." "tables ${LF_TABLES} · daemon ${LF_DAEMON} · timers active ${LF_TIMERS}"
-    printf "  %-20s %s\n" "On reboot..........." "nftables.service ${LF_NFTSVC} · include ${LF_INCLUDE} · projection ${LF_PROJECTION}"
+    [[ "$LF_LOADER" == nftband.service ]] && by=" (started by nftband.service)"
+    printf "  %-20s %s\n" "On reboot..........." "nftables.service ${LF_NFTSVC}${by} · include ${LF_INCLUDE} · projection ${LF_PROJECTION}"
     printf "  %-20s %s\n" "Recovery............" "$LF_RECOVERY"
     printf "  %-20s %s\n" "Emergency bypass...." "$LF_BYPASS"
     printf "  %-20s %s\n" "Commit-confirm......" "$LF_CC"
@@ -294,8 +369,8 @@ nftban_lifecycle_json() {
     local n notes=""
     esc() { local s="${1//\\/\\\\}"; s="${s//\"/\\\"}"; printf '%s' "$s"; }
     for n in "${LF_NOTES[@]+"${LF_NOTES[@]}"}"; do notes+="${notes:+,}\"$(esc "$n")\""; done
-    printf '{"stored":"%s","applied":{"tables":"%s","daemon":"%s","timers_active":"%s"},"on_reboot":{"nftables_service":"%s","include":"%s","projection":"%s"},"recovery":"%s","emergency_bypass":"%s","commit_confirm":"%s","applied_baseline":"%s","disable_record":"%s","notes":[%s]}' \
+    printf '{"stored":"%s","applied":{"tables":"%s","daemon":"%s","timers_active":"%s"},"on_reboot":{"nftables_service":"%s","nftables_started_by":"%s","include":"%s","projection":"%s"},"recovery":"%s","emergency_bypass":"%s","commit_confirm":"%s","applied_baseline":"%s","disable_record":"%s","notes":[%s]}' \
         "$(esc "$LF_STORED")" "$(esc "$LF_TABLES")" "$(esc "$LF_DAEMON")" "$(esc "$LF_TIMERS")" \
-        "$(esc "$LF_NFTSVC")" "$(esc "$LF_INCLUDE")" "$(esc "$LF_PROJECTION")" "$(esc "$LF_RECOVERY")" \
+        "$(esc "$LF_NFTSVC")" "$(esc "$LF_LOADER")" "$(esc "$LF_INCLUDE")" "$(esc "$LF_PROJECTION")" "$(esc "$LF_RECOVERY")" \
         "$(esc "$LF_BYPASS")" "$(esc "$LF_CC")" "$(esc "$LF_BASELINE")" "$(esc "$LF_UNITREC")" "$notes"
 }

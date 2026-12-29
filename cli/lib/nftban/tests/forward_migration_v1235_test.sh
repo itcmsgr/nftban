@@ -185,7 +185,7 @@ fresh; chain ip "${SRV1[@]}"; FWENV="" fw reset --force
 # K9h census: every dispatcher verb that loads/replaces rules, and update git/local, run the guard.
 _fw="$LIBDIR/cli/cmd_firewall.sh"
 _k9miss=$(awk '/^        [a-z|-]+\)$/{v=$1; sub(/\)$/,"",v); blk=""; next} v!="" {blk=blk"\n"$0}
-    v!="" && /^            ;;$/ { if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore|firewall_takeover) "\$@"/ && blk !~ /_fw_forward_guard /) printf "%s ", v; v="" }' "$_fw")
+    v!="" && /^            ;;$/ { if (blk ~ /(firewall_rebuild|firewall_reload|firewall_reset|firewall_restore) "\$@"/ && blk !~ /_fw_forward_guard /) printf "%s ", v; v="" }' "$_fw")
 _k9upd=$(grep -c 'nftban_forward_unmanaged_preflight "nftban update"' "$LIBDIR/cli/cmd_update_methods.sh" || true)
 [[ -z "$_k9miss" && "$_k9upd" -eq 2 ]] && ok "K9h census: every rule-replacing firewall verb and update git/local run the shared preflight" \
     || no "K9h census" "verbs without the guard: ${_k9miss:-none}; update call sites=$_k9upd (want 2)"

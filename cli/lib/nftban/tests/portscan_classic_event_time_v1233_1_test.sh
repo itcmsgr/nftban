@@ -140,7 +140,7 @@ set -Eeuo pipefail
 eval "$STRICT_IFS_LINE"
 # shellcheck source=/dev/null
 source "$SUBJECT"
-if [[ "${ENTRY:-run}" == "check" ]]; then
+if [[ "${ENTRY:-run}" == check* ]]; then
     # The `nftban portscan check <file>` entry point (cmd_portscan.sh ->
     # nftban_portscan_check). The subject is already loaded, so the dispatcher
     # reuses it instead of sourcing the installed module.
@@ -171,7 +171,9 @@ nftban_portscan_classic_cleanup_old_entries() {
 }
 nftban_portscan_classic_load_config
 nftban_portscan_classic_init_state
-if [[ "${ENTRY:-run}" == "check" ]]; then
+if [[ "${ENTRY:-run}" == "check-ban" ]]; then
+    nftban_portscan_check --ban "$S/kern.log" > "$S/check.out"
+elif [[ "${ENTRY:-run}" == "check" ]]; then
     nftban_portscan_check "$S/kern.log" > "$S/check.out"
 else
     nftban_portscan_classic_run
@@ -586,8 +588,8 @@ if arm_complete IMPOSSIBLE_DATE; then
 fi
 
 # ---------------------------------------------------------------------------
-# OFFLINE `nftban portscan check <file>` (nftban_portscan_check -> process_logs,
-# which can ban). Intended safety semantic: offline historical input is not
+# OFFLINE `nftban portscan check --ban` with a file (nftban_portscan_check --ban ->
+# process_logs, which can ban; without --ban see REPORT-ONLY below). Intended safety semantic: offline historical input is not
 # automatically current enforcement evidence; the analysis/report is still
 # produced. A recent valid scan in the file is enforced per normal policy.
 # ---------------------------------------------------------------------------
@@ -595,7 +597,7 @@ echo; echo "[OFFLINE-STALE-FILE] historical threshold-crossing scan -> report, n
 OS=203.0.113.80
 : > "$FX/offline_stale"
 for i in $(seq 1 25); do kline $(( -172800 + i / 5 )) $((5000 + i)) $OS >> "$FX/offline_stale"; done
-ENTRY=check run_arm OFFLINE_STALE file "$FX/offline_stale"
+ENTRY=check-ban run_arm OFFLINE_STALE file "$FX/offline_stale"
 if arm_complete OFFLINE_STALE; then
     co=""; [[ -f "$WORK/OFFLINE_STALE/check.out" ]] && co=$(<"$WORK/OFFLINE_STALE/check.out")
     [[ "$co" == *"Processing log file: $WORK/OFFLINE_STALE/kern.log"* ]] && ok "OFFLINE_STALE: precondition — check entry point processed the file" \
@@ -609,13 +611,24 @@ fi
 echo; echo "[OFFLINE-FRESH-FILE] recent valid scan in the file -> enforced per policy"
 OF=203.0.113.81
 { kline -2 22 $OF; kline -1 80 $OF; kline -1 443 $OF; kline 0 3306 $OF; kline 0 8080 $OF; } > "$FX/offline_fresh"
-ENTRY=check run_arm OFFLINE_FRESH file "$FX/offline_fresh"
+ENTRY=check-ban run_arm OFFLINE_FRESH file "$FX/offline_fresh"
 if arm_complete OFFLINE_FRESH; then
     co=""; [[ -f "$WORK/OFFLINE_FRESH/check.out" ]] && co=$(<"$WORK/OFFLINE_FRESH/check.out")
     [[ "$co" == *"Processing log file: $WORK/OFFLINE_FRESH/kern.log"* ]] && ok "OFFLINE_FRESH: precondition — check entry point processed the file" \
         || no "OFFLINE_FRESH: check entry point not exercised" "$co"
     banned_as OFFLINE_FRESH $OF strobe && ok "OFFLINE_FRESH: recent strobe enforced" || no "OFFLINE_FRESH: recent scan not enforced" "$(witness OFFLINE_FRESH)"
 fi
+echo; echo "[REPORT-ONLY] the same recent scan without --ban -> named, nothing banned, nothing written"
+for a in REPORT_ONLY REPORT_ONLY_J; do
+    src="file"; [[ "$a" == *_J ]] && src=journal
+    ENTRY=check run_arm "$a" "$src" "$FX/offline_fresh"
+    arm_complete "$a" || continue
+    co=""; [[ -f "$WORK/$a/check.out" ]] && co=$(<"$WORK/$a/check.out")
+    [[ "$co" == *"Found: $OF, strobe scan"* && "$co" == *"nothing was banned"* ]] && ok "$a: the scan is named" || no "$a: scan not reported" "$co"
+    not_banned "$a" $OF && ok "$a: no ban" || no "$a: a report banned" "$(witness "$a")"
+    left=$(find "$WORK/$a/data" "$WORK/$a/log" -type f ! -name portscan-classic.log 2>/dev/null) || left=""
+    [[ -z "$left" ]] && ok "$a: no event, state or read position is written" || no "$a: written" "$left"
+done
 
 echo; echo "================================================================="
 echo "Results: PASS=$PASS  FAIL=$FAIL"

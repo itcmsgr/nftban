@@ -21,17 +21,21 @@
 package setsync
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/nftables"
 	"github.com/itcmsgr/nftban/internal/safety"
+	"golang.org/x/sys/unix"
 )
 
 // addSetElementsBatch adds a single batch of IPs or CIDRs
@@ -153,8 +157,20 @@ func (m *NFTManager) addSetElementsBatch(set *nftables.Set, ips []string) error 
 // The netlink library doesn't properly handle interval markers for single IPs,
 // which can cause corrupted ranges like "1.2.3.4-255.255.255.255".
 func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout time.Duration) error {
+	if timeout < 0 {
+		return fmt.Errorf("%s: invalid timeout %s", ipStr, timeout) // v1.242: it was written as permanent
+	}
+	if timeout > 0 {
+		var err error
+		if set, err = m.setForTimed(set); err != nil {
+			return err
+		}
+	}
 	if isWhitelistSet(set) {
 		return m.addWhitelistElement(set, ipStr, timeout) // v1.241: never through nft's auto-merge
+	}
+	if isBanRangeSet(set) {
+		return m.addBanSpan(set, ipStr, timeout) // v1.242: the same for network bans
 	}
 	release, err := BeginWrite()
 	if err != nil {
@@ -201,6 +217,8 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	}
 
 	// Non-interval sets: use netlink directly
+	hashWriteMu.Lock() // v1.242: no other ban, unban or part of an import between the read and the write
+	defer hashWriteMu.Unlock()
 	var key []byte
 	if set.KeyType == nftables.TypeIPAddr {
 		key = ip.To4()
@@ -249,11 +267,8 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	// would shorten the ban. Permanent element -> unchanged; remaining >= requested -> unchanged;
 	// remaining < requested -> extended (delete + add in ONE transaction, the IP is never absent).
 	if timeout > 0 {
-		rconn, err := m.readConn()
-		if err != nil {
-			return err
-		}
-		current, err := rconn.GetSetElements(set)
+		// v1.242: only this element is read. The read of the whole set took 0.14 s with 20000 bans.
+		current, err := m.lookupHashElement(set, key)
 		if err != nil {
 			return fmt.Errorf("failed to read %s before timed add: %w", set.Name, err)
 		}
@@ -297,6 +312,28 @@ func (m *NFTManager) AddIPWithTimeout(set *nftables.Set, ipStr string, timeout t
 	return nil
 }
 
+// setForTimed returns set for the write of a timed element. A caller can hold a set from before a
+// rebuild, so the live one decides whether it takes a time.
+func (m *NFTManager) setForTimed(set *nftables.Set) (*nftables.Set, error) {
+	if set.HasTimeout {
+		return set, nil
+	}
+	live, err := m.FindSetInTable(set.Table, set.Name)
+	if err != nil {
+		return nil, err
+	}
+	if live == nil || !live.HasTimeout {
+		return nil, errNoTimeoutSupport(set)
+	}
+	return live, nil
+}
+
+// errNoTimeoutSupport refuses a timed element for a set without the timeout flag (v1.242): the library
+// would leave out the time without an error, and the ban would be permanent.
+func errNoTimeoutSupport(set *nftables.Set) error {
+	return fmt.Errorf("%s: the live set has no timeout support, a timed ban would become permanent; run 'nftban firewall rebuild'", set.Name)
+}
+
 // timedAddAction is what a timed add does to an element that may already be in the set.
 type timedAddAction int
 
@@ -306,7 +343,7 @@ const (
 	timedAddExtend                       // remaining time < requested: replace with the requested timeout
 )
 
-// planTimedAdd decides a timed add of key (timeout > 0) against the set's current elements:
+// planTimedAdd decides a timed add of key (timeout > 0) against the element the set holds for it, if any:
 // the later expiry wins and a permanent element is never given a timeout. Pure (unit-tested).
 func planTimedAdd(current []nftables.SetElement, key []byte, timeout time.Duration) timedAddAction {
 	for _, e := range current {
@@ -332,9 +369,15 @@ type upsertConn interface {
 	Flush() error
 }
 
-// upsertMaxCommits bounds UpsertPermanentElements: the first commit, plus one corrective commit
-// when the verification read shows another writer changed some of the elements meanwhile.
+// upsertMaxCommits bounds UpsertPermanentElements: every element is written at most twice, the second
+// time when the verification read shows that another writer changed it meanwhile.
 const upsertMaxCommits = 2
+
+// upsertPart is how many elements one transaction of UpsertPermanentElements writes (v1.242). A
+// transaction is one netlink send, and the kernel refuses a send that is larger than the send buffer of
+// the socket (EMSGSIZE; 212992 bytes by default). A part of 1000 IPv6 addresses that are all replaced
+// has 56 KB. All in one transaction failed from 13245 new IPv4 and 7584 new IPv6 addresses.
+const upsertPart = replaceAddBatch
 
 // planPermanentUpsert compares the wanted canonical keys with the set's current elements:
 // absent -> add; present WITH a timeout -> replace (audit H11: a plain add keeps the timeout);
@@ -361,11 +404,10 @@ func planPermanentUpsert(current []nftables.SetElement, want [][]byte) (add, rep
 	return add, replace, unchanged
 }
 
-// commitPermanentUpsert applies one plan in ONE transaction on conn: the timed elements are
+// commitPermanentUpsert applies one part of a plan in ONE transaction on conn: the timed elements are
 // deleted and every add/replace key is added permanent, all queued in replaceAddBatch batches
 // (queueInBatches, shared with ReplaceSetElements) and committed by a single Flush. The kernel
-// applies all of it or none of it: a replaced element is never absent, and no element is
-// committed unless the whole plan is.
+// applies all of it or none of it: a replaced element is never absent.
 func commitPermanentUpsert(conn upsertConn, set *nftables.Set, add, replace [][]byte) error {
 	els := func(keys [][]byte) []nftables.SetElement {
 		out := make([]nftables.SetElement, len(keys))
@@ -396,26 +438,64 @@ func commitPermanentUpsert(conn upsertConn, set *nftables.Set, add, replace [][]
 // AddIPWithTimeout(ip, 0): absent -> added; timed -> replaced in the same transaction (H11);
 // permanent -> unchanged.
 //
-// Each plan commits atomically (commitPermanentUpsert). A verification read follows every commit.
-// If another writer changed wanted elements meanwhile (a timed ban added after our read, an
-// expiry, an unban), one corrective plan is committed; durable blacklist.d intent wins over a
-// concurrent timed ban. A commit the kernel rejects (ENOENT: a timed element expired before the
-// commit; EEXIST) applied NOTHING, so it is re-planned from a fresh read within the same bound.
+// A plan is written in parts of upsertPart elements, the replaced ones first, each part in its own
+// transaction and write section (commitPermanentUpsert; v1.242, before that all in one, which a large
+// list did not fit). Bans, unbans and a rebuild run between the parts. A verification read follows. If
+// another writer changed wanted elements meanwhile (a timed ban added after our read, an expiry), one
+// corrective round is written; durable blacklist.d intent wins over a concurrent timed ban. A part the
+// kernel rejects (ENOENT: a timed element expired before the commit; EEXIST) applied NOTHING, so it is
+// re-planned from a fresh read within the same bound. An address unbanned since the sync began
+// (CollectUnbans) is left out.
+//
+// A part that fails for another reason applied nothing either; what was in the set stays, the parts
+// before and after it are loaded, and the error says how many are missing. The next call reads the set
+// and adds what is missing.
 //
 // Accounting follows ACKNOWLEDGED commits only, each key counted once, so a retry never counts
-// twice. Converged reports whether the final read showed every wanted key present and permanent;
-// Converged=false with a nil error means "applied, not verified converged" (another writer kept
-// changing them). NOT solved here (stage 2 snapshot boundary): a concurrent unban of a key that
-// is still in blacklist.d is re-added by this sync, exactly as the per-IP loop did.
+// twice. Converged reports whether the final read, or a lookup of what it did not show (confirmUnseen),
+// found every wanted key present and permanent; Converged=false with a nil error means "applied, not
+// verified converged" (another writer kept changing them).
 func (m *NFTManager) UpsertPermanentElements(set *nftables.Set, values []string) (*SyncStats, error) {
-	release, err := BeginWrite()
-	if err != nil {
-		return &SyncStats{SetName: set.Name, TotalDesired: len(values), Error: err}, err
-	}
-	defer release()
-	return upsertPermanentElements(set, values,
+	st, err := upsertPermanentElements(set, values,
 		func() (setReader, error) { return m.readConn() },
 		func() (upsertConn, error) { return m.txConn() })
+	if err != nil || st.Converged {
+		return st, err
+	}
+	started := time.Now()
+	if conn, derr := m.lookupConn(); derr == nil {
+		confirmUnseen(set, st, func(key []byte) ([]nftables.SetElement, error) { return lookupElementOn(conn, set, key) })
+		_ = conn.Close()
+	}
+	st.unseen = nil
+	st.Duration += time.Since(started)
+	return st, nil
+}
+
+// confirmUnseen asks the kernel for each address that the final read did not show as permanent. The
+// kernel gives a set out in parts and goes on by position: when an element is removed between two parts
+// (an unban, a ban that ends), a read leaves out elements that are there, and not every kernel marks
+// such a read as interrupted. 'nftban sync' then reported a complete import as partial (v1.242). The
+// first address that is not permanent ends the pass, and one that cannot be looked up counts as not
+// verified. An address unbanned since the sync began is not missing.
+func confirmUnseen(set *nftables.Set, st *SyncStats, lookup func(key []byte) ([]nftables.SetElement, error)) {
+	for _, k := range st.unseen {
+		els, err := lookup(k)
+		if err != nil {
+			return
+		}
+		if len(els) == 1 && els[0].Timeout == 0 && els[0].Expires == 0 {
+			continue
+		}
+		hashWriteMu.Lock()
+		still := withoutUnbanned(set, [][]byte{k})
+		hashWriteMu.Unlock()
+		if len(still) > 0 {
+			return
+		}
+		st.IPsUnbanned++
+	}
+	st.Converged = true
 }
 
 // setReader is the subset of *nftables.Conn the upsert reads with (unit-testable).
@@ -452,8 +532,15 @@ func upsertPermanentElements(set *nftables.Set, values []string,
 	}
 
 	counted := make(map[string]struct{}, len(want)) // keys already counted as Added/Replaced
-	commits := 0
-	for first := true; ; first = false {
+	count := func(keys [][]byte, n *int) {
+		for _, k := range keys {
+			if _, c := counted[string(k)]; !c {
+				counted[string(k)] = struct{}{}
+				*n++
+			}
+		}
+	}
+	for round := 0; ; round++ {
 		rconn, err := read()
 		if err != nil {
 			return done(err)
@@ -462,8 +549,12 @@ func upsertPermanentElements(set *nftables.Set, values []string,
 		if err != nil {
 			return done(fmt.Errorf("upsert %s: read set: %w", set.Name, err))
 		}
+		hashWriteMu.Lock()
+		still := withoutUnbanned(set, want)
+		hashWriteMu.Unlock()
+		stats.IPsUnbanned, want = stats.IPsUnbanned+len(want)-len(still), still
 		add, replace, unchanged := planPermanentUpsert(current, want)
-		if first {
+		if round == 0 {
 			stats.TotalCurrent = len(current)
 			stats.IPsUnchanged = unchanged
 		}
@@ -471,32 +562,79 @@ func upsertPermanentElements(set *nftables.Set, values []string,
 			stats.Converged = true
 			return done(nil)
 		}
-		if commits == upsertMaxCommits {
+		if round == upsertMaxCommits {
+			stats.unseen = append(add, replace...)
 			return done(nil) // applied what the kernel acknowledged; not verified converged
+		}
+		missing, firstErr := 0, error(nil)
+		for len(add)+len(replace) > 0 {
+			r := min(len(replace), upsertPart)
+			a := min(len(add), upsertPart-r)
+			failed, err := writeUpsertPart(set, add[:a], replace[:r], tx, func(add, replace [][]byte) {
+				count(add, &stats.IPsAdded)
+				count(replace, &stats.IPsReplaced)
+			})
+			add, replace = add[a:], replace[r:]
+			if errors.Is(err, errUpsertStopped) {
+				return done(fmt.Errorf("%w; %d addresses not written", err, failed+missing+len(add)+len(replace)))
+			}
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			missing += failed
+		}
+		if firstErr != nil {
+			return done(fmt.Errorf("%w; %d addresses not written", firstErr, missing))
+		}
+	}
+}
+
+// errUpsertStopped: no transaction can be opened now (write gate, a rebuild holds the boundary).
+var errUpsertStopped = errors.New("import stopped")
+
+// writeUpsertPart writes one part in its own write section and reports what the kernel acknowledged.
+// failed is the number of elements it could not write; a part rejected with ENOENT or EEXIST is not
+// failed, the next round plans it again. A part that is still too large for the send buffer of this
+// host is halved.
+func writeUpsertPart(set *nftables.Set, add, replace [][]byte, tx func() (upsertConn, error),
+	written func(add, replace [][]byte)) (failed int, err error) {
+	err = func() error {
+		release, err := BeginWrite()
+		if err != nil {
+			return fmt.Errorf("upsert %s: %w: %w", set.Name, errUpsertStopped, err)
+		}
+		defer release()
+		hashWriteMu.Lock()
+		defer hashWriteMu.Unlock()
+		add, replace = withoutUnbanned(set, add), withoutUnbanned(set, replace)
+		if len(add)+len(replace) == 0 {
+			return nil
 		}
 		conn, err := tx()
 		if err != nil {
-			return done(err)
+			return fmt.Errorf("upsert %s: %w: %w", set.Name, errUpsertStopped, err)
 		}
-		commits++
-		if err := commitPermanentUpsert(conn, set, add, replace); err != nil {
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrExist) {
-				continue // rejected as a whole: nothing applied, re-plan from a fresh read
-			}
-			return done(err)
+		return commitPermanentUpsert(conn, set, add, replace)
+	}()
+	switch n := len(add) + len(replace); {
+	case err == nil:
+		written(add, replace)
+		return 0, nil
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrExist):
+		return 0, nil
+	case errors.Is(err, unix.EMSGSIZE) && n > 1:
+		a, r := (len(add)+1)/2, len(replace)/2
+		f1, err1 := writeUpsertPart(set, add[:a], replace[:r], tx, written)
+		if errors.Is(err1, errUpsertStopped) {
+			return n, err1
 		}
-		for _, k := range add {
-			if _, c := counted[string(k)]; !c {
-				counted[string(k)] = struct{}{}
-				stats.IPsAdded++
-			}
+		f2, err2 := writeUpsertPart(set, add[a:], replace[r:], tx, written)
+		if err1 == nil {
+			err1 = err2
 		}
-		for _, k := range replace {
-			if _, c := counted[string(k)]; !c {
-				counted[string(k)] = struct{}{}
-				stats.IPsReplaced++
-			}
-		}
+		return f1 + f2, err1
+	default:
+		return n, err
 	}
 }
 
@@ -551,6 +689,12 @@ func (m *NFTManager) addIPWithTimeoutCLI(set *nftables.Set, ipStr string, timeou
 func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
 	if isWhitelistSet(set) {
 		return m.deleteWhitelistElements(set, ips) // v1.241: neighbours keep their own lifetime
+	}
+	if isBanRangeSet(set) {
+		if err := m.cutBanTokens(set, ips); !errors.Is(err, os.ErrNotExist) { // v1.242: the same
+			return err
+		}
+		return nil // the batch delete has never reported an absent element
 	}
 	release, err := BeginWrite()
 	if err != nil {
@@ -612,7 +756,13 @@ func (m *NFTManager) DeleteSetElements(set *nftables.Set, ips []string) error {
 		return fmt.Errorf("failed to delete elements: %w", err)
 	}
 
-	if err := conn.Flush(); err != nil {
+	hashWriteMu.Lock()
+	defer hashWriteMu.Unlock()
+	err = conn.Flush()
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		noteUnbanned(set, elements) // v1.242: an import that runs now must not bring them back
+	}
+	if err != nil {
 		return fmt.Errorf("failed to flush delete elements: %w", err)
 	}
 
@@ -799,6 +949,9 @@ func (m *NFTManager) DeleteSetElementExact(set *nftables.Set, element string) er
 	if !set.Interval && !strings.Contains(element, "/") {
 		return m.DeleteSetElements(set, []string{element})
 	}
+	if isBanRangeSet(set) {
+		return m.cutBanTokens(set, []string{element})
+	}
 	return nftDeleteElementExact(nftFamily(set.Table.Family == nftables.TableFamilyIPv4), set.Table.Name, set.Name, element)
 }
 
@@ -830,33 +983,89 @@ func (m *NFTManager) DeleteAddressUncovered(set *nftables.Set, ip string) error 
 
 // nftElementSpans reads the elements of an nft set listing ("elements = { a, b/n, c-d timeout … }").
 func nftElementSpans(listing string, v4 bool) ([]wlSpan, error) {
-	_, body, found := strings.Cut(listing, "elements = {")
-	if !found {
-		return nil, nil // an empty set
+	spans, err := nftTimedSpans(listing, v4, time.Now())
+	for i := range spans {
+		spans[i].expires = time.Time{}
 	}
-	body, _, found = strings.Cut(body, "}")
-	if !found {
-		return nil, fmt.Errorf("incomplete nft listing")
-	}
-	var spans []wlSpan
-	for _, el := range strings.Split(body, ",") {
-		fields := strings.Fields(el) // the element, then its timeout
-		if len(fields) == 0 {
-			continue
-		}
-		s, err := parseWLSpan(fields[0], v4)
-		if err != nil {
-			return nil, err
-		}
-		spans = append(spans, s)
+	return spans, err
+}
+
+// nftTimedSpans is nftElementSpans with the end of the timed elements, counted from now.
+func nftTimedSpans(listing string, v4 bool, now time.Time) (spans []wlSpan, err error) {
+	err = scanTimedSpans(strings.NewReader(listing), v4, now, func(s wlSpan) { spans = append(spans, s) })
+	if err != nil {
+		return nil, err
 	}
 	return spans, nil
 }
 
+// scanTimedSpans reads a listing without holding it as a whole: a ban set can have 100000 elements.
+func scanTimedSpans(r io.Reader, v4 bool, now time.Time, each func(wlSpan)) error {
+	br := bufio.NewReader(r)
+	for {
+		head, err := br.ReadSlice('{')
+		if errors.Is(err, io.EOF) {
+			return nil // an empty set
+		}
+		if err != nil {
+			return err
+		}
+		if bytes.HasSuffix(head, []byte("elements = {")) {
+			break
+		}
+	}
+	for last := false; !last; {
+		el, err := br.ReadSlice(',')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		el, _, last = bytes.Cut(bytes.TrimSuffix(el, []byte(",")), []byte("}"))
+		if err != nil && !last {
+			return fmt.Errorf("incomplete nft listing")
+		}
+		fields := bytes.Fields(el) // the element, then its timeout
+		if len(fields) == 0 {
+			continue
+		}
+		s, err := parseWLSpan(string(fields[0]), v4)
+		if err != nil {
+			return err
+		}
+		if len(fields) > 1 && string(fields[1]) == "timeout" {
+			// "timeout 1h expires 59m58s120ms"; right after the write without "expires".
+			left, err := nftDuration(string(fields[len(fields)-1]))
+			if err != nil {
+				return fmt.Errorf("lifetime of %s: %w", fields[0], err)
+			}
+			s.expires = now.Add(left)
+		}
+		each(s)
+	}
+	return nil
+}
+
+// nftDuration reads a time of the nft program: "1d2h3m4s5ms".
+func nftDuration(s string) (time.Duration, error) {
+	days, rest, found := strings.Cut(s, "d")
+	if !found {
+		return time.ParseDuration(s)
+	}
+	n, err := strconv.Atoi(days)
+	if err != nil {
+		return 0, fmt.Errorf("invalid time %q", s)
+	}
+	var d time.Duration
+	if rest != "" {
+		if d, err = time.ParseDuration(rest); err != nil {
+			return 0, err
+		}
+	}
+	return d + time.Duration(n)*24*time.Hour, nil
+}
+
 // OpenRange removes what an interval ban set holds inside cidr, except the ranges in keep, which
-// other bans still need. The nft program cuts a merged element around a deleted part, so only the
-// parts that nothing else covers are deleted, nothing is added back and no other ban is open for a
-// moment. The set is read again: covered is what stays blocked inside cidr because of keep, and
+// other bans still need. Only the parts that nothing else covers are cut out, in one transaction,
+// so no other ban is open for a moment. The set is read again: covered is what stays blocked inside cidr because of keep, and
 // anything else that stays blocked is an error (v1.241: a range held in several parts was "not in
 // the set", and a range inside a kept one was cut out of it).
 func (m *NFTManager) OpenRange(set *nftables.Set, cidr string, keep []string) (removed bool, covered []string, err error) {
@@ -909,15 +1118,8 @@ func (m *NFTManager) OpenRange(set *nftables.Set, cidr string, keep []string) (r
 		return false, nil, err
 	}
 	if len(free) > 0 {
-		const batch = 1000 // one command line
-		for i := 0; i < len(free); i += batch {
-			parts := make([]string, 0, batch)
-			for _, s := range free[i:min(i+batch, len(free))] {
-				parts = append(parts, s.String())
-			}
-			if err := m.DeleteSetElementExact(set, strings.Join(parts, ", ")); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false, nil, err
-			}
+		if err := m.cutBanSpans(set, free); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, nil, err
 		}
 		if held, free, err = read(); err != nil {
 			return false, nil, err
@@ -985,7 +1187,14 @@ func (m *NFTManager) ReplaceCIDRUnion(set *nftables.Set, elements []string) erro
 	default:
 		return fmt.Errorf("unsupported table family: %v", set.Table.Family)
 	}
-	return replaceSetElementsViaFile(family, set.Table.Name, set.Name, elements)
+	at := time.Now()
+	if isBanRangeSet(set) {
+		elements = WithoutCovered(elements, family == "ip")
+	}
+	if err := replaceSetElementsViaFile(family, set.Table.Name, set.Name, elements); err != nil {
+		return err
+	}
+	return m.settleRendered(set, elements, at) // v1.242: a permanent ban keeps its place when a timed one ends
 }
 
 // CanonicalCIDRElements validates, deduplicates and merges CIDRs into the element

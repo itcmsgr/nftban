@@ -33,7 +33,8 @@
 //   - blacklist_manual_*: blacklist.d single IPs + every kernel element (kernel-only
 //     permanent bans and timed bans with remaining TTL); blacklist.d permanence wins.
 //   - blacklist_*: union of feed files, geoban.d and blacklist.d CIDRs (as the daemon's
-//     full sync builds it) + kernel elements with a timeout.
+//     full sync builds it) + kernel elements with a timeout. While one of these sources cannot
+//     be read, also the kernel's permanent elements: what it holds is unknown, not removed.
 //   - http_bot_*, port_allow_*: every kernel element, remaining TTL.
 //   - never-ban: every element bound for a drop set passes the same authority Ban() uses.
 //   - port sets, ssh_ports, forwarding sets: rendered by the schema itself, not here.
@@ -45,6 +46,7 @@
 package ruleset
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -115,6 +117,9 @@ type Result struct {
 	Exempt   int // elements refused by the never-ban authority
 	// Omitted are union inputs dropped WHOLE at the exemption split limit (a gap, named).
 	Omitted []string
+	// Unread names the ban sources (blacklist.d, country lists, GeoBan switch) that exist and could
+	// not be read; the kernel's permanent network bans were kept because of it (v1.242).
+	Unread error
 	// CampaignRefused are campaign_prefix_ipv4 elements not carried: untimed (a campaign ban is
 	// never permanent), a range key, or a prefix the never-ban authority does not admit whole.
 	CampaignRefused int
@@ -166,10 +171,11 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	wl4, wl6, wlExpiry := state.GetWhitelistSnapshotWithExpiry()
 	bl4, bl6 := state.GetBlacklistSnapshot()
 
-	unionV4, unionV6, err := durableUnion(opts, bl4, bl6, false)
+	unionV4, unionV6, unread, err := durableUnion(opts, bl4, bl6, false)
 	if err != nil {
 		return nil, err
 	}
+	res.Unread = errors.Join(state.BlacklistReadError(), unread)
 	trust := trustPrefixes(filepath.Join(opts.DataDir, "trust"))
 	now := time.Now()
 
@@ -264,6 +270,13 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 
 		// blacklist_*: the durable union + kernel timed elements (never-ban subtracted).
 		bset := "blacklist_" + f.suffix
+		kernel, err = read(f.name, bset)
+		if err != nil {
+			return nil, fmt.Errorf("read %s %s: %w", f.name, bset, err)
+		}
+		if res.Unread != nil { // v1.242: keep what the unreadable source put there
+			union = append(union, PermanentPrefixes(kernel)...)
+		}
 		kept, removed, omitted := ex.SubtractExempt(union)
 		res.Exempt += removed
 		res.Omitted = append(res.Omitted, omitted...)
@@ -275,13 +288,9 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 		for _, c := range canon {
 			keyed[c] = c
 		}
-		kernel, err = read(f.name, bset)
-		if err != nil {
-			return nil, fmt.Errorf("read %s %s: %w", f.name, bset, err)
-		}
 		for _, e := range kernel {
 			if !e.HasTimeout {
-				continue // permanent interval elements are re-derived from their sources
+				continue // permanent interval elements are re-derived from their sources (or kept above)
 			}
 			// A range key ("a-b", auto-merged by the kernel) cannot be split here; it is
 			// carried as is. An address or prefix that covers a never-ban address is not.
@@ -291,11 +300,14 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 					continue
 				}
 			}
+			if _, durable := keyed[e.Key]; durable {
+				continue // v1.242: the stored permanent ban wins over a kernel timed copy
+			}
 			if v, ok := carry(e, opts.CommitMargin, res); ok {
 				keyed[e.Key] = v
 			}
 		}
-		add(f, bset, values(keyed))
+		add(f, bset, nftsync.WithoutCovered(values(keyed), f.v4))
 
 		// Runtime-only sets: carried whole.
 		for _, set := range carriedTimedSets[f.v4] {
@@ -376,7 +388,7 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	}
 
 	if opts.MaxElements > 0 && total > opts.MaxElements {
-		return nil, fmt.Errorf("%w: %d elements > limit %d", ErrOversized, total, opts.MaxElements)
+		return nil, fmt.Errorf("%w: %d entries, limit %d", ErrOversized, total, opts.MaxElements)
 	}
 	for _, p := range plans {
 		writeAdds(&script, p.fam.name, p.set, p.keys)
@@ -397,7 +409,7 @@ func StoredBanRanges(opts Options, v4 bool) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load blacklists: %w", err)
 	}
-	union, union6, err := durableUnion(opts, slices.Collect(maps.Keys(bl4)), slices.Collect(maps.Keys(bl6)), true)
+	union, union6, _, err := durableUnion(opts, slices.Collect(maps.Keys(bl4)), slices.Collect(maps.Keys(bl6)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -415,8 +427,8 @@ func StoredBanRanges(opts Options, v4 bool) ([]string, error) {
 // refused rather than dropping or guessing the feed protection.
 //
 // Country lists: a boot, reload or rebuild loads the firewall without the lists it cannot read
-// (complete=false); with complete=true such a list is an error too.
-func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []string, err error) {
+// (complete=false) and gets the reason in unread; with complete=true such a list is an error.
+func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []string, unread, err error) {
 	_, cidr4 := splitCIDRs(bl4)
 	_, cidr6 := splitCIDRs(bl6)
 	v4 = append(v4, cidr4...)
@@ -425,12 +437,18 @@ func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []stri
 	feedsDir := filepath.Join(opts.DataDir, "feeds")
 	fd, derr := feeds.Evaluate(opts.ConfigDir, opts.DataDir, opts.FeedsMaster)
 	if derr != nil {
-		return nil, nil, fmt.Errorf("feed authority: %w", derr)
+		return nil, nil, nil, fmt.Errorf("feed authority: %w", derr)
+	}
+	if complete && fd.DamagedErr != nil {
+		return nil, nil, nil, fmt.Errorf("feed lists: %w", fd.DamagedErr)
+	}
+	if fd.DamagedErr != nil { // v1.242: the ranges in the firewall stay, as for a country list
+		unread = fmt.Errorf("feed lists: %w", fd.DamagedErr)
 	}
 	if len(fd.Enforced) > 0 {
 		ip4, ip6, cidrs4, cidrs6, ferr := feeds.LoadEnforcedFeeds(feedsDir, fd.Enforced)
 		if ferr != nil {
-			return nil, nil, fmt.Errorf("load feeds: %w", ferr)
+			return nil, nil, nil, fmt.Errorf("load feeds: %w", ferr)
 		}
 		for ip := range ip4 {
 			v4 = append(v4, ip+"/32")
@@ -449,28 +467,100 @@ func durableUnion(opts Options, bl4, bl6 []string, complete bool) (v4, v6 []stri
 	geoDir := filepath.Join(opts.ConfigDir, "geoban.d")
 	// v1.241: same switch as the daemon's full sync; boot, reload and rebuild agree with it.
 	off, serr := util.GeobanSwitch(opts.ConfigDir)
-	if complete && serr != nil {
-		return nil, nil, fmt.Errorf("geoban switch: %w", serr)
-	}
-	hasBans, derr := hasGeobanBanFiles(geoDir)
-	if complete && derr != nil {
-		return nil, nil, fmt.Errorf("country lists: %w", derr)
-	}
-	if !off && hasBans {
-		load := func() (*model.SetData, error) { return geoban.Build(geoDir, nil) }
+	if serr != nil {
+		serr = fmt.Errorf("geoban switch: %w", serr)
 		if complete {
-			load = func() (*model.SetData, error) { return geoban.BuildComplete(geoDir) }
+			return nil, nil, nil, serr
 		}
-		data, gerr := load()
-		if gerr != nil {
-			return nil, nil, fmt.Errorf("build geoban: %w", gerr)
+		if off { // "off" may be wrong without that file
+			unread = errors.Join(unread, serr)
 		}
-		if data != nil {
+	}
+	if complete || !off {
+		data, gerr := CountryBans(geoDir)
+		if complete && gerr != nil {
+			return nil, nil, nil, gerr
+		}
+		unread = errors.Join(unread, gerr)
+		if !off && data != nil {
 			v4 = append(v4, data.IPv4...)
 			v6 = append(v6, data.IPv6...)
 		}
 	}
-	return v4, v6, nil
+	return v4, v6, unread, nil
+}
+
+// CountryBans loads the country lists in geoDir (nil: no country is listed). When the directory, a
+// country file or an exception file exists and cannot be read, the error names it and the data holds
+// only what can be used without it: the other countries, or nothing while an exception is unknown.
+// Used by the ruleset content and by the daemon's full sync, so that both answer the same.
+func CountryBans(geoDir string) (*model.SetData, error) {
+	hasBans, err := hasGeobanBanFiles(geoDir)
+	if err != nil {
+		return nil, fmt.Errorf("country lists: %w", err)
+	}
+	if !hasBans {
+		return nil, nil
+	}
+	data, err := geoban.BuildComplete(geoDir)
+	if err == nil {
+		return data, nil
+	}
+	err = fmt.Errorf("country lists: %w", err)
+	readable, berr := geoban.Build(geoDir, nil)
+	if berr != nil {
+		return nil, err
+	}
+	return readable, err
+}
+
+// PermanentPrefixes returns the elements without a timeout as prefixes; a range that the kernel
+// merged ("a-b") becomes the prefixes that cover exactly it.
+func PermanentPrefixes(elements []Element) []string {
+	var out []string
+	for _, e := range elements {
+		if e.HasTimeout {
+			continue
+		}
+		if p, err := netip.ParsePrefix(e.Key); err == nil {
+			out = append(out, p.Masked().String())
+			continue
+		}
+		first, last, isRange := strings.Cut(e.Key, "-")
+		if !isRange {
+			last = first
+		}
+		from, err1 := netip.ParseAddr(first)
+		to, err2 := netip.ParseAddr(last)
+		if err1 != nil || err2 != nil || from.BitLen() != to.BitLen() {
+			continue
+		}
+		for from.IsValid() && !to.Less(from) {
+			p := netip.PrefixFrom(from, from.BitLen())
+			end := from
+			for p.Bits() > 0 { // widen while it starts at from and ends inside the range
+				w := netip.PrefixFrom(from, p.Bits()-1)
+				l := lastAddress(w)
+				if w.Masked().Addr() != from || to.Less(l) {
+					break
+				}
+				p, end = w, l
+			}
+			out = append(out, p.String())
+			from = end.Next()
+		}
+	}
+	return out
+}
+
+// lastAddress is the last address of p.
+func lastAddress(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 1 << (7 - i%8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }
 
 // hasGeobanBanFiles: a directory that does not exist holds no country bans and is no error.
@@ -478,6 +568,10 @@ func hasGeobanBanFiles(dir string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
+			// A broken link gives ENOENT too: present, and its country bans are unknown.
+			if _, lerr := os.Lstat(dir); lerr == nil {
+				return false, fmt.Errorf("%s is present but cannot be opened (broken link or mount): %w", dir, err)
+			}
 			err = nil
 		}
 		return false, err

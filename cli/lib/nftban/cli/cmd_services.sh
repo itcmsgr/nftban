@@ -244,7 +244,7 @@ nftban_services_check_health() {
 # nftban_services_show_help - Show help message
 #
 nftban_services_show_help() {
-    nftban_banner "services" 2>/dev/null || echo "NFTBan${NFTBAN_VERSION:+ v$NFTBAN_VERSION}"
+    nftban_banner
     echo ""
     echo "USAGE:"
     echo "    nftban services <command>"

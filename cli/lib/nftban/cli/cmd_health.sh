@@ -190,6 +190,13 @@ nftban_cmd_health() {
                 # recorded as WARNING, so 'nftban status' does not show health as protected.
                 local _hc_rec="$_hc_rc"
                 if [[ "$_hc_rc" == 0 ]] && (( ${_NFTBAN_HEALTH_MODULE_ATTENTION:-0} >= 1 )); then _hc_rec=1; fi
+                # v1.242: the same for a finding of the validator. 'health' said "Action needed: WARN"
+                # and status "Modules: DEGRADED" while the recorded result said PROTECTED. A module
+                # state that nobody could read is recorded as UNKNOWN. The exit code is unchanged.
+                case "$_hc_rc:${_NFTBAN_HEALTH_FINDING_LEVEL:-none}" in
+                    0:unknown) _hc_rec=unknown ;;
+                    0:warn)    _hc_rec=1 ;;
+                esac
                 nftban_health_write_status_cache "$_hc_rec"
             fi
             return "$_hc_rc"
@@ -394,9 +401,9 @@ DIAGNOSTICS:
     pro                     Check NFTBan Pro subscription status
     registries              Check registry files validity
     install, verify         Verify installation completeness
-    conflicts [--fix]       Detect conflicting firewalls
-                            --fix: backs up their state, then disables the running ones
-                            (fail2ban, ufw, firewalld, CSF, iptables service); asks first
+    conflicts [--fix]       Detect conflicting firewalls; NFTBan never changes another firewall
+                            and never fail2ban. --fix: removes empty left-over nftables
+                            tables, only when no other firewall is active
     config [--verbose]      Show module and config status
     resources [--json]      Show detected hardware and effective NFTBan resource limits
                             Compares calculated health-service policy with effective
@@ -466,7 +473,7 @@ HEALTH STATUS CODES:
 
 EXIT CODES (check / default call):
     0  protected, idle or converging
-    1  degraded
+    1  degraded, or NFTBan may not write firewall rules (new bans are not applied)
     2  down (or the truth could not be collected)
 
 EXIT CODES (fix):
@@ -486,8 +493,6 @@ NOTES:
     - Run 'check' after 'fix' to verify repairs
     - 'check' and the default call never change anything; only 'fix'/'enforce',
       'diagnostics --auto-heal' and 'conflicts --fix' change state
-
-NFTBan — Open-source Linux IPS and nftables firewall manager
 EOF
 }
 
@@ -541,6 +546,32 @@ _nftban_health_ban_persistence_dirs() {
     )
 }
 
+# v1.242 HEALTH-FORWARD-CHECKS: the four forward checks of core/nftban_health_checks_security.sh as
+# findings (a JSON array), so that plain health shows what `nftban health diagnostics` shows. In a
+# subshell: their result arrays stay out of this command. A check without a result is UNKNOWN.
+_nftban_health_forward_findings() {
+    (
+        declare -A NFTBAN_HEALTH_ISSUES=() NFTBAN_HEALTH_RESULTS=()
+        declare -a NFTBAN_HEALTH_WARNINGS=()
+        : "${HEALTH_OK:=0}" "${HEALTH_WARNING:=1}" "${HEALTH_UNKNOWN:=6}"
+        declare -F nftban_health_check_forward_egress >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_security.sh" >/dev/null 2>&1 || true
+        _c="" _w="" _code=""
+        for _c in forward_egress forward_route_subnet forward_wan_internal forward_hostzone_whitelist; do
+            "nftban_health_check_$_c" >/dev/null 2>&1 || true
+            case "${NFTBAN_HEALTH_RESULTS[$_c]:-}" in
+                "$HEALTH_OK"|"$HEALTH_WARNING") ;;
+                *) _w="${NFTBAN_HEALTH_ISSUES[$_c]:-UNKNOWN: the check $_c gave no result. Check: nftban firewall forward status}"
+                   NFTBAN_HEALTH_WARNINGS+=("FWD-CHECK-UNKNOWN: $_w") ;;
+            esac
+        done
+        for _w in "${NFTBAN_HEALTH_WARNINGS[@]}"; do
+            _code="${_w%%: *}"
+            jq -cn --arg c "$_code" --arg m "${_w#*: }" '{code: $c, severity: "warn", component: "forward", message: $m}'
+        done
+    ) | jq -cs . 2>/dev/null || printf '[]'
+}
+
 nftban_health_cmd_truth() {
     # V127 UX-1 item 1.2: 2nd arg is verbose_mode (default false). When false (default),
     # INFO-severity findings are filtered from the rendered text output to avoid the
@@ -577,6 +608,17 @@ nftban_health_cmd_truth() {
     local validator_err_file
     validator_err_file="$(nftban_mktemp)"
     output="$("$validator_bin" --json 2>"$validator_err_file")" || validator_rc=$?
+    # v1.242 HEALTH-NO-ROOT-READINESS: an account that may not read the kernel gets "unknown". Then
+    # the same route as `nftban status`: an operator (nftban group) gets the validate unit's result.
+    if [[ $EUID -ne 0 && "$(jq -r '.status // empty' <<<"$output" 2>/dev/null)" == "unknown" ]]; then
+        declare -F nftban_validator_json_routed >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_service_control.sh" >/dev/null 2>&1 || true
+        if declare -F nftban_validator_json_routed >/dev/null 2>&1; then
+            local _r_out="" _r_rc=0
+            _r_out="$(nftban_validator_json_routed 2>/dev/null)" || _r_rc=$?
+            if jq -e '.status' >/dev/null 2>&1 <<<"$_r_out"; then output="$_r_out"; validator_rc=$_r_rc; fi
+        fi
+    fi
     local validator_err=""
     [[ -s "$validator_err_file" ]] && validator_err="$(cat "$validator_err_file")"
     rm -f "$validator_err_file"
@@ -631,6 +673,31 @@ nftban_health_cmd_truth() {
         echo "WARNING: validator schema $_schema_version does not match expected $_expected_schema" >&2
     fi
 
+    # v1.242: the forward checks join the validator findings (text and JSON; the verdict and the exit
+    # code stay the validator's; the block below is the one exception).
+    local _fwd_f _fwd_o
+    _fwd_f=$(_nftban_health_forward_findings) || _fwd_f="[]"
+    if [[ -n "$_fwd_f" && "$_fwd_f" != "[]" ]]; then
+        _fwd_o=$(jq --argjson f "$_fwd_f" '.findings = ((.findings // []) + $f)' <<<"$output" 2>/dev/null) && output="$_fwd_o"
+    fi
+
+    # v1.242 (QA3-083): the validator does not ask whether NFTBan may write. When it may not (for example after
+    # a refused update), the loaded rules stay and every new ban is refused: DEGRADED and exit 1, never 0 and
+    # never 2 for this reason. "Not known" (a record that this account cannot read) changes nothing.
+    local _nb_reason=""
+    if jq -e '.status | IN("protected","idle","converging","degraded")' >/dev/null 2>&1 <<<"$output" \
+       && declare -F nftban_no_new_bans_reason >/dev/null 2>&1 && _nb_reason=$(nftban_no_new_bans_reason); then
+        _fwd_o=$(jq --arg m "the loaded rules are kept, NEW BANS ARE NOT APPLIED: NFTBan has no firewall authority ($_nb_reason). Next: $(nftban_authority_way_out "$_nb_reason")" \
+            '.status = "degraded" | .findings = ([{code: "FW-NO-AUTHORITY", severity: "error", component: "authority", message: $m}] + (.findings // []))' \
+            <<<"$output" 2>/dev/null) && output="$_fwd_o"
+        (( validator_rc != 0 )) || validator_rc=1
+    fi
+
+    # Read by the caller for the recorded health result (--cache-status): unknown | warn | none.
+    _NFTBAN_HEALTH_FINDING_LEVEL=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "warn")] as $w
+        | if any($w[]; .code == "VAL-LOGINMON-003" or .code == "VAL-BOTGUARD-002" or .code == "VAL-PORTSCAN-003" or .code == "FWD-CHECK-UNKNOWN") then "unknown"
+          elif ($w | length) > 0 then "warn" else "none" end' 2>/dev/null) || _NFTBAN_HEALTH_FINDING_LEVEL="none"
+
     if [[ "$json_mode" == "true" ]]; then
         # JSON mode: pass through the frozen schema directly.
         # v1.84 (v1.190.0): include the counters-contract surface — counters_phase is
@@ -663,14 +730,28 @@ nftban_health_cmd_truth() {
         _dm_cause=$(echo "$output" | jq -r '[.findings[]? | select(.severity == "critical") | .message][0] // empty' 2>/dev/null) || _dm_cause=""
         nftband_state="unavailable — not checked: ${_dm_cause:-the validator did not report the daemon state}"
     fi
+    # Without root a refused read is not a fault of the host: the finding is shown as UNKNOWN.
+    if [[ "$status" == "unknown" && $EUID -ne 0 ]]; then
+        output=$(jq '(.findings[]? | select(.code == "VAL-SYSTEM-001") | .severity) = "unknown"' <<<"$output" 2>/dev/null) || true
+    fi
 
     echo ""
     echo "NFTBan Health — Four-Axis Truth Table"
     echo "═══════════════════════════════════════════════════════════════"
     echo ""
-    printf "  %-14s %s\n" "Overall:" "$(echo "$status" | tr '[:lower:]' '[:upper:]')"
+    # v1.242: switched off by the administrator (validator finding VAL-INACTIVE-001), not broken.
+    local _off=0 _overall
+    _overall="$(echo "$status" | tr '[:lower:]' '[:upper:]')"
+    if [[ "$output" == *'"VAL-INACTIVE-001"'* ]]; then
+        _off=1
+        _overall="NOT ACTIVE — ${NFTBAN_OFF_TEXT:-NFTBan is switched off}"
+    fi
+    printf "  %-14s %s\n" "Overall:" "$_overall"
     printf "  %-14s %s\n" "Daemon:" "$nftband_state"
     printf "  %-14s %s\n" "Consistency:" "$consistency"
+    if nftban_fw_guide_load && [[ -n "$(nftban_fw_conflict_names 2>/dev/null)" ]]; then
+        printf "  %-14s %s\n" "Conflict:" "$(nftban_fw_conflict_summary 2>/dev/null)"
+    fi
 
     # v1.198.2 PR-B (BUG-HEALTH-VERDICT-IGNORES-FW-TRANSITION-CRITICAL): compute
     # firewall-transition health ONCE here, BEFORE the readiness verdict, so an
@@ -729,6 +810,8 @@ nftban_health_cmd_truth() {
     if (( _bp_fail )); then
         [[ "$_ready_rc" =~ ^[0-9]+$ ]] && (( _ready_rc < 2 )) && _ready_rc=2
         [[ "$validator_rc" =~ ^[0-9]+$ ]] && (( validator_rc < 1 )) && validator_rc=1
+        # v1.242: a switched-off NFTBan has rc 2 anyway; 3 keeps this fault visible there.
+        (( _off == 0 )) || _ready_rc=3
     fi
     # v1.241 UX-12: BotScan is not in the validator JSON, so its verdict never reached the
     # readiness lines: a host with BotScan DEGRADED_INPUT_BLIND printed "Action needed: NONE"
@@ -848,6 +931,10 @@ nftban_health_cmd_truth() {
                 degraded) entries="country data not usable or not readable (VAL-GEOBAN-002)" ;;
             esac
         fi
+        # Without the tables there is nothing to read.
+        if [[ "$_off" == 1 && "$state" != disabled && "$state" != idle ]]; then
+            state="off"; entries="not loaded (NFTBan is switched off)"
+        fi
         printf "  %-11s  %-9s  %s\n" "$sub" "$state" "$entries"
     done
 
@@ -932,6 +1019,7 @@ nftban_health_cmd_truth() {
 }
 
 export -f _nftban_health_ban_persistence_dirs
+export -f _nftban_health_forward_findings
 export -f nftban_health_cmd_truth
 export -f nftban_cmd_health
 

@@ -79,6 +79,10 @@ var (
 	csfBinaries = []string{"/usr/sbin/csf", "/usr/sbin/lfd"}
 	csfConfigs  = []string{"/etc/csf/csf.conf"}
 	csfCrons    = []string{"/etc/cron.d/csf-cron", "/etc/cron.d/lfd-cron", "/etc/cron.d/csf_update"}
+
+	// Test seams.
+	csfUnitCheck   = func(u string) (RuntimeState, string) { return SystemdChecker{}.CheckUnit(u) }
+	csfUnitEnabled = unitEnabledState
 )
 
 // DetectCSFConflict reports whether CSF is effective or re-enterable.
@@ -88,8 +92,11 @@ var (
 //   - a CSF unit ACTIVE                     (effective now)
 //   - a CSF unit ENABLED but failed/inactive (re-enters on boot or restart —
 //     this is the arm-3 shape that previously read as "absent")
-//   - an executable CSF binary at its canonical path (invokable directly)
-//   - CSF config or cron persistence present (re-arms on reinstall/schedule)
+//   - a CSF or lfd cron file together with an executable CSF binary (the schedule
+//     starts it again; the evidence names the cron file)
+//
+// v1.242 (owner 2026-12-29): CSF that is installed, stopped and disabled is NOT a
+// conflict. Its binary or its configuration alone is kept as evidence only.
 //
 // If systemd cannot be interrogated at all, the answer is UNKNOWN — never
 // NOT_OBSERVED. Absence of evidence is not evidence of absence.
@@ -98,9 +105,8 @@ func DetectCSFConflict() CSFConflictResult {
 	var inert []string // persistence artifacts with no execution plane behind them
 	systemdUsable := false
 
-	checker := SystemdChecker{}
 	for _, unit := range csfUnits {
-		state, detail := checker.CheckUnit(unit)
+		state, detail := csfUnitCheck(unit)
 		if state != RuntimeError {
 			systemdUsable = true
 		}
@@ -113,7 +119,7 @@ func DetectCSFConflict() CSFConflictResult {
 		// `masked` is the ONE enabled-state that is genuinely neutralized —
 		// that is what an authorized takeover produces, and it must not be
 		// reported as a conflict or takeover could never reach PROTECTED.
-		if en, ok := unitEnabledState(unit); ok {
+		if en, ok := csfUnitEnabled(unit); ok {
 			systemdUsable = true
 			switch en {
 			case "enabled", "enabled-runtime", "static", "alias":
@@ -122,12 +128,13 @@ func DetectCSFConflict() CSFConflictResult {
 		}
 	}
 
-	// EXECUTION PLANE. Only an executable binary can actually act.
+	// EXECUTION PLANE. An executable binary can act only when something starts it: a unit (above)
+	// or a schedule (below).
 	executable := false
 	for _, bin := range csfBinaries {
 		if isExecutableFile(bin) {
 			executable = true
-			ev = append(ev, bin+" executable")
+			inert = append(inert, bin+" executable (nothing starts it)")
 		}
 	}
 
@@ -161,19 +168,21 @@ func DetectCSFConflict() CSFConflictResult {
 	}
 	for _, cfg := range csfConfigs {
 		if fileExists(cfg) {
-			if executable {
-				ev = append(ev, cfg+" present")
-			} else {
-				inert = append(inert, cfg+" present (retained as evidence — no execution plane)")
-			}
+			inert = append(inert, cfg+" present (evidence only)")
 		}
 	}
 
 	switch {
 	case len(ev) > 0:
 		return CSFConflictResult{State: CSFPresent, Evidence: ev}
+	case executable && !systemdUsable:
+		// It can run, and whether its units are off was not answered: not proven inactive.
+		return CSFConflictResult{
+			State:    CSFUnknown,
+			Evidence: []string{"systemd not queryable — CSF is installed and its state could not be established"},
+		}
 	case len(inert) > 0:
-		// Neutralized: payload/config on disk, nothing able to run it.
+		// Installed or left behind, but nothing starts it.
 		return CSFConflictResult{State: CSFNotObserved, Evidence: inert}
 	case !systemdUsable:
 		// Could not query systemd AND found nothing on disk: we did not prove
@@ -202,7 +211,7 @@ func csfConflictFinding(r CSFConflictResult) *Finding {
 			Component: "csf",
 			Message: "CSF is effective or able to re-enter — NFTBan is not the sole firewall authority (" +
 				strings.Join(r.Evidence, "; ") + ")",
-			Remediation: "Run an authorized takeover to neutralize CSF, or remove CSF from this host.",
+			Remediation: "NFTBan never changes another firewall. Please resolve the conflict manually: switch CSF off or remove it from this host.",
 		}
 	case CSFUnknown:
 		return &Finding{

@@ -86,7 +86,11 @@ fails, the update aborts unless you pass `--force`.
 - **Where it is written:** `/var/lib/nftban/update-backups/`, as
   `nftban-<version>-<YYYYMMDD-HHMMSS>.tar.gz`.
 - **Retention:** the newest `NFTBAN_UPDATE_BACKUP_COUNT` archives are kept (default 3); older ones are
-  pruned.
+  pruned. As of v1.242 "newest" means the creation time (the modification time of the file); up to
+  v1.241.1 the version in the name came first, so after a downgrade the newest backup could be deleted.
+  If you copy a backup, keep its time (`cp -p`).
+- **If the backup fails:** as of v1.242 the incomplete file is removed. Up to v1.241.1 it stayed and
+  could be chosen by a rollback.
 
 Inspect backups without changing anything:
 
@@ -104,6 +108,31 @@ nftban update rollback    # alias: nftban rollback
 As of v1.241 any other argument is refused and nothing changes. Up to v1.240.0 every argument except
 help was ignored: `nftban rollback --list` restored the latest backup.
 
+As of v1.242 the archive is checked before the first change: it must be readable to its end, contain
+`/usr/lib/nftban/VERSION`, `/usr/sbin/nftban` and `/etc/nftban`, and contain the version that its name
+says. The rollback prints the chosen backup and the reason. If the check fails, it changes nothing,
+exits 1 and names the newest usable backup. It does not switch to that one by itself: set the unusable
+file aside with the `mv` command it prints, then run `nftban rollback` again.
+
+A rollback restores files, not the package database. As of v1.242 its output says so when the two then
+name different versions, and it names the command that finishes the step: install the package of the
+restored version (`dpkg -i` or `rpm -Uvh --replacepkgs --oldpackage`). The exit code is then 3. Until then `nftban update` makes
+no new backup and deletes none. Up to v1.241.1 a backup taken after a rollback got
+its name from the package database, so its name and its content can differ; v1.242 refuses such a
+backup. As of v1.242 the name comes from the installed files.
+
+**After a rollback and a restart (systems with SELinux)**
+
+As of v1.242 `nftban rollback` sets the SELinux types again, and NFTBan starts after a restart (tested on Rocky Linux 9 and AlmaLinux 10). Run the printed package command all the same.
+
+The rest of this section is for a rollback that v1.241.1 did itself, before v1.242.0 was installed or automatically inside the first update. It does not set the types again and prints no package command. If you have not restarted the server yet, run only the third command below. After a restart NFTBan may not start, and the third command alone can fail. Then run these three commands directly one after the other, with no other `nftban` command between them (tested on AlmaLinux 10):
+
+    systemctl stop nftban-unified-exporter.timer nftban-unified-exporter.service nftband.socket
+    systemctl reset-failed nftband.service nftband.socket
+    rpm -Uvh --replacepkgs --oldpackage <the nftban 1.241.1 .rpm file>
+
+The first command can take 30 seconds. Then look at `nftban status`: rpm can report success although NFTBan was not activated. Look also at `systemctl is-active nftband.socket nftban-unified-exporter.timer`: it must say `active` twice.
+
 Rollback selects the newest `nftban-*.tar.gz`, repairs broken package state if needed, clears any
 immutable flags, and extracts the archive over `/`. On a `.deb` system it re-runs
 `dpkg --configure -a` afterwards. **This is destructive and has no undo** — it overwrites the current
@@ -112,10 +141,15 @@ install with the backup.
 Related recovery verbs (printed by the update-failure message):
 
 ```bash
-nftban update repair      # fix broken package state, clear immutable flags, optional backup restore
+nftban update repair      # finish an interrupted install; as of v1.242 it restores no backup. Enterprise Linux: wait until dnf has finished
 nftban update force       # re-run the update ignoring the abort guard
 nftban update recommit    # re-validate the current install without a restart (nftban-installer --revalidate)
 ```
+
+As of v1.242 the exit code of `nftban update repair` is 0 only when the package, the firewall check and
+the installation record are in order. It is 1 in every other case, and the text says which one it is:
+finished in part (the firewall works, but the update was not confirmed or ended with warnings), not
+finished, or not known (no usable record, or a record of another version). The text also names the next command.
 
 ### What the update checks before it declares success
 
@@ -317,6 +351,25 @@ kernel `tcp_ports_in` set as an error ("lockout risk"). The durable SSH port liv
 - **Without `--purge`:** `/etc/nftban` and `/var/lib/nftban` are preserved (configuration and data
   survive), so a reinstall picks up your existing config.
 - **With `--purge`:** those directories are removed.
+
+**Removing the package with dnf or apt**
+
+Enterprise Linux, in this order:
+
+    dnf remove --noautoremove nftban-core
+    dnf mark install nftables
+
+Read the list of packages before you answer `y`. If `nftables` is in it, answer `N`. Run the second command directly after the first; otherwise the next `dnf autoremove` takes nftables away, and with it all nftables rules.
+
+Before you answer `y` to a later `dnf autoremove`, read its list too. It can name many packages that you still use. To keep one: `dnf mark install <package>`.
+
+Debian and Ubuntu: `apt remove nftban-core` leaves nftables installed. A later `apt autoremove` can remove it. To keep it: `apt-mark manual nftables`.
+
+After the removal NFTBan no longer protects the server. Look at the rules that are left: `nft list ruleset`.
+
+**nftables is already gone (Enterprise Linux)**
+
+If you had changed `/etc/sysconfig/nftables.conf`, your file is kept as `/etc/sysconfig/nftables.conf.rpmsave`. It is not loaded. Rules that were never saved in a file are lost.
 
 Reinstall from the official package for your distro, then confirm with `nftban health` and
 `nft list tables`.

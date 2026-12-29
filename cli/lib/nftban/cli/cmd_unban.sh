@@ -104,6 +104,11 @@ nftban_cmd_unban() {
     output=$("$NFTBAN_CORE" unban "$ip" 2>&1)
     exit_code=$?
 
+    # v1.242: the files that were written again get their group back, as after nftban ban (cmd_ban.sh);
+    # without it the statistics cannot read them until the next maintenance run.
+    find "${NFTBAN_CONFIG_DIR:-/etc/nftban}/blacklist.d" -maxdepth 1 -type f -name '*.conf' ! -group nftban \
+        -exec chown root:nftban {} \; -exec chmod 640 {} \; 2>/dev/null || true
+
     if [[ "$json_mode" == "true" ]] && declare -f json_output >/dev/null 2>&1; then
         if [[ $exit_code -eq 0 ]]; then
             local data

@@ -22,11 +22,22 @@
 # meta:inventory.privileges="root"
 # =============================================================================
 
-[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] && return 0
-_NFTBAN_NFT_WRITERS_LOADED=1
+# LOAD-MARK RULE (v1.242, UPDATE-01). A load mark proves that SOME version of a library was loaded,
+# not this one: a package update replaces the files under a running process, and a new file then
+# asks the old, already marked library for a function it never had. So a library that other files
+# load on demand for a function (declare -F f || source lib) skips a second load only when the mark
+# is set AND those functions exist. Test: tests/load_mark_replaced_library_v1242_test.sh
+[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] \
+    && declare -F nftban_root_lock_path nftban_mktemp nftban_mktemp_dir nftban_exec_stdio_only \
+        nftban_whitelist_exact_stored nftban_put_line nftban_uint_vars nftban_dec_vars nftban_addr_ok >/dev/null && return 0
 
-# Descriptor of the held lock while this shell is inside a section ("" otherwise).
-_NFTBAN_WRITERS_FD=""
+# shellcheck source=/usr/lib/nftban/lib/log_append.sh
+declare -F nftban_enter_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/log_append.sh" || true
+
+# Descriptor of the held lock while this shell is inside a section ("" otherwise). A second load
+# in the same process (rule above) must not forget a lock that is held.
+[[ -n "${_NFTBAN_NFT_WRITERS_LOADED:-}" ]] || _NFTBAN_WRITERS_FD=""
+_NFTBAN_NFT_WRITERS_LOADED=1
 
 # nftban_exec_stdio_only CMD [ARGS...] — run an external command that is NOT an nft
 # writer with stdin/stdout/stderr only. The nft locks (nft_operations.lock, this
@@ -164,6 +175,18 @@ nftban_whitelist_exact_stored() {
     return 1
 }
 
+# nftban_ban_ranges_exact CONTENT_FILE RENDERED_AT: v1.242: nft joins neighbouring network bans into one
+# range with one lifetime. After a load of "ruleset content" into the range sets, each ban gets its own
+# lifetime back, as after a reload. Called by a holder of the write boundary, before it is released.
+# RENDERED_AT is the time (Unix seconds) before the content was made. Prints the reason and returns 1 when not done.
+nftban_ban_ranges_exact() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" out
+    out="$({ grep -F ' nftban blacklist_ipv' "$1" || true; } | "$core" ruleset whitelist-exact --rendered-at "$2" 2>&1)" && return 0
+    out="${out//$'\n'/ }"
+    printf '%s' "${out:0:300}"
+    return 1
+}
+
 # v1.238.2: the root-lock helpers are called by module_authority.sh's EXPORTED
 # _nftban_plan_lock_acquire / _nftban_plan_lock_release, so they must reach the same child shells
 # (see the export note in module_authority.sh). Guarded by exported_function_closure_v1238_2_test.
@@ -202,3 +225,55 @@ _nftban_scratch_pick() {
 _nftban_scratch_dir() { _nftban_scratch_pick "${EUID:-$(id -u)}"; }
 nftban_mktemp() { mktemp -p "$(_nftban_scratch_dir)" ${2:+"--suffix=$2"} "${1:-nftban}.XXXXXXXXXX"; }
 nftban_mktemp_dir() { mktemp -d -p "$(_nftban_scratch_dir)" "${1:-nftban}.XXXXXXXXXX"; }
+
+# nftban_put_line <file> <text> [umask]: replace a small one-line record in one step. Moved here in v1.242
+# from cmd_config.sh (_config_track_put, v1.241), for each record that root and the nftban service account
+# both write. The text goes to a new file with a random name in the same directory (created only if absent)
+# and is renamed over the record, so the write goes to a file that this process made. The folder is entered
+# first (nftban_enter_dir, log_append.sh): a link below the first nftban* folder is refused. The text may have
+# more than one line. Returns 1 when not written.
+nftban_put_line() {
+    local d="${1%/*}" n="${1##*/}" tmp
+    (
+        tmp=".$n.$BASHPID.${RANDOM}${RANDOM}"
+        [[ "$1" == */* ]] || d=.
+        nftban_enter_dir "${d:-/}" 2>/dev/null || exit 1
+        set -C; umask "${3:-022}"
+        if { printf '%s\n' "$2" > "./$tmp"; } 2>/dev/null && mv -fT -- "./$tmp" "./$n" 2>/dev/null; then exit 0; fi
+        rm -f -- "./$tmp" 2>/dev/null
+        exit 1
+    )
+}
+export -f nftban_put_line
+
+# nftban_uint_vars <name>...: v1.242. Each named variable holds a whole number afterwards: 1 to 18 digits are
+# read as base 10, everything else becomes 0. Call it directly after a value was read from a file, before the
+# first comparison or calculation: bash evaluates text in a number context. nftban_dec_vars does the same for
+# numbers with decimals (12, 0.35). No subprocess. The names are fixed text in the caller, never data.
+nftban_uint_vars() {
+    local _nuv_n _nuv_v
+    for _nuv_n in "$@"; do
+        _nuv_v="${!_nuv_n:-}"
+        if [[ "$_nuv_v" =~ ^[0123456789]{1,18}$ ]]; then
+            printf -v "$_nuv_n" '%s' "$((10#$_nuv_v))"
+        else
+            printf -v "$_nuv_n" '%s' 0
+        fi
+    done
+}
+nftban_dec_vars() {
+    local _ndv_n
+    for _ndv_n in "$@"; do
+        [[ "${!_ndv_n:-}" =~ ^[0123456789]{1,18}([.][0123456789]{1,18})?$ ]] || printf -v "$_ndv_n" '%s' 0
+    done
+}
+# nftban_addr_ok <text>: v1.242. True only for one plain IPv4 or IPv6 address (no prefix, no zone). For an
+# address that comes from a file and becomes the key of an array: bash evaluates such a key again in a number
+# context and in unset. No subprocess.
+nftban_addr_ok() {
+    local _o='(25[012345]|2[01234][0123456789]|1[0123456789][0123456789]|[123456789]?[0123456789])'
+    [[ "${1:-}" =~ ^${_o}[.]${_o}[.]${_o}[.]${_o}$ ]] && return 0
+    [[ "${1:-}" == *:*:* && ${#1} -le 45 ]] || return 1
+    [[ "$1" =~ ^([0123456789abcdefABCDEF]{0,4}:){2,7}([0123456789abcdefABCDEF]{0,4}|${_o}[.]${_o}[.]${_o}[.]${_o})$ ]]
+}
+export -f nftban_uint_vars nftban_dec_vars nftban_addr_ok

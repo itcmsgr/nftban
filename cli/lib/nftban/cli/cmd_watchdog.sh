@@ -291,8 +291,10 @@ nftban_watchdog_cmd_run() {
     # Ensure trends directory exists before running
     local trends_dir="${NFTBAN_LOG_DIR:-/var/log/nftban}/watchdog"
     mkdir -p "$trends_dir" 2>/dev/null || true
-    chown nftban:nftban "$trends_dir" 2>/dev/null || true
-    chmod 750 "$trends_dir" 2>/dev/null || true
+    chown -h nftban:nftban "$trends_dir" 2>/dev/null || true
+    if [[ ! -L "$trends_dir" ]]; then
+        chmod 750 "$trends_dir" 2>/dev/null || true
+    fi
 
     # Call the core run function which handles:
     # - Running all checks

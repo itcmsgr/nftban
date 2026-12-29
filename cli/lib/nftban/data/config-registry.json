@@ -832,6 +832,11 @@
       "category": "pro",
       "description": "Pro API endpoint for enrollment status check"
     },
+    "NFTBAN_PRO_HEALTH_URL": {
+      "active_when": "always",
+      "category": "pro",
+      "description": "Pro API endpoint for the health report (https only)"
+    },
     "NFTBAN_PRO_SUBMIT_INTERVAL": {
       "active_when": "always",
       "category": "pro",

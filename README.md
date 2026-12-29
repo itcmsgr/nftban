@@ -48,11 +48,11 @@ derive their authoritative verdict from kernel and validator evidence.
 
 - nftables-native enforcement with kernel-managed timeouts
 - Threat feed ingestion with CIDR aggregation
-- Country blocking via GeoIP (DB-IP Lite default)
+- Country blocking via GeoIP (DB-IP Lite default), IPv4 only
 - Login brute-force detection across SSH, mail, FTP, panel services
 - Port scan detection (classic + Suricata modes)
 - Network and transport-layer rate limiting and connection limits
-- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6. The limit is 15 connections per source address; more are dropped without logging or banning
+- Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6; after a change of the port run `nftban firewall rebuild`. The limit is 15 connections per source address; more are dropped without logging or banning
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
@@ -112,6 +112,9 @@ Interpretation rules:
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
+The DDoS protection was not measured under a real attack. Servers with a control panel (cPanel, Plesk,
+DirectAdmin) were not tested with v1.242.
+
 Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
 input-continuity limitation (see [Known limitations](#known-limitations)).
 
@@ -122,10 +125,22 @@ for the full protection-domain / evidence / runtime taxonomy.
 
 ## Quick Install
 
-> Packages for all listed targets are built and released through CI. Package-native
-> installation is validated on representative DEB and RPM platforms before fleet
-> rollout. Tiers reflect **recommendation/age**, not support level: **Tier 0** =
+> Packages for all listed targets are built and released through CI. Not every listed
+> system is tested with every version. Tiers reflect **recommendation/age**, not support level: **Tier 0** =
 > primary/recommended · **Tier 1** = newer releases · **Tier 2** = older supported LTS.
+
+Before you install:
+
+- **Check the package.** In the directory of the downloaded package:
+  `wget -O SHA256SUMS https://github.com/itcmsgr/nftban/releases/latest/download/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`.
+  Install only when the line of your package says `OK`.
+- **64-bit Intel/AMD only.** The packages are for x86_64 (amd64). There is no ARM package.
+- **Mail server question.** On Ubuntu the installation can ask about a mail server (Postfix). NFTBan does not need one: choose "No configuration".
+- **Another firewall:** NFTBan needs exclusive firewall management and never changes another firewall or fail2ban. When ufw, firewalld, CSF, an iptables service or fail2ban is active or starts at boot, NFTBan is installed but not active: it does not protect the server yet. Switch the other program off yourself, then run `nftban enable` as root: [how to](docs/operator/CSF_REMOVAL_AND_TAKEOVER.md).
+- **You use NFTBan together with Fail2ban today:** after the update to v1.242 NFTBan goes on protecting the server, and Fail2ban is not changed. `nftban status` says DEGRADED instead of PROTECTED and names fail2ban. To solve it: `nftban health conflicts`, then as root `systemctl disable --now fail2ban`. NFTBan does not take over the jails or the bans of Fail2ban.
+- **Container hosts:** when Docker or Podman already has its firewall rules, NFTBan is installed but not
+  active. When it has none yet (service stopped, no container running), NFTBan can be active at once and
+  then drops forwarded traffic. Look with `nftban status`, as root, before you start containers.
 
 ### Tier 0 — Primary Platforms
 
@@ -208,6 +223,7 @@ v1.241.1 was tested on Red Hat Enterprise Linux 9.9 and 10.3 with SELinux Enforc
 ban and unban over IPv4 and IPv6, firewall rebuild, maintenance and reboot. All package dependencies
 come from BaseOS and AppStream; EPEL is not required. The upgrade from v1.240.0 was tested on Rocky
 Linux 9 and 10, not on RHEL. This is a test by the NFTBan project, not a certification by Red Hat.
+It was not repeated for v1.242.
 
 Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, Inc.
 
@@ -233,7 +249,7 @@ nftban health                                  # 4-axis kernel-derived truth
 nftban validate                                # validator verdict
 
 # 2. SAFETY FIRST — whitelist your management/SSH IP before enabling enforcement,
-#    so a detection rule can never lock you out of your own host:
+#    so that a detection rule does not ban your address:
 #    (from a root shell; --static keeps it after a rebuild or reboot)
 nftban whitelist add --static YOUR.MANAGEMENT.IP   # your admin/SSH source IP, IPv4 and IPv6 separately
 nftban check YOUR.MANAGEMENT.IP                # confirm it is whitelisted, not banned
@@ -256,7 +272,7 @@ nftban ban 192.0.2.10 --timeout 3600          # 1-hour ban (positive integer sec
 nftban unban 192.0.2.10
 nftban status
 
-# Diagnostics — read-only, safe to run during an incident
+# Diagnostics — they change no firewall rules; support writes one archive
 nftban health                                  # 4-axis truth table
 nftban support                                 # collect a diagnostic bundle
 ```
@@ -269,11 +285,11 @@ nftban support                                 # collect a diagnostic bundle
 | `nftban whitelist add --ttl 30m <IP>` (`--session` = 1 hour) | `00-session.conf` | yes, until its end time | root |
 | `nftban whitelist add --static <IP>` | `99-manual.conf` | yes | root |
 | `nftban whitelist management add <IP>` | `99-management.conf` | yes, never pruned | root |
-| install or upgrade over SSH from a root shell | `00-session.conf` | yes, for 30 minutes | written by the installer |
+| install, upgrade or `nftban enable` over SSH, also through `sudo` | `00-session.conf` | yes, for 30 minutes | written by the command itself |
 | `nftban whitelist sync` | `00-system.conf` | the server's own addresses, recorded so that they are never banned; not in the kernel set | root |
 
-The address that an install or upgrade keeps for 30 minutes is not made permanent, and an
-install through `sudo` does not write it. Add your own address with `--static`.
+The address that is kept for 30 minutes is not made permanent. When the SSH connection cannot
+be identified (console, tmux, automation), nothing is written. Add your own address with `--static`.
 
 `nftban support` writes `/tmp/nftban-support-<timestamp>.tar.gz`; `nftban support --output DIR`
 writes it to `DIR` (v1.229.12 and later). Move or copy the bundle somewhere durable before
@@ -394,6 +410,7 @@ All packages under `internal/` are implementation details.
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)
 - **jq**: JSON processor
+- **Public address**: NFTBan can ask public services (api.ipify.org, icanhazip.com, ident.me, ifconfig.me) for the public address of the server.
 - **Go 1.26.12+**: For building from source (optional; the `go` directive in `go.mod`)
 
 Ubuntu 26.04 LTS (Resolute Raccoon) is a **Tier 1** target — released, packaged,

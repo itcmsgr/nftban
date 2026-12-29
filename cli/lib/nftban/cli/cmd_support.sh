@@ -343,6 +343,35 @@ _support_finalize() {
     return 1
 }
 
+# v1.242: the records of update and rebuild runs are below the data folder (root's); those of v1.241 and
+# before are still below the log folder, which belongs to the service account: no link is followed there.
+# _support_places NAME: the two folders, new one first.
+_support_places() { printf '%s\n' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/$1" "${NFTBAN_LOG_DIR:-/var/log/nftban}/$1"; }
+# _support_place_gaps NAME: one line for each place that is there but cannot be read.
+_support_place_gaps() {
+    local d
+    while IFS= read -r d; do
+        if [[ -d "${d%/*}" && ! -x "${d%/*}" ]]; then echo "${d%/*} is not readable"
+        elif [[ -L "$d" ]]; then echo "$d is a link and is not followed"
+        elif [[ -d "$d" && ( ! -r "$d" || ! -x "$d" ) ]]; then echo "$d is not readable"; fi
+    done < <(_support_places "$1")
+}
+# _support_records NAME [find test ...]: paths in both places, newest first over both, each ended by NUL.
+_support_records() {
+    local -a p=()
+    mapfile -t p < <(_support_places "$1"); shift
+    { find "${p[@]}" -mindepth 1 -maxdepth 1 "$@" -printf '%T@\t%p\0' 2>/dev/null || true; } | sort -z -r -n | cut -z -f2-
+}
+# _support_record_text FILE: the text of one record. 1 = absent, a link or not a file; 4 = not readable.
+_support_record_text() (
+    declare -F nftban_enter_dir >/dev/null 2>&1 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/log_append.sh" 2>/dev/null || exit 4
+    n="${1##*/}"
+    nftban_enter_dir "${1%/*}" || exit 1
+    [[ -f "./$n" && ! -L "./$n" ]] || exit 1
+    [[ -r "./$n" ]] || exit 4
+    dd if="./$n" bs=64k iflag=nofollow,nonblock status=none 2>/dev/null || exit 4
+)
+
 # _support_correlation_header <label>
 #
 # Every evidence file carries this. A technically correct bundle can still MISLEAD if a
@@ -361,9 +390,15 @@ _support_correlation_header() {
     # NOTE: `ls ... | head -1 || echo NONE` does NOT work — head exits 0 on empty input,
     # so the fallback never fires and the field renders blank. A blank field is exactly
     # the empty-vs-unavailable ambiguity this bundle exists to eliminate.
-    local _rid
-    _rid=$(ls -t "${NFTBAN_LOG_DIR:-/var/log/nftban}/update-runs" 2>/dev/null | head -1)
-    echo "# latest_run_id=${_rid:-NONE (no per-run forensic records on this host)}"
+    local _rid="" _rgap
+    IFS= read -r -d '' _rid < <(_support_records update-runs -type d) || true
+    _rid="${_rid##*/}"; _rid="${_rid//[^A-Za-z0-9_.-]/_}"
+    _rgap="$(_support_place_gaps update-runs | paste -sd';')" || true
+    if [[ -z "$_rid" ]]; then
+        if [[ -n "$_rgap" ]]; then _rid="UNAVAILABLE ($_rgap)"; else _rid="NONE (no per-run forensic records on this host)"; fi
+    elif [[ -n "$_rgap" ]]; then _rid="$_rid (there can be a newer one: $_rgap)"
+    fi
+    echo "# latest_run_id=$_rid"
     echo "#"
     echo "# ⛔ CORRELATION: log-derived lines below carry their OWN timestamps. Where a"
     echo "# section reports LIVE state it is labelled as observed at collected_at above."
@@ -484,22 +519,24 @@ _support_collect_incident_evidence() {
     # "modules failed BECAUSE X".
     {
         _support_correlation_header "MODULE RE-APPLY EVIDENCE"
-        local mdir="${NFTBAN_LOG_DIR:-/var/log/nftban}/rebuild-modules"
-        if [[ ! -d "$mdir" ]]; then
-            echo "UNAVAILABLE: $mdir does not exist — no rebuild has recorded module"
+        local mdir="${NFTBAN_DATA_DIR:-/var/lib/nftban}/rebuild-modules" mold="${NFTBAN_LOG_DIR:-/var/log/nftban}/rebuild-modules" rf
+        local -a mrec=()
+        _support_place_gaps rebuild-modules | sed 's/^/UNAVAILABLE: /; s/$/; its records are missing here./'
+        if [[ ! -d "$mdir" && ! -d "$mold" ]]; then
+            echo "UNAVAILABLE: $mdir and $mold do not exist — no rebuild has recorded module"
             echo "re-apply evidence on this host (pre-v1.229.12 rebuilds did not)."
         else
-            local n; n=$(find "$mdir" -type f -name 'reapply-*.log' 2>/dev/null | wc -l)
+            mapfile -d '' -t mrec < <(_support_records rebuild-modules -type f -name 'reapply-*.log')
+            local n=${#mrec[@]}
             echo "records_present=$n"
             if [[ "$n" -eq 0 ]]; then
                 echo "# directory exists but holds no records — NOT the same as 'all modules succeeded'."
             else
                 # newest 3 only: bounded. v1.241 P1: redacted AGAIN here (records written
                 # by a fail-open v1.240 redactor may hold raw text).
-                find "$mdir" -type f -name 'reapply-*.log' -printf '%T@ %p\n' 2>/dev/null \
-                    | sort -rn | head -3 | awk '{print $2}' | while read -r rf; do
-                    echo "## $(basename "$rf")"
-                    head -c 8192 "$rf"
+                for rf in "${mrec[@]:0:3}"; do
+                    echo "## ${rf##*/}"
+                    { _support_record_text "$rf" || echo "(this record could not be read)"; } | { head -c 8192; cat >/dev/null; } || true
                     echo
                 done
             fi
@@ -574,7 +611,7 @@ _support_log() {
 _support_banner() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "  NFTBan Support Bundle"
+    echo "  Support Bundle"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 }
 
@@ -664,7 +701,9 @@ _collect_version() {
     # nftban version command
     if command -v nftban &>/dev/null; then
         echo "=== nftban version ===" >> "$bundle_dir/version.txt"
-        nftban version >> "$bundle_dir/version.txt" 2>&1 || echo "Command failed" >> "$bundle_dir/version.txt"
+        # v1.242: capture mode, because this output goes to a file and must identify the host and the run.
+        env -u NFTBAN_BANNER_DONE NFTBAN_BANNER_MODE=capture nftban version >> "$bundle_dir/version.txt" 2>&1 \
+            || echo "Command failed" >> "$bundle_dir/version.txt"
         echo "" >> "$bundle_dir/version.txt"
     fi
 
@@ -895,7 +934,7 @@ _collect_logs() {
 
     # journalctl logs for nftban (secret-scrubbed; attacker IPs/usernames preserved)
     if command -v journalctl &>/dev/null; then
-        journalctl -u nftban -u nftban-webapi -u nftban-feeds \
+        journalctl -u nftband -u nftban-core-feeds \
             --since "$since_time" --no-pager 2>&1 \
             | _support_scrub_stream > "$log_dir/journalctl-nftban.txt" || true
         _support_log OK "Systemd journal logs (last ${SUPPORT_LOG_HOURS}h, secrets redacted)"
@@ -923,27 +962,36 @@ _collect_logs() {
     fi
 
     # v1.199: per-run lifecycle forensic records (update-runs/<run_id>/). Collect
-    # the newest N runs only (bounded bundle), each redacted via _redact_file.
-    local runs_src="$NFTBAN_LOG_DIR/update-runs"
-    if [[ -d "$runs_src" ]]; then
+    # the newest N runs only (bounded bundle), each redacted.
+    # v1.242: from both places, newest first over both; a link is not followed (_support_record_text).
+    local runs_gap
+    while IFS= read -r runs_gap; do _support_log WARN "Per-run records: $runs_gap"; done < <(_support_place_gaps update-runs)
+    local -a runs=()
+    mapfile -d '' -t runs < <(_support_records update-runs -type d)
+    if [[ ${#runs[@]} -gt 0 ]]; then
         local runs_dst="$log_dir/update-runs"
         local keep="${SUPPORT_UPDATE_RUNS_MAX:-10}"
         mkdir -p "$runs_dst" 2>/dev/null || true
         local run_count=0 run_dir
-        # newest-first by mtime; cap at $keep (no silent over-collect)
-        while IFS= read -r run_dir; do
-            [[ -z "$run_dir" ]] && continue
+        # cap at $keep (no silent over-collect)
+        for run_dir in "${runs[@]}"; do
             [[ $run_count -ge $keep ]] && break
-            local rid; rid=$(basename "$run_dir")
+            local rid="${run_dir##*/}"; rid="${rid//[^A-Za-z0-9_.-]/_}"
+            # an update by v1.241 can have its record in both places under one id: the second one gets a name of its own
+            [[ ! -e "$runs_dst/$rid" ]] || rid="$rid.2"
             mkdir -p "$runs_dst/$rid" 2>/dev/null || continue
-            local f
+            local f f_rc
             for f in run.jsonl human.log installer.log; do
-                [[ -f "$run_dir/$f" ]] && _redact_file "$run_dir/$f" "$runs_dst/$rid/$f" 2>/dev/null || true
+                f_rc=0; _support_record_text "$run_dir/$f" >/dev/null || f_rc=$?
+                case $f_rc in
+                    0) _support_record_text "$run_dir/$f" | _support_scrub_stream > "$runs_dst/$rid/$f" || true ;;
+                    4) echo "# Not collected: $run_dir/$f cannot be read" > "$runs_dst/$rid/$f" ;;
+                esac
             done
             run_count=$((run_count + 1))
-        done < <(find "$runs_src" -mindepth 1 -maxdepth 1 -type d -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2-)
+        done
         if [[ $run_count -gt 0 ]]; then
-            local total; total=$(find "$runs_src" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+            local total=${#runs[@]}
             _support_log OK "Per-run forensic records ($run_count of $total collected, newest first, redacted)"
             [[ $total -gt $run_count ]] && _support_log WARN "Per-run records capped at $keep (SUPPORT_UPDATE_RUNS_MAX); $((total - run_count)) older run(s) omitted"
         fi
@@ -958,7 +1006,8 @@ _collect_health() {
         return 0
     fi
 
-    _safe_cmd "$bundle_dir/health.txt" "Health check" nftban health check
+    ( unset NFTBAN_BANNER_DONE; export NFTBAN_BANNER_MODE=capture   # v1.242: as in _collect_version
+      _safe_cmd "$bundle_dir/health.txt" "Health check" nftban health check )
 }
 
 _collect_status() {
@@ -969,7 +1018,8 @@ _collect_status() {
         return 0
     fi
 
-    _safe_cmd "$bundle_dir/status.txt" "NFTBan status" nftban status
+    ( unset NFTBAN_BANNER_DONE; export NFTBAN_BANNER_MODE=capture   # v1.242: as in _collect_version
+      _safe_cmd "$bundle_dir/status.txt" "NFTBan status" nftban status )
 }
 
 # A2c: sanitized comms summary. `_redact_comms` now delegates wholesale to the shared redaction
@@ -1486,14 +1536,14 @@ _collect_recent_activity() {
 
         echo "=== Last 20 Ban Events ==="
         if command -v journalctl &>/dev/null; then
-            journalctl -u nftband -u nftban --no-pager --since "24 hours ago" 2>/dev/null | \
+            journalctl -u nftband --no-pager --since "24 hours ago" 2>/dev/null | \
                 grep -iE '(ban|block|reject|drop)' | tail -20 || echo "No ban events found"
         fi
         echo ""
 
         echo "=== Last 10 Errors ==="
         if command -v journalctl &>/dev/null; then
-            journalctl -u nftband -u nftban -p err --no-pager --since "24 hours ago" -n 10 2>&1 || echo "No errors"
+            journalctl -u nftband -p err --no-pager --since "24 hours ago" -n 10 2>&1 || echo "No errors"
         fi
 
     } | _support_scrub_stream > "$activity_dir/recent-bans.txt"
@@ -1644,7 +1694,10 @@ _collect_module_status() {
             nftban botscan config 2>&1 || echo "Command failed"
             echo ""
             echo "## runstate.json"
-            cat "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null || echo "(no runstate.json)"
+            # v1.242: sources[] names every web log (site names). The bundle keeps the state and the
+            # numbers of each source, not the name; a record that jq cannot read is not copied.
+            jq '(.sources // []) as $s | .sources = [$s | to_entries[] | .value + {name: "log-\(.key + 1)"} | .cause |= (if . == "" then "" else "see: nftban botscan status" end)]' \
+                "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null || echo "(no readable runstate.json)"
             echo ""
             echo "## pattern inventory (enabled/total per file; names + match_type only, no request data)"
             for pf in "${NFTBAN_LIB_DIR:-/usr/lib/nftban}"/data/botscan_*.patterns "${NFTBAN_CONFIG_DIR:-/etc/nftban}"/patterns.d/botscan/*.patterns; do
@@ -1829,10 +1882,13 @@ _collect_ssh_port() {
         fi
         echo ""
 
-        # nftables.conf SSH port
-        echo "=== /etc/nftban/nftables.conf SSH ==="
-        if [[ -f /etc/nftban/nftables.conf ]]; then
-            grep -n 'ssh\|22\|__SSH_PORT__' /etc/nftban/nftables.conf 2>/dev/null | head -5 || echo "No SSH references"
+        # SSH port in the rules file that is loaded at boot
+        local boot_file; boot_file="$(_support_boot_file)"
+        echo "=== $boot_file SSH ==="
+        if [[ -f "$boot_file" ]]; then
+            grep -n -m5 'ssh\|22\|__SSH_PORT__' "$boot_file" 2>/dev/null || echo "No SSH references"
+        else
+            echo "Not found"
         fi
 
     } > "$ssh_dir/ssh-port.txt"
@@ -1949,19 +2005,20 @@ _collect_config_divergence() {
         [[ $displaced_count -eq 0 ]] && echo "  None found"
         echo ""
 
-        # Placeholder check in live config
-        echo "=== Placeholder Check (nftables.conf) ==="
-        if [[ -f /etc/nftban/nftables.conf ]]; then
+        # Placeholder check in the rules file that is loaded at boot
+        local boot_file; boot_file="$(_support_boot_file)"
+        echo "=== Placeholder Check ($boot_file) ==="
+        if [[ -f "$boot_file" ]]; then
             local placeholders
-            placeholders=$(grep -cE '__SSH_PORT__|__CT_LIMIT_SSH__|__CT_LIMIT_HTTP__|__CT_LIMIT_MAIL__' /etc/nftban/nftables.conf 2>/dev/null) || placeholders=0
+            placeholders=$(grep -cE '__SSH_PORT__|__CT_LIMIT_SSH__|__CT_LIMIT_HTTP__|__CT_LIMIT_MAIL__' "$boot_file" 2>/dev/null) || placeholders=0
             if [[ "$placeholders" -gt 0 ]]; then
                 echo "  CRITICAL: $placeholders raw placeholders found — BOOT UNSAFE"
-                grep -n '__SSH_PORT__\|__CT_LIMIT_' /etc/nftban/nftables.conf 2>/dev/null
+                grep -n '__SSH_PORT__\|__CT_LIMIT_' "$boot_file" 2>/dev/null
             else
                 echo "  OK: No raw placeholders — boot safe"
             fi
         else
-            echo "  /etc/nftban/nftables.conf not found"
+            echo "  $boot_file not found"
         fi
         echo ""
 
@@ -2124,6 +2181,18 @@ _collect_panel_detection() {
     _support_log OK "Control panel detection"
 }
 
+# v1.242: the file that the distro nftables config includes (lib/boot_projection.sh). Up to v1.241
+# the bundle read /etc/nftban/nftables.conf, which is not loaded at boot since v1.229.13.
+_support_boot_file() {
+    declare -F nftban_boot_projection_path >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/boot_projection.sh" 2>/dev/null || true
+    if declare -F nftban_boot_projection_path >/dev/null 2>&1; then
+        nftban_boot_projection_path
+    else
+        printf '%s' "${NFTBAN_CONFIG_DIR:-/etc/nftban}/generated/nftban-boot.nft"
+    fi
+}
+
 _collect_boot_safety() {
     local bundle_dir="$1"
     local boot_dir="$bundle_dir/boot-safety"
@@ -2134,7 +2203,8 @@ _collect_boot_safety() {
         echo "# Collected: $(date -Iseconds)"
         echo ""
 
-        local nftables_conf="/etc/nftban/nftables.conf"
+        # The rules file that nftables.service loads at boot
+        local nftables_conf; nftables_conf="$(_support_boot_file)"
         local template="/usr/lib/nftban/templates/nftables.conf.tpl"
 
         # Config file exists
@@ -2476,7 +2546,10 @@ _cmd_support_bundle() {
         echo "====================="
         echo ""
         echo "Generated: $(date -Iseconds)"
-        echo "Hostname: $(hostname -f 2>/dev/null || hostname)"
+        echo "Hostname: $(uname -n)"
+        echo "NFTBan: v${NFTBAN_VERSION:-unknown}"
+        echo "Kernel: $(uname -r)"
+        echo "OS: $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d '"')"
         echo "Bundle ID: $bundle_name"
         echo ""
         echo "Contents:"
@@ -2644,7 +2717,7 @@ _cmd_support_quick() {
     local qrc=0
     echo "=== Recent Errors ==="
     if command -v journalctl &>/dev/null; then
-        { journalctl -u nftban -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"; } \
+        { journalctl -u nftband -p err --since "1 hour ago" --no-pager -n 10 2>/dev/null || echo "No recent errors"; } \
             | _support_scrub_stream || qrc=3
     fi
     echo ""

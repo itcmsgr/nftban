@@ -180,7 +180,8 @@ func TestMockExecutorCannotExecute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"context": true, "fmt": true, "os": true, "strings": true, "sync": true, "time": true}
+	// strconv (v1.242): text to number and back, for the port check of the mock; it starts nothing.
+	allowed := map[string]bool{"context": true, "fmt": true, "os": true, "strconv": true, "strings": true, "sync": true, "time": true}
 	for _, im := range f.Imports {
 		if v, _ := strconv.Unquote(im.Path.Value); !allowed[v] {
 			t.Errorf("mock.go imports %q: review whether it can execute a command, then the allowlist entry", v)

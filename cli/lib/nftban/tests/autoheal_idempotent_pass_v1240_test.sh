@@ -10,7 +10,7 @@
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-03"
 # meta:description="PERF-AUTOHEAL-UNCONDITIONAL-CHMOD-DAEMON-RELOAD-DUPLICATE-HEALTH-EVERY-PASS. Runs the REAL helpers/autoheal.sh (its own set -Eeuo pipefail / IFS, as cron/maintenance.sh executes it) and, through it, the REAL nftban dispatcher for `permissions enforce`, inside systemd-run with the sandbox properties read from install/systemd/nftban-maintenance.service (ReadWritePaths mapped onto a temp tree; /usr read-only as under ProtectSystem=strict; ProtectHome=tmpfs + bind mounts because the tree lives under a home directory). A second arm makes the temp /usr writable (a manual root run). From a drifted tree: pass 1 converges to the FHS-model owners/modes; pass 2 changes no ctime, runs no daemon-reload and one health check; pass 3 with a unit file reported changed (NeedDaemonReload=yes) runs exactly one daemon-reload. systemctl, nft and the non-permissions nftban verbs are recording fakes; nothing outside the temp tree is written. Static part: no per-file -exec in autoheal.sh / nftban_permissions.sh, every chmod/chown sweep is conditional, one health check, reload behind NeedDaemonReload."
-# meta:input="REPO_ROOT (default: this checkout); NFTBAN_AH_TEST_ROOT (dir for the temp tree, default /root); NFTBAN_AH_TEST_FILES (seeded /var/lib files, default 300); NFTBAN_AH_STATE_OUT (optional prefix: final owner/mode listing per arm, for comparing two checkouts)"
+# meta:input="REPO_ROOT (default: this checkout); NFTBAN_AH_TEST_ROOT (dir for the temp tree, default /opt); NFTBAN_AH_TEST_FILES (seeded /var/lib files, default 300); NFTBAN_AH_STATE_OUT (optional prefix: final owner/mode listing per arm, for comparing two checkouts)"
 # meta:output="Pass/fail assertions and per-pass runtimes; exit 0 all-pass, 1 any failure, 3 not executed"
 # meta:depends="bash,systemd-run,find,stat,getcap,setcap,awk,sed"
 # meta:inventory.files="cli/lib/nftban/helpers/autoheal.sh,cli/lib/nftban/core/nftban_permissions.sh,cli/lib/nftban/cli/cmd_permissions.sh,cli/sbin/nftban,install/systemd/nftban-maintenance.service"
@@ -69,7 +69,8 @@ echo "=== R. real pass under the nftban-maintenance.service sandbox ==="
 command -v systemd-run >/dev/null 2>&1 || ne "requires systemd-run"
 [[ -d /run/systemd/system ]] || ne "requires a running systemd"
 
-ROOTDIR="${NFTBAN_AH_TEST_ROOT:-/root}"
+# Not below /root: it can be closed to the nftban account (0700 on Debian), whose part of the pass then cannot reach the tree.
+ROOTDIR="${NFTBAN_AH_TEST_ROOT:-/opt}"
 NFILES="${NFTBAN_AH_TEST_FILES:-300}"
 WORK="$(mktemp -d "$ROOTDIR/ah_v1240.XXXXXX")"
 chmod 0755 "$WORK"   # v1.241: the pass changes modes as the nftban account, which must reach the tree
@@ -78,7 +79,8 @@ trap cleanup EXIT
 
 # Unit properties copied from the shipped unit (single source; no drift between test and unit).
 uval(){ awk -F= -v k="$1" '$1==k {sub(/^[^=]*=/,""); print; exit}' "$UNIT"; }
-RW_PATHS="$(uval ReadWritePaths)"
+# v1.242: the unit has more than one ReadWritePaths line; a leading "-" (may be absent) is not part of the path.
+RW_PATHS="$(awk '/^ReadWritePaths=/ {sub(/^[^=]*=/,""); n=split($0,a," "); for (i=1;i<=n;i++) {sub(/^-/,"",a[i]); printf "%s%s", (c++ ? " " : ""), a[i]}}' "$UNIT")"
 [[ -n "$RW_PATHS" ]] || { no "no ReadWritePaths in $UNIT"; exit 1; }
 
 build_tree(){   # $1 = tree root
@@ -157,6 +159,8 @@ case "\$1 \${2:-}" in
 esac
 EOF
     chmod 0755 "$T"/fakebin/*
+    # Under SELinux systemd may not run a file with the label of /root; the installed files have bin_t or lib_t.
+    if [[ "$(getenforce 2>/dev/null || true)" == Enforcing ]]; then chcon -R -t bin_t "$T/usr" "$T/fakebin"; fi
 }
 
 run_pass(){   # $1 tree, $2 arm (unit|manual), $3 label -> prints runtime seconds
@@ -180,7 +184,7 @@ run_pass(){   # $1 tree, $2 arm (unit|manual), $3 label -> prints runtime second
         --setenv=NFTBAN_SBIN_DIR="$T/usr/sbin" --setenv=NFTBAN_SHARE_DIR="$T/usr/share/nftban" \
         --setenv=NFTBAN_BIN="$T/fakebin/nftban" \
         --setenv=NFTBAN_SURICATA_EVE_LOG="$T/var/log/nftban/suricata/eve-alerts.json" \
-        "$T/usr/lib/nftban/helpers/autoheal.sh" </dev/null >"$T/rec/$label.out" 2>&1 || true
+        "$T/usr/lib/nftban/helpers/autoheal.sh" </dev/null 2>&1 | cat >"$T/rec/$label.out" || true   # a pipe: under SELinux systemd may not write a file below /root
     t1=$(date +%s.%N)
     awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }'
 }

@@ -318,7 +318,7 @@ for a in "$@"; do
         echo "NFTBAN_NOT_BEFORE=2026-07-25T01:00:00Z"
         echo "NFTBAN_INSTALL_ATTEMPT_VERDICT=STALE_STATE"
         echo "NFTBAN_INSTALL_VERIFIED=NO"
-        echo "NFTBAN_INSTALLER_EXIT=-1"
+        echo "NFTBAN_INSTALLER_EXIT=UNAVAILABLE"
         exit 2
     fi
 done
@@ -473,13 +473,13 @@ STUBEOF
         done
 
         # The verifier must not claim to know the installer's exit. It is
-        # invoked without one and prints the -1 sentinel; the authoritative
+        # invoked without one and says UNAVAILABLE (v1.242; was -1); the authoritative
         # value is the package's own NFTBAN_PACKAGE_INSTALLER_EXIT.
         got="$(grep -m1 '^NFTBAN_INSTALLER_EXIT=' "$out" | cut -d= -f2- || true)"
-        if [[ "$got" == "-1" ]]; then
-            ok "$label: verifier reports the -1 not-supplied sentinel, not a fabricated 0"
+        if [[ "$got" == "UNAVAILABLE" ]]; then
+            ok "$label: verifier says that the installer exit is not available, not a number"
         else
-            bad "$label: NFTBAN_INSTALLER_EXIT=${got:-<absent>} (want -1 sentinel)"
+            bad "$label: NFTBAN_INSTALLER_EXIT=${got:-<absent>} (want UNAVAILABLE)"
         fi
 
         # If the precondition decayed, the assertions above stop being a

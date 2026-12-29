@@ -45,7 +45,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +132,9 @@ type Module struct {
 	// is the authority on its own watchers — the kernel-truth validator cannot see
 	// watcher starvation, so this is the daemon-side observability foundation.
 	inputSources map[string]string
+	// v1.242 (UPDATE-15): why a source is not OK (same words as the journal line's reason=).
+	// Guarded by mu; no entry when there is no reason. Surfaced as extra.input_reasons.
+	inputReasons map[string]string
 
 	// v1.239.1 D3 (owner 2026-12-02 decision 3): which source LoginMon reads for each
 	// detected mail service, recorded where startFileWatchers decides it (until now only
@@ -145,6 +150,8 @@ type Module struct {
 	// source). Module-level so the mail re-scan (runCleanup) never starts a second watcher
 	// on a path. Guarded by mu.
 	watchedPaths map[string]bool
+	// v1.242: file watchers that do not run, per input source and path. Guarded by mu.
+	downWatchers map[string]map[string]string
 	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
 	// (set and read only by the goroutine running the scan).
 	quietResolve bool
@@ -237,6 +244,8 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 
 	m.status.Enabled = m.config.Enabled
 
+	m.followBanOutcome(bus)
+
 	// v1.80 Phase E: subscribe to ban events for the pipeline aggregator.
 	// When a ban is issued by the legacy scorer, the pipeline records it so
 	// the Effective-axis ratio (bans/events) is computed against real data.
@@ -264,6 +273,18 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 	}
 
 	return nil
+}
+
+// followBanOutcome: a ban that was not applied, or that an operator removed, no longer holds back
+// the next ban of the same address (v1.242; the window must only stop duplicates of a ban in force).
+func (m *Module) followBanOutcome(bus *eventbus.Bus) {
+	forget := func(e eventbus.Event) {
+		if ip, err := netip.ParseAddr(e.IP); err == nil && m.scorer != nil {
+			m.scorer.ForgetRecentBan(ip)
+		}
+	}
+	bus.Subscribe(eventbus.EventBanFailed, forget)
+	bus.Subscribe(eventbus.EventUnban, forget)
 }
 
 // initPipeline creates and registers sources/watchers/parsers for the Go
@@ -617,6 +638,9 @@ type LoginMonStatusExtra struct {
 	// byte-equivalent for existing readers when no input-state has been captured.
 	// Makes an enabled-but-starved detection source observable via daemon status.
 	InputSources map[string]string `json:"input_sources,omitempty"`
+	// v1.242 (UPDATE-15): the reason of each source that is not OK. The health reader takes the
+	// source states from this answer, not from the journal, so the reason must be here too.
+	InputReasons map[string]string `json:"input_reasons,omitempty"`
 
 	// v1.239.1 D3: per detected mail service (postfix/dovecot/exim), the source LoginMon
 	// reads. omitempty: absent on hosts without a detected mail service.
@@ -696,6 +720,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.InputSources) > 0 {
 		out["input_sources"] = e.InputSources
 	}
+	if len(e.InputReasons) > 0 {
+		out["input_reasons"] = e.InputReasons
+	}
 	if len(e.MailSources) > 0 {
 		out["mail_sources"] = e.MailSources
 	}
@@ -713,7 +740,8 @@ func (m *Module) Status() module.Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	m.status.UpdateUptime()
+	status := m.status // a copy: only the read lock is held, and several callers can ask at once
+	status.UpdateUptime()
 	stats := m.scorer.GetStats()
 	extra := LoginMonStatusExtra{
 		Mode:                string(m.mode),
@@ -749,6 +777,13 @@ func (m *Module) Status() module.Status {
 		}
 		extra.InputSources = src
 	}
+	if len(m.inputReasons) > 0 {
+		rs := make(map[string]string, len(m.inputReasons))
+		for k, v := range m.inputReasons {
+			rs[k] = v
+		}
+		extra.InputReasons = rs
+	}
 	if len(m.mailSources) > 0 {
 		ms := make(map[string]MailSource, len(m.mailSources))
 		for k, v := range m.mailSources {
@@ -769,9 +804,9 @@ func (m *Module) Status() module.Status {
 		}
 		extra.WebSources = &ws
 	}
-	m.status.Extra = extra.ToExtraInfo()
+	status.Extra = extra.ToExtraInfo()
 
-	return m.status
+	return status
 }
 
 // loginmonConfigFiles is the ordered list of files LoginMon parses; the last definition of a key
@@ -989,6 +1024,9 @@ func (m *Module) buildScorerConfig() detector.ScorerConfig {
 		ScoreDecayInterval:  m.config.ScoreDecayInterval,
 		ScoreDecayAmount:    m.config.ScoreDecayAmount,
 		IPRetentionDuration: m.config.IPRetentionDuration,
+		// v1.242: without these two the window was 0, so the duplicate-ban suppression was off.
+		RecentBanWindow:    constants.LoginmonRecentBanWindow,
+		RecentBanMaxWindow: constants.LoginmonRecentBanMaxWindow,
 
 		// v1.113 subnet aggregation
 		SubnetAggEnabled:        m.config.SubnetAggEnabled,
@@ -1220,13 +1258,16 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 		} else {
 			consecutiveShortFails++
 		}
+		if m.stoppingWithinGrace(ctx) {
+			return
+		}
 		// Input-state: transient restart → WATCHER_DEGRADED; repeated short-lived
 		// failures (>=3 runs that never reached healthy-reset) → WATCHER_DOWN.
 		state := inputStateWatcherDegraded
 		if consecutiveShortFails >= 3 {
 			state = inputStateWatcherDown
 		}
-		m.recordInputState("journal", state)
+		m.recordInputStateReason("journal", state, "watcher_respawn")
 		m.status.RecordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
 			time.Since(start).Round(time.Millisecond), err, backoff))
 		log.Printf("[LOGINMON] journal: state=%s reason=watcher_respawn ran=%s err=%v",
@@ -1236,7 +1277,7 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(backoff - m.watcherBackoffMin): // the grace is part of the backoff
 		}
 		if backoff *= 2; backoff > m.watcherBackoffMax {
 			backoff = m.watcherBackoffMax
@@ -1292,20 +1333,49 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("Journal watcher %s", verb)))
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-			m.processJournalEntry(scanner.Bytes())
-		}
+	err = readLogLines(ctx, stdout, m.processJournalEntry)
+	endWatcherChild(cmd)
+	if ctx.Err() != nil {
+		return nil
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("scan: %w", err)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
 	}
-	_ = cmd.Wait()
 	return fmt.Errorf("journal stream ended (child exited)")
+}
+
+// maxLogLine is the longest log line that is parsed.
+const maxLogLine = 64 * 1024
+
+// readLogLines gives every line of r to each, until the stream ends or ctx is cancelled. A line
+// longer than maxLogLine is skipped and counted (error_type="line_too_long"); reading goes on with
+// the next line (v1.242: before, such a line ended the reader).
+func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
+	br := bufio.NewReaderSize(r, maxLogLine)
+	for {
+		line, more, err := br.ReadLine()
+		if err == io.EOF || ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !more {
+			each(line)
+			continue
+		}
+		for more && err == nil {
+			_, more, err = br.ReadLine()
+		}
+		metrics.RecordError(ModuleName, errLineTooLong)
+	}
+}
+
+// endWatcherChild ends a watcher child whose output is no longer read and always waits for it,
+// so no child is left behind, whatever the reason was (v1.242).
+func endWatcherChild(cmd *exec.Cmd) {
+	_ = cmd.Process.Kill() // already ended: no effect
+	_ = cmd.Wait()
 }
 
 // panelLogPaths maps detected panel services to their log file paths.
@@ -1624,13 +1694,13 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case len(webNotRead) > 0:
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 not_monitored=%d reason=web_logs_unreadable", len(webNotRead))
-		m.recordInputState("webauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_logs_unreadable")
 	case m.webStackDetected():
 		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs")
-		m.recordInputState("webauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_stack_present_no_access_logs")
 	default:
 		log.Printf("[LOGINMON] webauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_web_stack")
-		m.recordInputState("webauth", inputStateNoLogs)
+		m.recordInputStateReason("webauth", inputStateNoLogs, "no_web_stack")
 	}
 
 	// === v1.186: Roundcube webmail userlogins.log (auth_failure: interactive webmail
@@ -1652,10 +1722,10 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case m.roundcubeDetected():
 		log.Printf("[LOGINMON] roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_log_logins_off_or_no_userlogins")
-		m.recordInputState("roundcube", inputStateWarnNoLogs)
+		m.recordInputStateReason("roundcube", inputStateWarnNoLogs, "roundcube_present_log_logins_off_or_no_userlogins")
 	default:
 		log.Printf("[LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube")
-		m.recordInputState("roundcube", inputStateNoLogs)
+		m.recordInputStateReason("roundcube", inputStateNoLogs, "no_roundcube")
 	}
 
 	// === v1.180: FTP daemon logs (auth_failure: pure-ftpd / vsftpd / proftpd
@@ -1685,10 +1755,10 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 		}
 	case m.ftpFileDaemonDetected():
 		log.Printf("[LOGINMON] ftpauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=ftp_file_daemon_present_no_logs")
-		m.recordInputState("ftpauth", inputStateWarnNoLogs)
+		m.recordInputStateReason("ftpauth", inputStateWarnNoLogs, "ftp_file_daemon_present_no_logs")
 	default:
 		log.Printf("[LOGINMON] ftpauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_ftp_daemon")
-		m.recordInputState("ftpauth", inputStateNoLogs)
+		m.recordInputStateReason("ftpauth", inputStateNoLogs, "no_ftp_daemon")
 	}
 }
 
@@ -1726,12 +1796,72 @@ func (m *Module) recordMailSource(service string, s MailSource) {
 // HEALTH-NO-INPUT-AXIS). Surfaced via Status().Extra.InputSources so an
 // enabled-but-starved source is observable. Safe for concurrent use.
 func (m *Module) recordInputState(source, state string) {
+	m.recordInputStateReason(source, state, "")
+}
+
+// recordInputStateReason stores the input-state together with its reason (v1.242 UPDATE-15).
+// Both are written under one lock, so a reader never sees a new state with an old reason; an
+// empty reason removes the previous one.
+func (m *Module) recordInputStateReason(source, state, reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.setInputStateLocked(source, state, reason)
+}
+
+// setInputStateLocked is recordInputStateReason for a caller that holds mu.
+func (m *Module) setInputStateLocked(source, state, reason string) {
+	if reason == "" {
+		delete(m.inputReasons, source)
+	} else {
+		if m.inputReasons == nil {
+			m.inputReasons = make(map[string]string)
+		}
+		m.inputReasons[source] = reason
+	}
 	if m.inputSources == nil {
 		m.inputSources = make(map[string]string)
 	}
 	m.inputSources[source] = state
+}
+
+// recordFileWatcherState stores the state of one file watcher in the input-state of its source
+// (v1.242); an empty state means that it runs. A source has one watcher per log file: it shows the
+// worst state of them and is OK again only when all of them run.
+func (m *Module) recordFileWatcherState(service, path, state string) {
+	source := service
+	if service == "ftp" {
+		source = "ftpauth"
+	}
+	m.mu.Lock()
+	down := m.downWatchers[source]
+	if state == "" {
+		if down[path] == "" {
+			m.mu.Unlock()
+			return // it was not down
+		}
+		delete(down, path)
+	} else {
+		if down == nil {
+			if m.downWatchers == nil {
+				m.downWatchers = make(map[string]map[string]string)
+			}
+			down = make(map[string]string)
+			m.downWatchers[source] = down
+		}
+		down[path] = state
+	}
+	worst := inputStateOK
+	for _, s := range down {
+		if worst != inputStateWatcherDown {
+			worst = s
+		}
+	}
+	reason := ""
+	if worst != inputStateOK {
+		reason = "watcher_respawn"
+	}
+	m.setInputStateLocked(source, worst, reason)
+	m.mu.Unlock()
 }
 
 // inputStateSnapshot returns a copy of the captured input-states (v1.182).
@@ -1748,6 +1878,20 @@ func (m *Module) inputStateSnapshot() map[string]string {
 	return out
 }
 
+// stoppingWithinGrace waits for the first part of the backoff after a watcher child ended and
+// reports whether the module was stopped in that time. v1.242 LOGINMON-WATCHER-DOWN-AT-NORMAL-STOP:
+// at a normal 'systemctl stop' systemd ends the child at the same moment as the daemon, before the
+// daemon cancels ctx, so every stop was reported as a dead watcher. A child that really died is
+// reported after this wait; its respawn is not later than before.
+func (m *Module) stoppingWithinGrace(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case <-time.After(m.watcherBackoffMin):
+		return false
+	}
+}
+
 // runFileWatcher SUPERVISES a tail -F watcher: it (re)spawns the child via
 // runFileWatcherOnce and, if the child dies while ctx is still alive, respawns
 // it with bounded exponential backoff. Without this, a killed tail child (OOM,
@@ -1756,12 +1900,19 @@ func (m *Module) inputStateSnapshot() map[string]string {
 // On ctx cancellation (clean shutdown) it returns without respawning.
 func (m *Module) runFileWatcher(ctx context.Context, service string, src detector.Source, logPath string) {
 	backoff := m.watcherBackoffMin
+	shortFails := 0
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return
 		}
 		start := time.Now()
+		healthyTimer := time.AfterFunc(m.watcherHealthyReset, func() {
+			if ctx.Err() == nil {
+				m.recordFileWatcherState(service, logPath, "")
+			}
+		})
 		err := m.runFileWatcherOnce(ctx, service, src, logPath, attempt)
+		healthyTimer.Stop()
 		// Clean shutdown → do not respawn.
 		if ctx.Err() != nil {
 			return
@@ -1769,7 +1920,19 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		// A run that lasted long enough is "healthy" → reset backoff.
 		if time.Since(start) >= m.watcherHealthyReset {
 			backoff = m.watcherBackoffMin
+			shortFails = 0
+		} else {
+			shortFails++
 		}
+		if m.stoppingWithinGrace(ctx) {
+			return
+		}
+		// The same two states as the journal watcher.
+		state := inputStateWatcherDegraded
+		if shortFails >= 3 {
+			state = inputStateWatcherDown
+		}
+		m.recordFileWatcherState(service, logPath, state)
 		m.status.RecordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
@@ -1777,7 +1940,7 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(backoff - m.watcherBackoffMin): // the grace is part of the backoff
 		}
 		if backoff *= 2; backoff > m.watcherBackoffMax {
 			backoff = m.watcherBackoffMax
@@ -1816,19 +1979,14 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("File watcher %s: %s (%s)", verb, service, logPath)))
 
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return nil
-		default:
-			m.processLine(src, scanner.Bytes())
-		}
+	err = readLogLines(ctx, stdout, func(line []byte) { m.processLine(src, line) })
+	endWatcherChild(cmd)
+	if ctx.Err() != nil {
+		return nil
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("scan: %w", err)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
 	}
-	_ = cmd.Wait()
 	return fmt.Errorf("log stream ended (child exited)")
 }
 
@@ -1864,6 +2022,8 @@ const (
 	// journald's trusted fields do not attribute the entry to that service (PROPOSED NAME,
 	// pending lead approval).
 	errProvenanceUnconfirmed = "provenance_unconfirmed"
+	// errLineTooLong: a log line above maxLogLine, skipped without parsing (v1.242).
+	errLineTooLong = "line_too_long"
 )
 
 // processJournalEntry handles one `journalctl -o json` record: the program name selects the
