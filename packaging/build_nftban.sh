@@ -1312,7 +1312,9 @@ case "\$_ifverdict" in
         if [ "\$1" -ge 2 ] 2>/dev/null; then
             echo "[NFTBan WARN] Populated 'inet filter' table present - NOT removed (operator-owned)." >&2
             echo "[NFTBan WARN] It may shadow nftban blocking (CVE-2025-NFTBAN-001)." >&2
-        elif [ -n "\$(. /usr/lib/nftban/lib/nftban_immutable_owned.sh && nftban_exclusive_firewall_conflicts)" ]; then
+        elif ! _ifothers=\$(. /usr/lib/nftban/lib/nftban_immutable_owned.sh && nftban_exclusive_firewall_conflicts); then
+            echo "[NFTBan WARN] Populated 'inet filter' table present - NOT changed. The check for other firewalls could not run. NFTBan stays inactive." >&2
+        elif [ -n "\$_ifothers" ]; then
             echo "[NFTBan WARN] Populated 'inet filter' table present - NOT changed. NFTBan stays inactive." >&2
         else
             echo "[NFTBan ERROR] nftban installed but firewall activation was skipped because an operator-owned inet filter table exists. Remove or migrate the conflicting table, then run: nftban-installer --repair" >&2

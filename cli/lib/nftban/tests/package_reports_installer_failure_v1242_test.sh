@@ -95,11 +95,14 @@ awk '/^case "\\\$_ifverdict" in$/ {f=1} f {print} f && /^esac$/ {exit}' "$REPO/p
 export T
 for fam in deb rpm; do
     if [[ $fam == deb ]]; then fresh=(configure ""); upgrade=(configure 1.241.1); else fresh=(1); upgrade=(2); fi
-    for mode in fresh upgrade "fresh beside another firewall"; do
+    for mode in fresh upgrade "fresh beside another firewall" "fresh, check not possible"; do
+        [[ "$fam:$mode" != "deb:fresh, check not possible" ]] || continue   # the check is part of the DEB script itself
         a=("${fresh[@]}"); want=1; other=""
         case "$mode" in upgrade) a=("${upgrade[@]}"); want=0 ;; fresh?*) want=0; other="ufw|running|ufw.service" ;; esac
+        case "$mode" in *"not possible") want=0 ;; esac
         printf 'nftban_exclusive_firewall_conflicts(){ [ -z "%s" ] || echo "%s"; }\n' "$other" "$other" > "$T/owned.sh"
-        RC=0; OUT=$(sh -c '. "$T/owned.sh"; log_warn(){ echo "$*"; }; log_error(){ echo "$*"; }; _ifverdict=POPULATED; blk=$1; shift; eval "$blk"; exit 0' _ "$(cat "$T/${fam}_if")" "${a[@]}" 2>&1) || RC=$?
+        [[ "$mode" != *"not possible" ]] || rm -f "$T/owned.sh"
+        RC=0; OUT=$(sh -c '[ ! -e "$T/owned.sh" ] || . "$T/owned.sh"; log_warn(){ echo "$*"; }; log_error(){ echo "$*"; }; _ifverdict=POPULATED; blk=$1; shift; eval "$blk"; exit 0' _ "$(cat "$T/${fam}_if")" "${a[@]}" 2>&1) || RC=$?
         [[ $RC -eq $want && "$OUT" == *"inet filter"* ]] && ok "$fam: foreign inet filter table, $mode: exit $want and the reason is printed" || no "$fam: foreign inet filter table, $mode: want exit $want" "rc=$RC $OUT"
     done
 done

@@ -702,6 +702,13 @@ func DetectDormant(exec executor.Executor) []Dormant {
 	return out
 }
 
+// UFWLoaded reports whether the chains of ufw are in the kernel. 'ufw status' looks at the same chain:
+// ufw filters now, whatever its unit and its configuration say. Read-only.
+func UFWLoaded(exec executor.Executor) bool {
+	return exec.CommandExists("ufw") &&
+		strings.Contains(exec.Run("iptables", "-n", "-L", "ufw-user-input").Stdout, "Chain ufw-user-input")
+}
+
 // UFWStartsAtBoot reports whether ufw is installed and switched on (ENABLED=yes) and its unit is
 // not masked: it filters now or after the next boot.
 func UFWStartsAtBoot(exec executor.Executor) bool {

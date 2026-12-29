@@ -70,6 +70,7 @@ printf '{\n  "active": [\n%s  ],\n  "verdict": "%s"\n}\n' "$DX_ACTIVE" "$DX"
 EOF
 for c in ufw iptables-save; do printf '#!/bin/sh\necho "%s $*" >> "$SB/calls"\n' "$c" > "$SB/bin/$c"; done
 printf '#!/bin/sh\nexit 1\n' > "$SB/bin/ip6tables-save"
+printf '#!/bin/sh\necho "iptables $*" >> "$SB/calls"\nexit 1\n' > "$SB/bin/iptables"
 chmod 755 "$SB/bin/"*
 : > "$SB/calls"
 # run <code> VAR=value...: under the strictest shell options of the callers
@@ -83,6 +84,15 @@ F2="fail2ban.service"; FD="firewalld.service"
 run nftban_fw_conflict_names ACTIVE="$F2" ENABLED_U="$FD"; eq "$rc:$o" "0:firewalld,fail2ban" "names, comma separated"
 run nftban_fw_conflict_summary ACTIVE="$F2" ENABLED_U="$FD"
 eq "$o" "Also on this server: firewalld (not running now, starts at boot), fail2ban (running, does not start at boot). Details: nftban health conflicts" "summary in one line"
+
+echo "a check that cannot run is never 'no conflict'"
+mkdir -p "$SB/half/lib"; cp "$LIB/lib/firewall_conflict_guide.sh" "$SB/half/lib/"
+half(){ local c=$1; o=$(env PATH="$SB/bin:$PATH" ACTIVE="$F2" NFTBAN_XF_ROOT="$SB/r" NFTBAN_DATA_DIR="$SB/data" NFTBAN_LIB_DIR="$SB/half" bash -c 'source "$NFTBAN_LIB_DIR/lib/firewall_conflict_guide.sh"; '"$c" 2>&1); rc=$?; }
+half nftban_fw_conflicts; eq "$rc" 1 "helper file missing: exit 1"; has "$o" "could not run" "and a message"
+half nftban_fw_conflict_names; eq "$rc" 1 "names: exit 1"
+half nftban_fw_conflict_summary; eq "$rc:$o" "1:Other firewalls could not be checked." "summary says so"
+half 'nftban_fw_conflict_guide install'; eq "$rc" 1 "guidance: exit 1"; has "$o" "could not check" "and says so"; hasnt "$o" "No other firewall" "not 'no other firewall'"
+rm -rf "${SB:?}/data/backup"; mkdir -p "$SB/data/backup"; half nftban_fw_conflict_backup; has "$o" "failed|configuration of other firewalls" "backup: a failed part"; rm -rf "${SB:?}/data/backup"; mkdir -p "$SB/data/backup"
 
 echo "backup"
 ok6
@@ -139,7 +149,7 @@ has "$o" "nftban port add 8443 tcp in" "prepare: the port command"; hasnt "$o" "
 run 'nftban_fw_conflict_guide show' DX=conflict; has "$o" "NFTBan does not know the program that loaded these rules." "rules without a known service: no guessed command"; hasnt "$o" "systemctl disable" "nothing to disable is invented"
 [[ $EUID -ne 0 ]] || { run 'nftban_fw_conflict_guide show' ACTIVE="$F2" NFT_ACTIVE=1; eq "$(sed -n 2p <<< "$o")" "NFTBan is active, but it is not alone" "on a working NFTBan"; hasnt "$o" "nftban enable" "no activation needed"; }
 run 'nftban_fw_conflict_guide show'; has "$o" "No other firewall and no Fail2ban is running or starts at boot." "nothing found"; has "$o" "nftban enable" "then one command activates"
-eq "$(grep -vE '^(is-active|is-enabled|show) |^nft list |^ip6?tables-save ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
+eq "$(grep -vE '^(is-active|is-enabled|show) |^nft list |^ip6?tables-save |^iptables -n -L ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

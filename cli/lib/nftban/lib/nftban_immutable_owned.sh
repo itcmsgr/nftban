@@ -807,11 +807,22 @@ _nxf_line() { # <name> <unit>... -> "<name>|<running|boot|running+boot>|<unit>[,
 }
 # One line per program that runs or starts at boot; rc 0 always.
 nftban_exclusive_firewall_conflicts() {
-    # ufw.service is active also when ufw is switched off: its own switch decides.
-    if command -v ufw >/dev/null 2>&1 && grep -Eiq "^[[:space:]]*ENABLED=[\"']?yes" "${NFTBAN_XF_ROOT:-}/etc/ufw/ufw.conf" 2>/dev/null \
-       && [ "$(systemctl is-enabled ufw.service 2>/dev/null)" != masked ]; then
-        _nxf_w=$(_nxf_line ufw ufw.service)
-        echo "${_nxf_w:-ufw|running|ufw.service}"
+    # ufw.service says little: it is active also when ufw is switched off, and 'ufw enable' does not
+    # start it. Its loaded chain (the one that 'ufw status' looks at) says that ufw is running, its own
+    # switch and a unit that is not masked say that it starts at boot.
+    if command -v ufw >/dev/null 2>&1; then
+        _nxf_w=""
+        case "$(iptables -n -L ufw-user-input 2>/dev/null)" in *"Chain ufw-user-input"*) _nxf_w=running ;; esac
+        if grep -Eiq "^[[:space:]]*ENABLED=[\"']?yes" "${NFTBAN_XF_ROOT:-}/etc/ufw/ufw.conf" 2>/dev/null \
+           && [ "$(systemctl is-enabled ufw.service 2>/dev/null)" != masked ]; then
+            _nxf_i=$(_nxf_line ufw ufw.service)
+            case "$_nxf_w:$_nxf_i" in
+                running:*"|boot|"*) echo "ufw|running+boot|ufw.service" ;;
+                *) echo "${_nxf_i:-ufw|running|ufw.service}" ;;
+            esac
+        elif [ -n "$_nxf_w" ]; then
+            echo "ufw|running|ufw.service"
+        fi
     fi
     _nxf_line firewalld firewalld.service
     _nxf_line csf csf.service lfd.service

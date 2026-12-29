@@ -56,11 +56,12 @@ case "$1" in
 esac
 EOF
 printf '#!/bin/sh\necho "ufw $*" >> "$SB/calls"\n' > "$SB/bin/ufw"
+printf '#!/bin/sh\necho "iptables $*" >> "$SB/calls"\n[ -n "$UFW_LOADED" ] || exit 1\necho "Chain ufw-user-input (1 references)"\n' > "$SB/bin/iptables"
 chmod 755 "$SB/bin/"*
 SH="sh"; ! command -v dash >/dev/null 2>&1 || SH="dash"
 : > "$SB/calls"
 # run VAR=value...: the real check, as the package scripts run it
-run(){ o=$(env PATH="$SB/bin:$PATH" ACTIVE= ENABLED_U= MASKED= NFTBAN_XF_ROOT="$SB/r" "$@" \
+run(){ o=$(env PATH="$SB/bin:$PATH" ACTIVE= ENABLED_U= MASKED= UFW_LOADED= NFTBAN_XF_ROOT="$SB/r" "$@" \
     $SH -c 'set -e; . "$LIB/lib/nftban_immutable_owned.sh"; nftban_exclusive_firewall_conflicts' 2>&1); rc=$?; }
 
 run; eq "$rc:$o" "0:" "all tools installed but switched off, left-over CSF files: no conflict"
@@ -76,10 +77,15 @@ run ACTIVE="csf.service" ENABLED_U="csf.service lfd.service"; eq "$o" "csf|runni
 echo 'ENABLED=yes' > "$SB/r/etc/ufw/ufw.conf"
 run ACTIVE="ufw.service" ENABLED_U="ufw.service"; eq "$rc:$o" "0:ufw|running+boot|ufw.service" "ufw switched on"
 run; eq "$rc:$o" "0:ufw|running|ufw.service" "ufw switched on, its unit off"
-run ACTIVE="ufw.service" MASKED="ufw.service"; eq "$rc:$o" "0:" "ufw masked: no conflict"
+run ACTIVE="ufw.service" MASKED="ufw.service"; eq "$rc:$o" "0:" "ufw masked, its rules not loaded: no conflict"
+run MASKED="ufw.service" UFW_LOADED=1; eq "$rc:$o" "0:ufw|running|ufw.service" "ufw masked, its rules loaded: it runs"
+run ENABLED_U="ufw.service" UFW_LOADED=1; eq "$rc:$o" "0:ufw|running+boot|ufw.service" "'ufw enable' does not start the unit: it runs all the same"
+echo 'ENABLED=no' > "$SB/r/etc/ufw/ufw.conf"
+run ACTIVE="ufw.service" ENABLED_U="ufw.service" UFW_LOADED=1; eq "$rc:$o" "0:ufw|running|ufw.service" "its switch is off, its rules are loaded: it runs"
+echo 'ENABLED=yes' > "$SB/r/etc/ufw/ufw.conf"
 run ACTIVE="ufw.service fail2ban.service" ENABLED_U="firewalld.service fail2ban.service"
 eq "$o" $'ufw|running|ufw.service\nfirewalld|boot|firewalld.service\nfail2ban|running+boot|fail2ban.service' "several programs: all are listed"
-eq "$(grep -vE '^(is-active|is-enabled|show) ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
+eq "$(grep -vE '^(is-active|is-enabled|show) |^iptables -n -L ' "$SB/calls")" "" "only read commands ran: nothing stopped, disabled or changed"
 
 eq "$(grep -c 'exclusive_firewall_preflight' "$REPO/packaging/deb/preinst" "$REPO/packaging/deb/postinst" "$REPO/packaging/build_nftban.sh" | cut -d: -f2 | paste -sd ' ')" "0 0 0" "no package script stops because of another firewall"
 eq "$(grep -A9 'nftban_exclusive_firewall_conflicts | cut' "$REPO/packaging/deb/preinst" | grep -c 'installed, but NOT ACTIVE\|does not change this')" 2 "DEB: names it before the installation"

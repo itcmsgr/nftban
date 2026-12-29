@@ -43,7 +43,7 @@ func activeConflicts(conflicts []detect.Conflict) []detect.Conflict {
 // cli/lib/nftban/lib/nftban_immutable_owned.sh).
 func serviceConflicts(exec executor.Executor) []detect.Conflict {
 	var out []detect.Conflict
-	if extfw.UFWStartsAtBoot(exec) {
+	if extfw.UFWStartsAtBoot(exec) || extfw.UFWLoaded(exec) {
 		out = append(out, detect.Conflict{Name: "ufw", Service: "ufw.service"})
 	}
 	for _, u := range []struct{ name, unit string }{
@@ -102,6 +102,32 @@ func decideBesideOthers(exec executor.Executor, pd *phaseData, sf *state.StateFi
 	pd.decision = authority.Abort
 }
 
+// shellLook asks the shell check, the one of 'nftban enable', before a new installation is activated.
+// It runs once its files are on the disk: in Detect for a package, after the staging for a source
+// installation. A program that it names, or a check that cannot run, keeps NFTBan inactive.
+func shellLook(exec executor.Executor, pd *phaseData, sf *state.StateFile, log *logging.Logger) {
+	if pd.decision != authority.Fresh || pd.enforcementSkipped() {
+		return
+	}
+	r := exec.Run("bash", "-c", `source "$1/lib/firewall_conflict_guide.sh" && nftban_fw_conflict_names`, "_", nftbanLibDir)
+	names := strings.TrimSpace(r.Stdout)
+	if r.ExitCode == 0 && names == "" {
+		return
+	}
+	if r.ExitCode != 0 {
+		pd.checkFailed = true
+		log.Warn("the check for other firewalls could not run (exit %d): %s", r.ExitCode, strings.TrimSpace(r.Stderr))
+	} else {
+		pd.others = strings.Split(names, ",")
+	}
+	sf.Conflicts = names
+	pd.decision = authority.Abort
+	sf.Authority = string(pd.decision)
+	pd.nftbanDisabled = true
+	pd.conflictInactive = true
+	log.Info("%s", pd.skipReason())
+}
+
 // gaveFirewallBack: the record of a --mode=restore of v1.241.1 or older that had started CSF, removed
 // the NFTBan rules and masked NFTBan units. The administrator asked for that, so an update activates
 // NFTBan only when it works all the same (UPDATE); else it ends inactive, and 'nftban enable'
@@ -156,6 +182,15 @@ nftban_fw_conflict_guide install "$f" || exit 1
 		return strings.Split(strings.Trim(r.Stdout, "\n"), "\n")
 	}
 	log.Warn("the guidance for other firewalls could not be read (exit %d): %s", r.ExitCode, strings.TrimSpace(r.Stderr))
+	if len(names) == 0 {
+		return []string{
+			"NFTBan is installed, but NOT ACTIVE",
+			"",
+			"NFTBan could not check whether another firewall or Fail2ban is on this server.",
+			"NFTBan did not change anything of another program and does not protect this server yet.",
+			"A file of NFTBan is missing or damaged. Install NFTBan again. Then, as root: nftban enable",
+		}
+	}
 	return []string{
 		"NFTBan is installed, but NOT ACTIVE",
 		"",
@@ -212,6 +247,9 @@ func reportOtherFirewalls(log *logging.Logger) {
 		return // the guidance names all of them
 	}
 	for _, d := range pd.dormant {
+		if slices.Contains(pd.others, string(d.Name)) {
+			continue // named above
+		}
 		log.Result("[NFTBan] %s. NFTBan did not change it.", d.Detail)
 	}
 }

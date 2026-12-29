@@ -55,6 +55,82 @@ func ufwOn(m *executor.MockExecutor) {
 	m.Files["/etc/ufw/ufw.conf"] = []byte("ENABLED=yes\n")
 }
 
+// shellSays is the answer of the shell check (shellLook).
+func shellSays(m *executor.MockExecutor, r executor.Result) {
+	old := m.RunHook
+	m.RunHook = func(name string, args []string) (executor.Result, bool) {
+		if name == "bash" && strings.Contains(strings.Join(args, " "), "nftban_fw_conflict_names") {
+			return r, true
+		}
+		if old != nil {
+			return old(name, args)
+		}
+		return executor.Result{}, false
+	}
+}
+
+// The shell check cannot run (a damaged package): a new installation ends inactive and says why, for a
+// package and for a source installation. An existing NFTBan is not asked.
+func TestCheckThatCannotRunDoesNotActivate(t *testing.T) {
+	h := inactiveHost(t)
+	shellSays(h.m, executor.Result{ExitCode: 1, Stderr: "could not be loaded"})
+	inner := h.m.RunHook
+	h.m.RunHook = func(name string, args []string) (executor.Result, bool) {
+		if strings.Contains(strings.Join(args, " "), "nftban_fw_conflict_guide") {
+			return executor.Result{ExitCode: 1}, true
+		}
+		return inner(name, args)
+	}
+	sf, rc, out := h.runTransaction(t)
+	if rc != state.ExitCommitted || sf.State != state.StateCommitted || sf.Authority != string(authority.Abort) || h.m.Services[authority.NftbanDaemonUnit] || h.m.NftTables["ip:nftban"] {
+		t.Errorf("rc = %d state = %s authority = %s\n%s", rc, sf.State, sf.Authority, out)
+	}
+	if !strings.Contains(out, "could not check whether another firewall") || strings.Contains(out, "earlier restore") {
+		t.Errorf("the reason is not given\n%s", out)
+	}
+
+	m := executor.NewMockExecutor()
+	shellSays(m, executor.Result{ExitCode: 1})
+	log := newApplyTestLogger()
+	for _, d := range []authority.Decision{authority.Fresh, authority.Update, authority.Ambiguous} {
+		pd := &phaseData{decision: d, source: true}
+		shellLook(m, pd, state.NewStateFile(t.TempDir()), log)
+		if pd.enforcementSkipped() != (d == authority.Fresh) {
+			t.Errorf("%s: inactive = %v", d, pd.enforcementSkipped())
+		}
+	}
+}
+
+// nftban-installer --mode=upgrade without --deb or --rpm on an installation that is inactive beside
+// another program: nothing is loaded and the record stays COMMITTED. It was FAILED_NO_FIREWALL.
+func TestUpdateApplyOnInactiveInstallationKeepsTheRecord(t *testing.T) {
+	for _, auth := range []authority.Decision{authority.Abort, authority.Fresh} {
+		m := executor.NewMockExecutor()
+		seedHappyApplyHost(t, m)
+		delete(m.NftTables, "ip:nftban")
+		m.Services["nftband.service"] = false
+		m.Services["firewalld.service"] = true
+		m.Files["/etc/nftban/conf.d/services.conf.local"] = []byte("NFTBAN_ENABLED=\"false\"\n")
+		globalPhaseData = phaseData{}
+		t.Cleanup(func() { globalPhaseData = phaseData{} })
+		sf := state.NewStateFile(t.TempDir())
+		sf.State, sf.Authority, sf.Conflicts = state.StateCommitted, string(auth), "firewalld"
+		rc := runUpdateApply(context.Background(), m, sf, &config{mode: "upgrade"}, newApplyTestLogger())
+		want := state.StateCommitted
+		if auth != authority.Abort {
+			want = state.StateRebuildNotExecuted // switched off by the administrator: as before (row 486)
+		}
+		if sf.State != want || rc != want.ExitCode() {
+			t.Errorf("%s: state = %s rc = %d, want %s", auth, sf.State, rc, want)
+		}
+		for _, c := range m.Commands {
+			if c.Name == "nftban" && len(c.Args) > 1 && c.Args[1] == "rebuild" {
+				t.Error("a rebuild ran")
+			}
+		}
+	}
+}
+
 // emptyInetFilter is the table that Debian and Ubuntu ship in /etc/nftables.conf.
 func emptyInetFilter(m *executor.MockExecutor) {
 	m.NftTables["inet:filter"] = true
@@ -77,15 +153,21 @@ func TestNewInstallationBesideAnotherProgramIsInactive(t *testing.T) {
 		names string
 		setup func(*executor.MockExecutor)
 	}{
-		"ufw active":               {"ufw", func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
-		"ufw on, starts at boot":   {"ufw", ufwOn},
-		"firewalld active":         {"firewalld", unit(true, "firewalld.service")},
-		"firewalld starts at boot": {"firewalld", unit(false, "firewalld.service")},
-		"csf active":               {"csf", unit(true, "csf.service")},
-		"lfd starts at boot":       {"csf", unit(false, "lfd.service")},
-		"iptables active":          {"iptables", unit(true, "iptables.service")},
-		"ip6tables starts at boot": {"ip6tables", unit(false, "ip6tables.service")},
-		"netfilter-persistent":     {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
+		"ufw active":             {"ufw", func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
+		"ufw on, starts at boot": {"ufw", ufwOn},
+		"ufw loaded, unit masked": {"ufw", func(m *executor.MockExecutor) {
+			ufwOn(m)
+			m.Files["/etc/systemd/system/ufw.service"] = nil
+			m.RunResults["iptables:-n:-L:ufw-user-input"] = executor.Result{Stdout: "Chain ufw-user-input (1 references)\n"}
+		}},
+		"only the shell check sees it": {"fail2ban", func(m *executor.MockExecutor) { shellSays(m, executor.Result{Stdout: "fail2ban\n"}) }},
+		"firewalld active":             {"firewalld", unit(true, "firewalld.service")},
+		"firewalld starts at boot":     {"firewalld", unit(false, "firewalld.service")},
+		"csf active":                   {"csf", unit(true, "csf.service")},
+		"lfd starts at boot":           {"csf", unit(false, "lfd.service")},
+		"iptables active":              {"iptables", unit(true, "iptables.service")},
+		"ip6tables starts at boot":     {"ip6tables", unit(false, "ip6tables.service")},
+		"netfilter-persistent":         {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
 		"iptables is an alias": {"netfilter-persistent", func(m *executor.MockExecutor) {
 			unit(true, "iptables.service", "ip6tables.service", "netfilter-persistent.service")(m)
 			for _, u := range []string{"iptables.service", "ip6tables.service"} {

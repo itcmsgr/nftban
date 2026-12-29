@@ -155,6 +155,8 @@ type phaseData struct {
 	// gaveBack: --mode=restore of an earlier version started another firewall and took NFTBan out
 	// of service (gaveFirewallBack). Such a host is not activated by an update.
 	gaveBack bool
+	// checkFailed: the shell check for other programs could not run (shellLook).
+	checkFailed bool
 	// rulesWereLoaded: --repair of an installation that had come as far as its rules. Beside
 	// another firewall it is refused; the stored choice of the administrator is not changed.
 	rulesWereLoaded bool
@@ -196,6 +198,8 @@ func (pd *phaseData) skipReason() string {
 		return "EMERGENCY BYPASS ACTIVE (kernel nftban=disabled): files updated, no rules loaded, no units started; reboot without the parameter"
 	case pd.switchInvalid:
 		return "NFTBan master switch is " + pd.switchInvalidWhat + ": nothing switch-dependent was changed (no rules loaded or removed, no units changed, boot projection not published)"
+	case pd.checkFailed:
+		return "the check for other firewalls could not run: NFTBan installed INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.conflictInactive && len(pd.others) == 0:
 		return "an earlier restore gave the firewall back to another program: NFTBan stays INACTIVE (stored choice NFTBAN_ENABLED=false)"
 	case pd.conflictInactive:
@@ -453,6 +457,9 @@ func phaseDetect(ctx context.Context, exec executor.Executor, sf *state.StateFil
 	// NFTBAN_ALLOW_REMOVE_INET_FILTER=1 is set). Non-fatal and idempotent.
 	// v1.242 (owner 2026-12-29): decided AFTER the conflicts. Beside another program, and in a run
 	// that loads no NFTBan rules, no table is deleted, also not an empty one.
+	if !pd.source {
+		shellLook(exec, pd, sf, log)
+	}
 	if len(pd.others) == 0 && !pd.enforcementSkipped() {
 		detect.CheckCVEInetFilter(exec, log)
 	}
@@ -588,6 +595,7 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 				"source payload staging failed: "+err.Error())
 		}
 		relabelStagedPayload(exec, log)
+		shellLook(exec, pd, sf, log)
 	}
 
 	// 3. Set FHS permissions

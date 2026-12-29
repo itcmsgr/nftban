@@ -34,17 +34,22 @@ _fwg_load() {
 }
 
 # nftban_fw_conflicts: one line per program, "<name>|<running|boot|running+boot>|<unit>[,<unit>]".
-# The check itself is the one of the package scripts. rc 0 always; no line = no conflict.
+# The check itself is the one of the package scripts. rc 0: checked, and no line = no conflict.
+# rc 1 and a message on stderr: not checked. That is never "no conflict".
 nftban_fw_conflicts() {
-    _fwg_load nftban_exclusive_firewall_conflicts nftban_immutable_owned.sh || return 0
+    if ! _fwg_load nftban_exclusive_firewall_conflicts nftban_immutable_owned.sh; then
+        echo "[NFTBan] The check for other firewalls could not run: nftban_immutable_owned.sh could not be loaded." >&2
+        return 1
+    fi
     nftban_exclusive_firewall_conflicts || true
 }
 
 nftban_fw_conflict_names() {
-    local n s u out=""
+    local n s u out="" list
+    list="$(nftban_fw_conflicts)" || return 1
     while IFS='|' read -r n s u; do
         [[ -n "$n" ]] && out+="${out:+,}$n"
-    done < <(nftban_fw_conflicts)
+    done <<< "$list"
     printf '%s\n' "$out"
 }
 
@@ -73,10 +78,11 @@ _fwg_state_text() {
 
 # nftban_fw_conflict_summary: one line for status and health; nothing without a conflict.
 nftban_fw_conflict_summary() {
-    local n s u out=""
+    local n s u out="" list
+    list="$(nftban_fw_conflicts 2>/dev/null)" || { echo "Other firewalls could not be checked."; return 1; }
     while IFS='|' read -r n s u; do
         [[ -n "$n" ]] && out+="${out:+, }$n ($(_fwg_state_text "$s"))"
-    done < <(nftban_fw_conflicts)
+    done <<< "$list"
     [[ -n "$out" ]] || return 0
     echo "Also on this server: $out. Details: nftban health conflicts"
 }
@@ -101,7 +107,7 @@ _fwg_paths() {
 # conflicts_fix_* backups (MANIFEST, RESTORE, SHA256SUMS, files/).
 nftban_fw_conflict_backup() {
     local root="${NFTBAN_XF_ROOT:-}" base="${NFTBAN_DATA_DIR:-/var/lib/nftban}/backup" d r n s u p label sum
-    local ok=0 bad=0 have rules=0
+    local ok=0 bad=0 have rules=0 list
     local -a res=() man=() back=()
     [[ -d "$base" ]] || base="$root/root"
     if ! d="$(umask 077; mktemp -d "$base/conflicts_fix_$(date -u +%Y%m%d_%H%M%S)_XXXXXX" 2>/dev/null)" \
@@ -110,6 +116,9 @@ nftban_fw_conflict_backup() {
         return 2
     fi
     res+=("dir|$d")
+    if ! list="$(nftban_fw_conflicts 2>/dev/null)"; then
+        list=""; res+=("failed|configuration of other firewalls (could not be checked)"); bad=1
+    fi
     while IFS='|' read -r n s u; do
         [[ -n "$n" ]] || continue
         man+=("$n: $s ($u)")
@@ -133,7 +142,7 @@ nftban_fw_conflict_backup() {
             r="$(_fwg_paths "$n" | sed -n 1p)" || r="$n"
             res+=("unavailable|$r (does not exist)"); bad=1
         fi
-    done < <(nftban_fw_conflicts)
+    done <<< "$list"
     for p in nft iptables-save ip6tables-save; do
         case "$p" in nft) label="nftables rules"; r=nft-ruleset.txt ;; *) label="$p"; r="$p.rules" ;; esac
         if ! command -v "$p" >/dev/null 2>&1; then res+=("unavailable|$label (not installed)"); continue; fi
@@ -229,14 +238,19 @@ _fwg_show_cmds() {
 # nftban_fw_conflict_guide <install|enable|show> [file with the backup lines]: the full guidance.
 nftban_fw_conflict_guide() {
     local ctx="${1:-show}" bf="${2:-}" active=0 n s u k v w foreign="" it=it panel=none
-    local fw_running=0 any_running=0 only_f2b=1 dir="" partial=0 _fwg_n=0
+    local fw_running=0 any_running=0 only_f2b=1 dir="" partial=0 _fwg_n=0 list
     local -a names=() states=() units=() copied=() verified=() missing=() failed=() own=() good=()
+    if ! list="$(nftban_fw_conflicts 2>/dev/null)"; then
+        printf '\n%s\n%s\n%s\n\n' "NFTBan could not check whether another firewall or Fail2ban is on this server." \
+            "A file of NFTBan is missing or damaged. Install the NFTBan package again, then:" "  nftban health conflicts"
+        return 1
+    fi
     while IFS='|' read -r n s u; do
         [[ -n "$n" ]] || continue
         names+=("$n"); states+=("$s")
         [[ "$s" != running* ]] || any_running=1
         if [[ "$n" != fail2ban ]]; then only_f2b=0; [[ "$s" != running* ]] || fw_running=1; fi
-    done < <(nftban_fw_conflicts)
+    done <<< "$list"
     if [[ ${#names[@]} -eq 0 ]]; then
         foreign="$(nftban_fw_foreign_rules)" || foreign=""
         [[ -z "$foreign" ]] || { only_f2b=0; fw_running=1; any_running=1; }
