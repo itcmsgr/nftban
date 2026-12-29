@@ -890,11 +890,6 @@ trap '_nftban_rc=\$?; if [ "\$_nftban_rc" -ne 0 ]; then nftban_immut_relock_owne
 if [ "\$1" -ge 2 ] 2>/dev/null; then
     nftban_lock_bridge_preflight upgrade "\$(head -n 1 /usr/lib/nftban/VERSION 2>/dev/null)" || exit 1
 fi
-# v1.242 (owner 2026-12-28): a new installation stops beside another firewall. An existing
-# NFTBan (its VERSION file is there) is never stopped for this.
-if [ "\$1" -eq 1 ] 2>/dev/null && [ ! -e /usr/lib/nftban/VERSION ]; then
-    nftban_exclusive_firewall_preflight Installation || exit 1
-fi
 # v1.235 C20 (owner D5): stop before the rebuild would erase forward rules NFTBan did
 # not create (srv1-class Docker hosts). Nothing has changed yet; the trap above relocks.
 # Every install and upgrade (owner 2026-10-08): confirmed absence proceeds; unmanaged
@@ -1119,13 +1114,15 @@ fi
 echo ""
 echo "Checking for conflicting firewall services..."
 
-# A new installation has stopped above. Here an existing NFTBan is updated: only reported.
-CONFLICTS=\$(nftban_exclusive_firewall_conflicts)
+# v1.242 (owner 2026-12-29): another firewall or Fail2ban never stops the package and is never changed.
+CONFLICTS=\$(nftban_exclusive_firewall_conflicts | cut -d'|' -f1 | paste -sd ' ' -)
 if [ -n "\$CONFLICTS" ]; then
-    echo "[!] WARNING: another firewall is active or starts at the next boot:"
-    printf '%s\n' "\$CONFLICTS" | sed 's/ running\$/ (active)/; s/ boot\$/ (starts at the next boot)/; s/^/      /'
-    echo "    NFTBan requires exclusive firewall management. The update continues and does not change it."
-    echo "    Please resolve the conflict manually."
+    echo "[!] Also on this server: \$CONFLICTS"
+    if [ "\$1" -eq 1 ] 2>/dev/null && [ ! -e /usr/lib/nftban/VERSION ]; then
+        echo "    NFTBan will be installed, but NOT ACTIVE. The steps follow at the end."
+    else
+        echo "    The update goes on and does not change this. Details: nftban health conflicts"
+    fi
 else
     echo "[✓] No conflicting firewall services detected"
 fi
