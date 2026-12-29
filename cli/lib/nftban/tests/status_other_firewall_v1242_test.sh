@@ -87,5 +87,25 @@ echo on > "$W/ufw"; text PROTECTED
 is "E1 NFTBan active: no row" "$(row)" ""
 is "E2 json: null, not looked up" "$(json PROTECTED)" "null"
 
+# --- the conflict facts of lib/firewall_conflict_guide.sh (a stub with its contract), in every state
+G='nftban_fw_conflicts() { printf "%s" "$FWL"; }; nftban_fw_conflict_names() { printf "%s" "$FWL" | cut -d"|" -f1 | paste -sd, -; }; nftban_fw_conflict_summary() { [[ -z "$FWL" ]] || echo "Also on this server: $(nftban_fw_conflict_names). Details: nftban health conflicts"; }'
+two='ufw|running+boot|ufw
+fail2ban|boot|fail2ban'
+cf() { ST="$2"; box "FWL='$1'; $3; "'source "$NFTBAN_LIB_DIR/cli/cmd_status.sh"; source "$NFTBAN_LIB_DIR/core/nftban_output.sh"; set +e +u; trap - ERR
+    _unit_is_active() { return 1; }; nftban_nft_count_set() { echo 0; }; nftban_stats_count_whitelist() { echo 0; }; _nftban_count_rules() { echo 1; }
+    _status_install_txn_summary() { echo COMMITTED; }; _check_config_divergence() { :; }; _nftban_csf_activity() { echo absent; }
+    nftban_health_check_all() { return 0; }; _nftban_protection_state() { echo "$ST"; }
+    '"$4"; }
+J='output_json'; B='output_brief'; S='_status_section_system "$ST" "$ST" "CONSISTENT|package and installed files match|-"'
+for st in PROTECTED DOWN; do
+    is "F1 json, $st: name, unit, running, starts_at_boot" "$(cf "$two" $st "$G" "$J" | jq -c .firewall.current_conflicts 2>&1)" '[{"name":"ufw","unit":"ufw","running":true,"starts_at_boot":true},{"name":"fail2ban","unit":"fail2ban","running":false,"starts_at_boot":true}]'
+    is "F2 json, $st: none" "$(cf "" $st "$G" "$J" | jq -c .firewall.current_conflicts 2>&1)" "[]"
+    is "F3 text, $st: the summary line" "$(cf "$two" $st "$G" "$S" | sed -n 's/^  Conflict\.\.\.\.\.\.\.\.\.\.\.\. //p')" "Also on this server: ufw,fail2ban. Details: nftban health conflicts"
+    is "F4 text, $st: no row without a conflict" "$(cf "" $st "$G" "$S" | grep -c '^  Conflict\.')" 0
+    o="$(cf "$two" $st "$G" "$B")"; is "F5 brief, $st: one line, the names at the end" "$(wc -l <<<"$o") ${o##* | }" "1 CONFLICT: ufw,fail2ban"
+    hasnt="$(cf "" $st "$G" "$B")"; [[ -n "$hasnt" && "$hasnt" != *CONFLICT* ]] && ok "F6 brief, $st: nothing without a conflict" || bad "F6 '$hasnt'"
+done
+is "F7 json: not checked is null" "$(cf "" PROTECTED 'nftban_fw_conflicts() { return 1; }; nftban_fw_conflict_names() { return 1; }' "$J" | jq -c .firewall.current_conflicts 2>&1)" null
+
 echo "=== status_other_firewall_v1242_test: PASS=$PASS FAIL=$FAIL ==="
 [[ $FAIL -eq 0 ]]

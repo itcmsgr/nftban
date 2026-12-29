@@ -465,6 +465,7 @@ _nftban_protection_state_validator() {
                 _first_code=$(echo "$_json" | jq -r '([.findings[] | select(.severity == "error" or .severity == "critical")][0].code) // .findings[0].code // empty' 2>/dev/null)
             fi
             case "$_first_code" in
+                VAL-CONFLICT-*|VAL-CSF-*) echo "DEGRADED:D-FIREWALL-CONFLICT" ;;  # v1.242: NFTBan is not alone
                 VAL-ANCHOR-*)  echo "DEGRADED:D-ANCHOR" ;;
                 VAL-CHAIN-*)   echo "DEGRADED:D-CHAIN" ;;
                 VAL-TABLE-*)   echo "DEGRADED:D-TABLE" ;;
@@ -815,6 +816,11 @@ output_brief() {
         _hi="$(sed -n 's/^apply_id=//p' "${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/commit-confirm.state" 2>/dev/null)" || _hi=""
         hold_field=" | HOLD: $(nftban_cc_hold_text "$_hk" "$_hi" 2>/dev/null || printf 'a rollback hold is set')"
     fi
+
+    # v1.242: another firewall or fail2ban, as a last field like the hold.
+    local _cf_names
+    _cf_names="$(_status_conflict_names)" || _cf_names=""
+    [[ -z "$_cf_names" ]] || hold_field+=" | CONFLICT: $_cf_names"
 
     echo "${display_state} | v${NFTBAN_VERSION:-unknown} | ${ban_count} banned | ${whitelist_count} whitelisted | ${health_word}${hold_field}"
 
@@ -1200,6 +1206,23 @@ _status_other_firewalls() {
     nftban_other_firewalls_active 2>/dev/null || true
 }
 
+# v1.242: names of the other firewalls and fail2ban that run or start at boot. rc 1 = not checked.
+_status_conflict_names() {
+    declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load || return 1
+    nftban_fw_conflict_names 2>/dev/null
+}
+
+# The same as a JSON array; null = not checked.
+_status_conflicts_json() {
+    local l out="" n s u
+    { declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load && l="$(nftban_fw_conflicts 2>/dev/null)"; } || { printf null; return 0; }
+    while IFS='|' read -r n s u; do
+        [[ -n "$n" ]] || continue
+        out+="${out:+, }{\"name\": \"$(json_escape "$n")\", \"unit\": \"$(json_escape "$u")\", \"running\": $([[ "$s" == *running* ]] && echo true || echo false), \"starts_at_boot\": $([[ "$s" == *boot* ]] && echo true || echo false)}"
+    done <<<"$l"
+    printf '[%s]' "$out"
+}
+
 _status_section_system() {
     # ─────────────────────────────────────────────────────────────────────
     # SYSTEM
@@ -1291,6 +1314,9 @@ _status_section_system() {
         printf "  %-20s %s\n" "Firewall............" "$_rt_plain"
         [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
         [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
+        if [[ -n "$(_status_conflict_names)" ]]; then
+            printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
+        fi
         _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
         [[ "$_pc" == "INCOMPLETE" && "$_prc" != "-" ]] && printf "  %-20s %s\n" "" "Recovery: $_prc"
@@ -1529,8 +1555,7 @@ _status_section_authority() {
     echo "───────────────────────────────────────────────────────────────"
     # v1.153 UX-A1: frame the authority block by what it actually means.
     # When nftban holds authority (NOT AMBIGUOUS), the recorded CONFLICTS are
-    # legacy firewalls that were *neutralized* at takeover — they are no longer
-    # fighting nftban. The pre-v1.153 line read "Active conflicts.... UFW,…"
+    # those of the last install. The pre-v1.153 line read "Active conflicts.... UFW,…"
     # which mis-implied four firewalls still contending. Only the AMBIGUOUS
     # path means they are genuinely still active (handled below).
     if [[ "$authority" == "AMBIGUOUS" ]]; then
@@ -1550,9 +1575,22 @@ _status_section_authority() {
             nftban_kv "Recorded conflicts" "$conflicts"
         fi
     else
-        nftban_kv "Firewall authority" "🔒 EXCLUSIVE ($authority)"
-        if [[ -n "$conflicts" ]]; then
-            nftban_kv "Legacy firewalls" "🛡️ NEUTRALIZED: $conflicts"
+        # v1.242: EXCLUSIVE needs a look at the host now, the record is only about the last install.
+        local _live
+        if ! _live="$(_status_conflict_names)"; then
+            nftban_kv "Firewall authority" "GRANTED ($authority); other firewalls were not checked"
+            [[ -z "$conflicts" ]] || nftban_kv "Recorded conflicts" "$conflicts"
+        elif [[ -n "$_live" ]]; then
+            nftban_kv "Firewall authority" "GRANTED ($authority), NOT EXCLUSIVE"
+            nftban_kv "Active conflicts" "$_live"
+        else
+            nftban_kv "Firewall authority" "🔒 EXCLUSIVE ($authority)"
+            # Only a takeover of an older version switched them off; NFTBan does not do that any more.
+            if [[ -n "$conflicts" && "$authority" == TAKEOVER ]]; then
+                nftban_kv "Legacy firewalls" "🛡️ NEUTRALIZED: $conflicts"
+            elif [[ -n "$conflicts" ]]; then
+                nftban_kv "Recorded conflicts" "$conflicts (none is active now)"
+            fi
         fi
     fi
     if [[ "$authority" == "AMBIGUOUS" && -n "$conflicts" ]]; then
@@ -3384,6 +3422,8 @@ output_json() {
     echo "  \"firewall\": {"
     echo "    \"nftables_active\": $nft_active,"
     echo "    \"other_active\": $_ofj,"
+    # v1.242: other firewalls and fail2ban, running or starting at boot, in every state; null = not checked.
+    echo "    \"current_conflicts\": $(_status_conflicts_json),"
 
     # v1.24.0: Use shared rule counting function (matches human output)
     local rule_count="UNKNOWN"

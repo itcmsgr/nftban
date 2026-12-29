@@ -87,6 +87,7 @@ run_authority_section() {
             local dots; dots=$(printf '%*s' "$pad_len" ''); dots="${dots// /.}"
             printf "  %s%s %s\n" "$label" "$dots" "$value"
         }
+        _status_conflict_names() { :; }   # v1.242: no other firewall is active now
         source "$SANDBOX/section.sh"; _status_section_authority
     )
 }
