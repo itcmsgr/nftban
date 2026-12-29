@@ -55,6 +55,7 @@ EOF
 cp "$T/guide.sh" "$T/lib/lib/firewall_conflict_guide.sh"
 cat > "$T/bin/systemctl" <<'EOF'
 #!/bin/bash
+[[ "$1" == list-unit-files && -e "$T/units" ]] && { echo "${*: -1} disabled"; exit 0; }
 case "$1" in is-active) echo inactive; exit 3 ;; is-enabled) echo disabled; exit 1 ;; show|list-*|status|cat) exit 0 ;; esac
 echo "systemctl $*" >> "$T/calls"
 EOF
@@ -126,10 +127,11 @@ if called "rebuild --confirm" && ! grep -q '^installer' "$T/calls"; then ok "A2 
 # rebuild was refused, or rolled back to those rules. The timer starts only after the rebuild and its rollback.
 before_rebuild() { sed '/^rebuild --confirm$/,$d' "$T/calls" | grep -E '^systemctl (enable|start) '; }
 after_rebuild() { sed '1,/^rebuild --confirm$/d' "$T/calls" | grep -E '^systemctl (enable|start) '; }
-touch "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
+touch "$T/units" "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
 if [[ "$(before_rebuild)" == *"start nftband.service"* && "$(before_rebuild)" == *"start nftban-health.timer"* && "$(before_rebuild)" != *maintenance* && "$(after_rebuild)" == *"start nftban-maintenance.timer"* ]]; then ok "A3 the maintenance timer starts only after the rebuild"; else no "A3 maintenance timer"; fi
 rm -f "$T/rebuild.ok"; state COMMITTED UPDATE false; enable
 if [[ $RC -eq 1 ]] && called "rebuild --confirm" && ! grep -qE 'start nftban-maintenance' "$T/calls"; then ok "A4 the rebuild is refused: the maintenance timer was never started"; else no "A4 maintenance timer after a refusal"; fi
+rm -f "$T/units"
 
 echo "=== S. other states ==="
 for s in RESTORE_EXECUTED RESTORE_DEGRADED RESTORE_FAILED_VERIFICATION UNINSTALL_COMPLETE; do

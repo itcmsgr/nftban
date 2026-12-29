@@ -292,7 +292,7 @@ nftban_new_bans_refused() {
 # that is invalid or cannot be read is not "off".
 nftban_is_switched_off() {
     [[ "$(nftban_master_switch_state)" == off* ]] || return 1
-    ! systemctl is-active --quiet nftband.service 2>/dev/null
+    ! systemctl is-active --quiet nftband.service >/dev/null 2>&1
 }
 
 # _nftban_authority_if_on: the authority as if the stored choice were on: enable switches it on.
