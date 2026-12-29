@@ -154,7 +154,7 @@ Security hardening
 - GeoBan blocks IPv4 addresses only.
 - `FEEDS_MIN_ENTRIES` only warns. A very short list with valid addresses replaces the old one.
 - A download that was cut and does not say how long it should be cannot be recognised as incomplete.
-- Very many single addresses in `blacklist.d` need much memory. With 450,000 of them on a server with 2 GB, nftband was stopped by the system for lack of memory and started again. Use networks (CIDR) or a shorter list there.
+- Very many single addresses in `blacklist.d` need much memory and time. Measured with 450,000 of them on servers with 2 GB: the import works (about 2.5 minutes), but reload and rebuild are refused, because NFTBan renders at most 300,000 entries, and the loaded rules stay. The system stopped `nft` for lack of memory during the maintenance; in an earlier test it also stopped nftband, which started again. After a restart of the server there were no permanent bans and no feeds for up to about 100 seconds. Use networks (CIDR) or a shorter list.
 - While a full sync writes its lists, a new ban of a network waits, mostly 1 to 2 seconds. Bans of single addresses do not wait for this.
 - **Automatic installation of updates does not complete.** `nftban update auto enable` says so. The daily check works. Install with `nftban update`.
 - A ban source that cannot be read: after a reboot there is nothing in the kernel to keep; while the file is unreadable, ranges removed from other files stay too.
