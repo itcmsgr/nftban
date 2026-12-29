@@ -592,6 +592,30 @@ nftban_feeds_disable() {
     return 0
 }
 
+# Says why FILE is not an address list, or nothing. The rule of internal/feeds/list_content.go (v1.242):
+# the content decides, not the size; a short list is accepted.
+_nftban_feeds_list_problem() {
+    if [[ "$(LC_ALL=C tr -dc '\000' < "$1" | wc -c)" -gt 0 ]]; then
+        echo "it holds binary data"; return 0
+    fi
+    LC_ALL=C awk '
+        function v4(s,  a, o, n, i) {
+            n = split(s, a, "/"); if (n > 2 || (n == 2 && (a[2] !~ /^[0-9]+$/ || a[2] + 0 > 32))) return 0
+            if (split(a[1], o, ".") != 4) return 0
+            for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return 0
+            return 1
+        }
+        /^[ \t\r]*$/ || /^[ \t]*[#;]/ { next }
+        /^[ \t]*</ { web = 1; next }
+        { split($1, f, /[;,#]/)
+          if (v4(f[1]) || (f[1] ~ /:.*:/ && f[1] ~ /^[0-9a-fA-F:]+(\/[0-9]+)?$/)) good++; else bad++ }
+        END {
+            if (web) print "it is a web page or XML"
+            else if (!good) print "no valid address"
+            else if (!((bad <= 3 && bad < good) || bad * 10 <= good + bad)) print bad " of " good + bad " lines are no address"
+        }' "$1"
+}
+
 # Update single feed
 nftban_feeds_update_single() {
     local feed_name="$1"
@@ -652,8 +676,17 @@ nftban_feeds_update_single() {
 
     # v1.19.0: Add max download size limit to prevent DoS (R05)
     local max_size="${FEEDS_MAX_DOWNLOAD_SIZE:-52428800}"  # 50MB default
-    if ! curl -sSL --connect-timeout "$feed_timeout" --max-time "$feed_timeout" --max-filesize "$max_size" "$feed_url" > "$temp_file" 2>/dev/null; then
+    # v1.242: -f, an error page of the provider is a failed download
+    if ! curl -fsSL --connect-timeout "$feed_timeout" --max-time "$feed_timeout" --max-filesize "$max_size" "$feed_url" > "$temp_file" 2>/dev/null; then
         nftban_feeds_log ERROR "Download failed: $feed_name"
+        rm -rf -- "$_dl_dir"
+        return 1
+    fi
+
+    local list_problem
+    list_problem=$(_nftban_feeds_list_problem "$temp_file") || list_problem="it cannot be read"
+    if [[ -n "$list_problem" ]]; then
+        nftban_feeds_log ERROR "Feed is not an address list ($list_problem), previous list kept: $feed_name"
         rm -rf -- "$_dl_dir"
         return 1
     fi
@@ -710,11 +743,15 @@ nftban_feeds_update_single() {
     min_entries=$(grep "^FEEDS_MIN_ENTRIES=" "$NFTBAN_FEEDS_CONFIG" 2>/dev/null | cut -d'=' -f2 | cut -d'#' -f1 | tr -d '" ' | grep -oE '[0-9]+' || echo "10")
     min_entries=${min_entries:-10}
 
-    # Final validation — on failure, keep last-known-good parsed_file intact
-    if [[ $ip_count -lt $min_entries ]]; then
-        nftban_feeds_log ERROR "Feed has only $ip_count entries (minimum: $min_entries), rejecting: $feed_name"
+    # Final validation — on failure, keep last-known-good parsed_file intact.
+    # v1.242: only an empty result is refused; a short list can be right (the content was checked above).
+    if [[ $ip_count -eq 0 ]]; then
+        nftban_feeds_log ERROR "Feed has no entries, previous list kept: $feed_name"
         rm -f "$staging_file"; rm -rf -- "$_dl_dir"
         return 1
+    fi
+    if [[ $ip_count -lt $min_entries ]]; then
+        nftban_feeds_log WARN "Feed has only $ip_count entries (FEEDS_MIN_ENTRIES=$min_entries), accepted: $feed_name"
     fi
 
     # v1.19.0: Enforce FEEDS_MAX_ENTRIES — truncate oversized feeds to prevent memory exhaustion

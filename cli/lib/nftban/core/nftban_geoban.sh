@@ -607,7 +607,8 @@ nftban_geoban_fetch_bash() {
     # line must be an IPv4 CIDR (the IPDENY zone format); a bad file is never installed, so an
     # existing good file stays in place and no false success is reported.
     local bad_lines
-    bad_lines=$(grep -vcE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+[[:space:]]*$' "$cache_file" || true)
+    local octet='(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])' # v1.242: 999.1.2.3/99 is no range either
+    bad_lines=$(LC_ALL=C grep -avcE "^($octet\\.){3}$octet/(3[0-2]|[12]?[0-9])[[:space:]]*$" "$cache_file" || true)
     if [[ "${bad_lines:-0}" -ne 0 ]]; then
         nftban_error "Downloaded data for $cc has ${bad_lines} invalid line(s); nothing changed"
         rm -f "$cache_file"
