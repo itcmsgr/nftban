@@ -62,7 +62,7 @@ box() { # FWL SWITCH(true|false) CODE
 }
 two='fail2ban|running+boot|fail2ban
 ufw|running|ufw'
-row() { sed -n "s/^  $1\.* \(.*\)/\1/p" "$W/text" | head -1; }
+row() { sed -n "/^  $1\.* /{s/^  $1\.* \(.*\)/\1/p;q;}" "$W/text"; }
 text() { box "$1" "$2" output_terminal > "$W/text"; }
 
 echo "=== A. another firewall is active ==="
@@ -103,7 +103,7 @@ j() { box "$1" "$2" 'NFTBAN_LIB_DIR="$HOME/lib"; OFF='"$3 ERR=$4"'; output_json'
 j "$two" false 1 0; jq -r 'paths | map(tostring) | join(".")' "$W/json" | grep -vE '\.[0-9]+(\.|$)' | sort -u > "$W/k.off"
 is "C1 status, health, verdict" "$(jq -r '[.status, .health.status, ([.. | objects | .verdict? | strings] | unique | map(select(. != "DISABLED" and . != "NOT APPLICABLE" and . != "off")) | join(","))] | join("|")' "$W/json")" "DOWN|inactive|INACTIVE"
 j "$two" true 0 1; jq -r 'paths | map(tostring) | join(".")' "$W/json" | grep -vE '\.[0-9]+(\.|$)' | sort -u > "$W/k.on"
-if [[ -s "$W/k.off" ]] && cmp -s "$W/k.off" "$W/k.on"; then ok "C2 the same keys as with NFTBan switched on ($(wc -l < "$W/k.off"))"; else bad "C2 keys differ: $(diff "$W/k.off" "$W/k.on" | head -5)"; fi
+if [[ -s "$W/k.off" ]] && cmp -s "$W/k.off" "$W/k.on"; then ok "C2 the same keys as with NFTBan switched on ($(wc -l < "$W/k.off"))"; else bad "C2 keys differ: $(diff "$W/k.off" "$W/k.on")"; fi
 
 is "C3 switched on: errors stay errors" "$(jq -r .health.status "$W/json")" errors
 j "$two" false 1 1; is "C4 off, with a real error" "$(jq -r .health.status "$W/json")" errors
