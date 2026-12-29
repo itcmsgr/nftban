@@ -37,7 +37,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="${NFTBAN_TEST_ROOT:-$(cd "$HERE/../../../.." && pwd)}"
 L="$R/cli/lib/nftban"
 W="$(mktemp -d)" || exit 1
-trap 'chmod -R u+rwx "$W"; rm -rf -- "$W"' EXIT
+trap '[[ ! -d "${O:-}" ]] || chmod 755 "$O"; rm -rf -- "$W"' EXIT   # section 5 closes $O
 umask 022
 P=0; F=0
 ok(){ P=$((P+1)); echo "  [PASS] $1"; }
@@ -47,7 +47,7 @@ has(){ if [[ "$2" == *"$3"* ]]; then ok "$1"; else no "$1 (no '$3' in: ${2:0:400
 hasno(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else no "$1 ('$3' in: ${2:0:400})"; fi; }
 export NFTBAN_LIB_DIR="$L" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_LOG_DIR="$W/log" NFTBAN_STATE_DIR="$W/data/state"
 N="$NFTBAN_DATA_DIR/update-runs"; O="$NFTBAN_LOG_DIR/update-runs"
-fresh(){ chmod -R u+rwx "$W/data" "$W/log" 2>/dev/null; rm -rf -- "$W/data" "$W/log"; mkdir -p "$W/etc" "$W/data/state" "$W/log"; }
+fresh(){ rm -rf -- "$W/data" "$W/log"; mkdir -p "$W/etc" "$W/data/state" "$W/log"; }
 list(){ ( cd "$1" 2>/dev/null && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ' ); }
 u(){ bash -c 'set +e; source "$NFTBAN_LIB_DIR/cli/cmd_update_helpers.sh" 2>/dev/null; trap - ERR; set +eE; _fx_redact(){ cat; }; '"$1" 2>&1; }
 

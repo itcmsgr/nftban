@@ -37,7 +37,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 R="${NFTBAN_TEST_ROOT:-$(cd "$HERE/../../../.." && pwd)}"
 L="$R/cli/lib/nftban"
 W="$(mktemp -d)" || exit 1
-trap 'chmod -R u+w "$W"; rm -rf -- "$W"' EXIT
+trap 'rm -rf -- "$W"' EXIT
 umask 022
 P=0; F=0
 ok(){ P=$((P+1)); echo "  [PASS] $1"; }
@@ -60,7 +60,7 @@ EOF
 # the firewall is not confirmed as active
 printf '#!/bin/sh\necho "DOWN:D-UNVERIFIED | v1 | 0 banned"\nexit 2\n' > "$W/bin/nftban"
 chmod 755 "$W/bin"/*
-fresh(){ chmod -R u+w "$W/data" 2>/dev/null; rm -rf -- "$W/data" "$W/journal" "$W/systemctl.log" "$W/systemctl.rc" "$W/timers"; mkdir -p "$S"; }
+fresh(){ rm -rf -- "$W/data" "$W/journal" "$W/systemctl.log" "$W/systemctl.rc" "$W/timers"; mkdir -p "$S"; }
 rec(){ printf 'apply_id=A1\nstatus=%s\nerror=why\n' "$1" > "$REC"; }
 e(){ # CODE: with the real library
     env -i PATH="$W/bin:/usr/bin:/bin" TW="$W" NFTBAN_BIN="$W/bin/nftban" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$S" \

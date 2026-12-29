@@ -36,6 +36,7 @@ set -uo pipefail
 LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ✓ $1"; }; no(){ FAIL=$((FAIL+1)); echo "  ✗ $1${2:+ — $2}"; }
 command -v jq >/dev/null 2>&1 || { echo "NOT_EXECUTED: jq missing (precondition, not a verdict)"; exit 2; }
+umask 022
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 mkdir -p "$W"/{bin,lib/bin,etc/blacklist.d,log,data/stats,run,cache/metrics,fx}
 
@@ -175,7 +176,7 @@ got=$(ab)
 [[ "$got" != *ipv6* && "$got" == *"persistent ipv4 2;"* ]] && ok "an unreadable ipv6 set drops every ipv6 sample (never 0); ipv4 still emitted" || no "unreadable family" "[$got]"
 
 echo "=== A2. v1.242: an input that cannot be read gives no sample and one warning, in the exporter's strict mode ==="
-as=(); [[ $EUID -ne 0 ]] || { as=(setpriv --reuid=65534 --regid=65534 --clear-groups); chmod -R a+rX "$W"; }
+as=(); [[ $EUID -ne 0 ]] || { as=(setpriv --reuid=65534 --regid=65534 --clear-groups); chmod 755 "$W"; }
 abs() { "${as[@]}" "${E[@]}" bash -c 'source "$1/exporters/nftban_unified_exporter_collect.sh" >/dev/null 2>&1; set -Eeuo pipefail; trap "echo ERR-TRAP >&2" ERR
     _nftban_exporter_active_bans_by_source "$2/log/bans.log" "$2/etc/blacklist.d"; echo went-on >&2' _ "$LIBDIR" "$W" 2>"$W/err" | sort | tr '\n' ';'; }
 base=$(abs); [[ "$base" == *"manual ipv4 3;"* && "$(cat "$W/err")" == went-on ]] && ok "all inputs readable: the same values, no warning" || no "strict mode, readable" "[$base] $(cat "$W/err")"

@@ -30,12 +30,13 @@ PASS=0; FAIL=0
 ok()  { echo "  [PASS] $1"; PASS=$((PASS+1)); }
 bad() { echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
 is()  { [[ "$2" == "$3" ]] && ok "$1: $2" || bad "$1: want '$3', got '$2'"; }
+umask 022
 W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
 mkdir -p "$W/etc/forward.d" "$W/data/state" "$W/data/botguard" "$W/state" "$W/log" "$W/cache" "$W/stubs"
 printf 'INSTALL_STATE=COMMITTED\nAUTHORITY=UPDATE\n' > "$W/state/install_state"   # a host where NFTBan may write rules
 mkdir -p "$W/lib/bin"
-cp -r "$LIB/core" "$LIB/cli" "$LIB/lib" "$LIB/helpers" "$W/lib/"
+cp -r --no-preserve=mode "$LIB/core" "$LIB/cli" "$LIB/lib" "$LIB/helpers" "$W/lib/"
 # EUID decides in this code: under root the subject runs as an account without rights.
 AS=(); if [[ $EUID -eq 0 ]]; then command -v setpriv >/dev/null || { echo "SKIP: setpriv missing"; exit 0; }; AS=(setpriv --reuid=65534 --regid=65534 --clear-groups); fi
 cat > "$W/lib/bin/nftban-validate" <<'EOF'
@@ -49,7 +50,7 @@ cat > "$W/stubs/nft" <<'EOF'
 echo "Operation not permitted (you must be root)" >&2; exit 1
 EOF
 printf '#!/bin/sh\nexit 0\n' > "$W/stubs/systemctl"
-chmod -R a+rX "$W"; chmod 755 "$W/stubs/"* "$W/lib/bin/nftban-validate"; chmod 777 "$W/cache" "$W/log" "$W/state"
+chmod 755 "$W" "$W/stubs/"* "$W/lib/bin/nftban-validate"; chmod 777 "$W/cache" "$W/log" "$W/state"
 box() {
     env -i HOME="$W" PATH="$W/stubs:$PATH" LC_ALL="${LC_ALL:-C}" NFTBAN_LIB_DIR="$W/lib" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/state" \
         NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" TMPDIR="$W/cache" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.242.0 ROUTED="$ROUTED" timeout 90 ${AS[@]+"${AS[@]}"} bash -c 'cd /

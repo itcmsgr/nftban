@@ -51,7 +51,7 @@ export PATH="$W/bin:$PATH"
 
 ME="$(id -un)"; GR="$(id -gn)"
 tree(){ # a tree below a directory named nftban, and a directory outside of it
-    chmod -R u+rwx "$W/t" "$W/outside" 2>/dev/null; rm -rf "$W/t" "$W/outside"
+    rm -rf "$W/t" "$W/outside"
     mkdir -p "$W/t/nftban/reports/daily" "$W/t/nftban/bad" "$W/outside/daily"
     chmod 0750 "$W/t/nftban" "$W/t/nftban/reports" "$W/t/nftban/reports/daily"; chmod 0777 "$W/t/nftban/bad"
     chmod 0711 "$W/outside" "$W/outside/daily"

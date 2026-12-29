@@ -30,11 +30,12 @@ PASS=0; FAIL=0
 ok()  { echo "  [PASS] $1"; PASS=$((PASS+1)); }
 bad() { echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
 is()  { [[ "$2" == "$3" ]] && ok "$1: $2" || bad "$1: want '$3', got '$2'"; }
-W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
+umask 022
+W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT; chmod 755 "$W"   # as root the subject reads as another account
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
 mkdir -p "$W/etc/forward.d" "$W/data/state" "$W/data/botguard" "$W/state" "$W/log" "$W/cache" "$W/stubs"
 printf '#!/bin/sh\nexit 0\n' > "$W/stubs/systemctl"; printf '#!/bin/sh\nexit 1\n' > "$W/stubs/nft"; chmod 755 "$W/stubs/"*
-mkdir -p "$W/etc/conf.d/botscan"; chmod -R a+rX "$W"
+mkdir -p "$W/etc/conf.d/botscan"
 box() {
     env -i HOME="$W" PATH="$W/stubs:$PATH" LC_ALL="${LC_ALL:-C}" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/state" \
         NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.242.0 timeout 90 bash -c "$1" 2>/dev/null </dev/null || true
