@@ -142,8 +142,18 @@ for _ in 1 2 3 4 5; do hc "$REPO" "$d" >/dev/null; done
 [[ ! -e "$d/nftban.calls" && "$s0" == "$(sha256sum < "$d/etc/forward.d/forward.conf")" && "$l0" == "$(find "$d/etc" | sort)" ]] \
     && ok "H8 read-only: fix command never run (stub nftban not called), store byte-identical, nothing created" || no "H8" "calls=$(cat "$d/nftban.calls" 2>/dev/null | tr '\n' '|')"
 
-if grep -qE '^[[:space:]]+nftban_health_check_forward_egress \|\| \{ \(\(warnings\+\+\)\) \|\| true; \}$' "$REPO/cli/lib/nftban/core/nftban_health.sh"; then
-    ok "H9 nftban_health_check_all calls nftban_health_check_forward_egress"
+# all_calls NAME RC: the real nftban_health_check_all with every check replaced; the check NAME answers RC.
+all_calls() {
+    bash -c 'src=$1; HEALTH_DISABLED=5; declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_ERROR_COUNT=0; NFTBAN_HEALTH_WARNING_COUNT=0
+        eval "$(sed -n "/^_nftban_health_run_if_on()/,/^}/p; /^nftban_health_check_all()/,/^}/p" "$src")"
+        for f in $(grep -oE "nftban_health_(check|init)[a-z0-9_]*" "$src" | sort -u) $(sed -n "s/^ *_nftban_health_run_if_on \([a-z0-9_]*\).*/nftban_health_check_\1/p" "$src"); do
+            [[ "$f" == nftban_health_check_all ]] || eval "$f() { :; }"; done
+        _nftban_health_derive_counts() { echo "errors=$errors warnings=$warnings"; }
+        eval "nftban_health_check_$2() { echo called; return $3; }"
+        nftban_health_check_all' _ "$REPO/cli/lib/nftban/core/nftban_health.sh" "$1" "$2" 2>&1 | paste -sd' ' || true
+}
+r="$(all_calls forward_egress 1)"; if [[ "$r" == "called errors=0 warnings=1" ]]; then
+    ok "H9 nftban_health_check_all calls nftban_health_check_forward_egress and counts its warning"
 else no "H9 the check is not called by nftban_health_check_all"; fi
 
 # H10 the terminal renderer shows the check as a line: WARNING and UNKNOWN, each with its issue.

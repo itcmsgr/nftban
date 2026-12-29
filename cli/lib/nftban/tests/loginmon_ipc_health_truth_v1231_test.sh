@@ -163,7 +163,18 @@ if awk '/for check in binaries/,/esac/' "$HR" | grep -F '5) status_text="DISABLE
 else
     no "D1 code 5 still renders as UNKNOWN in the SYSTEM CHECKS loop"
 fi
-if grep -A3 'nftban_health_check_login_monitor_ipc ||' "$HC" | grep -F '5' >/dev/null; then
+# all_calls NAME RC: the real nftban_health_check_all with every check replaced; the check NAME answers RC.
+all_calls() {
+    bash -c 'src=$1; HEALTH_DISABLED=5; declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_ERROR_COUNT=0; NFTBAN_HEALTH_WARNING_COUNT=0
+        eval "$(sed -n "/^_nftban_health_run_if_on()/,/^}/p; /^nftban_health_check_all()/,/^}/p" "$src")"
+        for f in $(grep -oE "nftban_health_(check|init)[a-z0-9_]*" "$src" | sort -u) $(sed -n "s/^ *_nftban_health_run_if_on \([a-z0-9_]*\).*/nftban_health_check_\1/p" "$src"); do
+            [[ "$f" == nftban_health_check_all ]] || eval "$f() { :; }"; done
+        _nftban_health_derive_counts() { echo "errors=$errors warnings=$warnings"; }
+        eval "nftban_health_check_$2() { echo called; return $3; }"
+        nftban_health_check_all' _ "$HC" "$1" "$2" 2>&1 | paste -sd' ' || true
+}
+r="$(all_calls login_monitor_ipc 5) / $(all_calls login_monitor_ipc 2)"
+if [[ "$r" == "called errors=0 warnings=0 / called errors=1 warnings=0" ]]; then
     ok "D2 not-evaluated (5) is not counted as an IPC error at the dispatch site"
 else
     no "D2 the dispatch site still counts not-evaluated as an error"

@@ -75,7 +75,17 @@ awk '/_rebuild_exit -eq 0 \]\]; then/{g=NR} /verify-rules --capture/{if(g&&NR-g<
 
 echo "--- (D) health check defined + registered + exported ---"
 has 'nftban_health_check_ruleset_fingerprint()' cli/lib/nftban/core/nftban_health_checks_security.sh && ok health_fn_defined || no health_fn_defined "health fn missing"
-has 'nftban_health_check_ruleset_fingerprint || ' cli/lib/nftban/core/nftban_health.sh && ok health_registered || no health_registered "not registered in nftban_health.sh"
+# all_calls NAME RC: the real nftban_health_check_all with every check replaced; the check NAME answers RC.
+all_calls() {
+    bash -c 'src=$1; HEALTH_DISABLED=5; declare -A NFTBAN_HEALTH_RESULTS NFTBAN_HEALTH_ISSUES; NFTBAN_HEALTH_ERROR_COUNT=0; NFTBAN_HEALTH_WARNING_COUNT=0
+        eval "$(sed -n "/^_nftban_health_run_if_on()/,/^}/p; /^nftban_health_check_all()/,/^}/p" "$src")"
+        for f in $(grep -oE "nftban_health_(check|init)[a-z0-9_]*" "$src" | sort -u) $(sed -n "s/^ *_nftban_health_run_if_on \([a-z0-9_]*\).*/nftban_health_check_\1/p" "$src"); do
+            [[ "$f" == nftban_health_check_all ]] || eval "$f() { :; }"; done
+        _nftban_health_derive_counts() { echo "errors=$errors warnings=$warnings"; }
+        eval "nftban_health_check_$2() { echo called; return $3; }"
+        nftban_health_check_all' _ "$REPO/cli/lib/nftban/core/nftban_health.sh" "$1" "$2" 2>&1 | paste -sd' ' || true
+}
+r="$(all_calls ruleset_fingerprint 1)"; [[ "$r" == "called errors=0 warnings=1" ]] && ok health_registered || no health_registered "nftban_health_check_all: $r"
 has 'export -f nftban_health_check_ruleset_fingerprint' cli/lib/nftban/core/nftban_health.sh && ok health_exported || no health_exported "not exported"
 
 echo "--- (E) reconciliation records finding (no mutation) ---"

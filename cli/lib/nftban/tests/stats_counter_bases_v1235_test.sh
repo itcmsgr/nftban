@@ -183,8 +183,8 @@ else
     {
         echo 'set -Eeuo pipefail'; echo "IFS=\$'\\n\\t'"
         echo 'trap '\''echo ERR_TRAP_FIRED >&2; exit 97'\'' ERR'
-        echo 'render(){ local output="$1"'; cat "$SB/bl_loop.sh"; echo '}'
-        echo 'render "$(cat "$1")"'
+        echo 'render(){ local output="$1" _off="${2:-0}"'; cat "$SB/bl_loop.sh"; echo '}'
+        echo 'render "$(cat "$1")" "${2:-0}"'
     } > "$SB/bl_drive.sh"
     printf '%s' '{"modules":{"blacklist":{"manual":{"state":"enforcing","entries":1182,"drops":175},"feeds":{"state":"loaded"},"geoban":{"state":"loaded"}}}}' > "$SB/v_prod.json"
     printf '%s' '{"modules":{"blacklist":{"manual":{"state":"idle"},"feeds":{"state":"disabled"},"geoban":{"state":"disabled"}}}}' > "$SB/v_idle.json"
@@ -195,6 +195,8 @@ else
     if awk '$1=="geoban" && $3=="0"{f=1} END{exit !f}' "$SB/h_prod"; then ko "H.4 geoban absent entries rendered as 0"; else ok "H.4 geoban absent entries not rendered as 0"; fi
     hrc=0; bash "$SB/bl_drive.sh" "$SB/v_idle.json" > "$SB/h_idle" 2>&1 || hrc=$?
     chk "H.5 manual idle (omitempty 0) is a true 0" "$(awk '$1=="manual"{print $3}' "$SB/h_idle")" "0"
+    hrc=0; bash "$SB/bl_drive.sh" "$SB/v_prod.json" 1 > "$SB/h_off" 2>&1 || hrc=$?
+    chk "H.6 NFTBan switched off: off, no number of entries" "$hrc $(awk '$1=="manual"{print $2, $3, $4}' "$SB/h_off")" "0 off not loaded"
 fi
 
 echo ""

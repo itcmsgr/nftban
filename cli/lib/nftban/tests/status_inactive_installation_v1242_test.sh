@@ -34,6 +34,8 @@ W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
 mkdir -p "$W/etc/forward.d" "$W/etc/conf.d" "$W/data/state" "$W/data/botguard" "$W/state" "$W/log" "$W/cache" "$W/stubs" "$W/run"
 printf '#!/bin/sh\nexit 1\n' > "$W/stubs/nft"
+# The kernel of the test: forwarding off. On a host with Docker it is on, and forwarding has its own verdict.
+mkdir -p "$W/net/ipv4" "$W/net/ipv6/conf/all"; echo 0 > "$W/net/ipv4/ip_forward"; echo 0 > "$W/net/ipv6/conf/all/forwarding"
 cat > "$W/stubs/systemctl" <<'EOF'
 #!/bin/sh
 case "$*" in *--quiet*|*" -q "*) exec >/dev/null ;; esac
@@ -52,7 +54,7 @@ G='nftban_fw_guide_load() { return 0; }; nftban_fw_conflicts() { [[ "$FWL" != un
 box() { # FWL SWITCH(true|false) CODE
     printf 'NFTBAN_ENABLED="%s"\nNFTBAN_LOGIN_MONITOR_ENABLED="true"\n' "$2" > "$W/etc/conf.d/services.conf"
     env -i HOME="$W" FWL="$1" PATH="$W/stubs:$PATH" LC_ALL="${LC_ALL:-C}" NFTBAN_LIB_DIR="$LIB" NFTBAN_CONFIG_DIR="$W/etc" NFTBAN_DATA_DIR="$W/data" NFTBAN_STATE_DIR="$W/state" \
-        NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.242.0 timeout 120 bash -c '
+        NFTBAN_LOG_DIR="$W/log" NFTBAN_CACHE_DIR="$W/cache" NFTBAN_PROC_SYS_NET="$W/net" NFTBAN_NO_BANNER=1 NFTBAN_VERSION=1.242.0 timeout 120 bash -c '
     source "$NFTBAN_LIB_DIR/cli/cmd_status.sh"; source "$NFTBAN_LIB_DIR/core/nftban_output.sh"; source "$NFTBAN_LIB_DIR/lib/service_control.sh"; set +e +u; trap - ERR
     '"$G"'
     nftban_nft_count_set() { echo 0; }; nftban_stats_count_whitelist() { echo 0; }; _nftban_count_rules() { echo 0; }
