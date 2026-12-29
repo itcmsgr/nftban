@@ -295,7 +295,9 @@ func Detect(exec executor.Executor, log *logging.Logger) *DetectionResult {
 	runtimes, foreign, unknown := attributeRuntimeTables(exec, res)
 	res.Coexistence = runtimes
 	res.Unknown = unknown
-	if hasActiveIptablesRules(exec) {
+	// v1.242: `ufw disable` leaves its chains, all empty, with jumps to them. Such a skeleton decides
+	// nothing about any packet and is no authority; a foreign or unreadable table still counts.
+	if hasActiveIptablesRules(exec) && (foreign || unknown || !savedRulesInert(exec)) {
 		if len(runtimes) > 0 && !foreign && !unknown {
 			res.Observations = append(res.Observations, Observation{
 				Name: NameIptables, Source: SourceContainerRuntime,
@@ -464,7 +466,7 @@ func runtimeOfChain(c string) string {
 }
 
 // classifyRuntimeTable reads one table and returns its class: "runtime:<name>", "empty"
-// (no rule), "foreign" or "unknown" (unreadable). The content rule is the one of
+// (no rule, or only jumps to empty chains, see tableInert), "foreign" or "unknown" (unreadable). The content rule is the one of
 // nftban_table_docker_managed (core/nftban_firewall_conflicts.sh, v1.241 Y1-e), extended to
 // the other runtimes: at least one runtime chain; every chain a runtime chain or an iptables
 // built-in; no set or map; an INPUT rule only as a bare jump to a runtime chain (netavark's
@@ -477,6 +479,9 @@ func classifyRuntimeTable(exec executor.Executor, family, name string) string {
 	}
 	if family == "inet" && name == "netavark" {
 		return "runtime:podman"
+	}
+	if tableInert(r.Stdout) {
+		return "empty"
 	}
 	var chain, rt string
 	rules, mixed := 0, false
@@ -521,6 +526,69 @@ func classifyRuntimeTable(exec executor.Executor, family, name string) string {
 		return "foreign"
 	}
 	return "runtime:" + rt
+}
+
+// tableInert reports whether nothing in one `nft list table` output can decide about a packet:
+// there is at least one rule, every rule is only (counter +) a jump to a chain of the same table,
+// every policy is accept, and there is no set, map or other object. This is what `ufw disable`
+// leaves behind. Any line that is not known makes the answer false.
+func tableInert(out string) bool {
+	chains := map[string]bool{}
+	var targets []string
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		f := strings.Fields(line)
+		switch {
+		case line == "" || line == "}" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "table "):
+		case f[0] == "chain" && len(f) > 1:
+			chains[f[1]] = true
+		case f[0] == "type":
+			if !strings.HasSuffix(line, "; policy accept;") {
+				return false
+			}
+		default:
+			if len(f) == 7 && f[0] == "counter" && f[1] == "packets" && f[3] == "bytes" {
+				f = f[5:]
+			}
+			if len(f) != 2 || f[0] != "jump" {
+				return false
+			}
+			targets = append(targets, f[1])
+		}
+	}
+	for _, t := range targets {
+		if !chains[t] {
+			return false
+		}
+	}
+	return len(targets) > 0
+}
+
+// savedRulesInert is tableInert for the output of iptables-save. It is asked as well because rules of
+// iptables-legacy are not in the nft tables.
+func savedRulesInert(exec executor.Executor) bool {
+	r := exec.Run("iptables-save")
+	if r.ExitCode != 0 {
+		return false
+	}
+	chains := map[string]bool{}
+	for _, raw := range strings.Split(r.Stdout, "\n") {
+		f := strings.Fields(raw)
+		switch {
+		case len(f) == 0 || strings.HasPrefix(f[0], "#") || f[0] == "COMMIT":
+		case strings.HasPrefix(f[0], "*"):
+			chains = map[string]bool{} // chains belong to one table
+		case strings.HasPrefix(f[0], ":") && len(f) > 1:
+			if f[1] != "-" && f[1] != "ACCEPT" {
+				return false
+			}
+			chains[f[0][1:]] = f[1] == "-"
+		case len(f) == 4 && f[0] == "-A" && f[2] == "-j" && chains[f[3]]:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // bareRuntimeJump reports whether a rule line is only (counter +) a jump to a runtime chain.
