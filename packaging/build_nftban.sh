@@ -1961,7 +1961,7 @@ case "\$INSTALLER_EXIT" in
     0|1|14)
         # v1.242 (owner 2026-12-29): the last word of an installation beside another firewall.
         if grep -qx 'AUTHORITY=ABORT' /var/lib/nftban/state/install_state 2>/dev/null; then
-            echo "[NFTBan WARN] NFTBan is installed, but NOT ACTIVE. The steps are above, and here: nftban health conflicts"
+            echo "[NFTBan WARN] NFTBan is installed, but NOT ACTIVE. What to do: nftban health conflicts"
         fi
         exit 0 ;;
 esac

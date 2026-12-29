@@ -334,7 +334,10 @@ nftban_fw_conflict_guide() {
     fi
     _fwg_step "Prepare NFTBan. Add each port and address that must stay open, like:"
     _fwg_cmd "nftban port add 8443 tcp in" "nftban whitelist add --static 192.0.2.10"
-    [[ $active -eq 1 ]] || echo "     This only saves the settings. It changes no firewall."
+    [[ $active -eq 1 ]] || {
+        echo "     This only saves the settings. It changes no firewall. A message that the"
+        echo "     entry is not active yet, or not in the kernel, is normal now."
+    }
     _fwg_step "Switch off the other program:"
     if [[ -n "$foreign" ]]; then
         echo "     NFTBan does not know the program that loaded these rules."

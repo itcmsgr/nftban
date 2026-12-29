@@ -162,6 +162,9 @@ func reportOtherFirewalls(log *logging.Logger) {
 		}
 		log.Result("[NFTBan] Details: nftban health conflicts")
 	}
+	if pd.conflictInactive {
+		return // the guidance names all of them
+	}
 	for _, d := range pd.dormant {
 		log.Result("[NFTBan] %s. NFTBan did not change it.", d.Detail)
 	}

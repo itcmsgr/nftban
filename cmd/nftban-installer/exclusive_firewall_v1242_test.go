@@ -77,20 +77,24 @@ func TestNewInstallationBesideAnotherProgramIsInactive(t *testing.T) {
 		names string
 		setup func(*executor.MockExecutor)
 	}{
-		"ufw active":                {"ufw", func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
-		"ufw on, starts at boot":    {"ufw", ufwOn},
-		"firewalld active":          {"firewalld", unit(true, "firewalld.service")},
-		"firewalld starts at boot":  {"firewalld", unit(false, "firewalld.service")},
-		"csf active":                {"csf", unit(true, "csf.service")},
-		"lfd starts at boot":        {"csf", unit(false, "lfd.service")},
-		"iptables active":           {"iptables", unit(true, "iptables.service")},
-		"ip6tables starts at boot":  {"ip6tables", unit(false, "ip6tables.service")},
-		"netfilter-persistent":      {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
-		"fail2ban active":           {"fail2ban", unit(true, "fail2ban.service")},
-		"fail2ban starts at boot":   {"fail2ban", unit(false, "fail2ban.service")},
-		"all at once, all named":    {"firewalld,csf,fail2ban", unit(true, "firewalld.service", "csf.service", "fail2ban.service")},
-		"one running, one at boot":  {"firewalld,fail2ban", func(m *executor.MockExecutor) { unit(true, "fail2ban.service")(m); unit(false, "firewalld.service")(m) }},
-		"old variables change this": {"firewalld", func(m *executor.MockExecutor) { unit(true, "firewalld.service")(m); m.Env["NFTBAN_TAKEOVER"] = "1"; m.Env["NFTBAN_PANEL_AUTO_TAKEOVER"] = "1" }},
+		"ufw active":               {"ufw", func(m *executor.MockExecutor) { ufwOn(m); m.Services["ufw.service"] = true }},
+		"ufw on, starts at boot":   {"ufw", ufwOn},
+		"firewalld active":         {"firewalld", unit(true, "firewalld.service")},
+		"firewalld starts at boot": {"firewalld", unit(false, "firewalld.service")},
+		"csf active":               {"csf", unit(true, "csf.service")},
+		"lfd starts at boot":       {"csf", unit(false, "lfd.service")},
+		"iptables active":          {"iptables", unit(true, "iptables.service")},
+		"ip6tables starts at boot": {"ip6tables", unit(false, "ip6tables.service")},
+		"netfilter-persistent":     {"netfilter-persistent", unit(true, "netfilter-persistent.service")},
+		"fail2ban active":          {"fail2ban", unit(true, "fail2ban.service")},
+		"fail2ban starts at boot":  {"fail2ban", unit(false, "fail2ban.service")},
+		"all at once, all named":   {"firewalld,csf,fail2ban", unit(true, "firewalld.service", "csf.service", "fail2ban.service")},
+		"one running, one at boot": {"firewalld,fail2ban", func(m *executor.MockExecutor) { unit(true, "fail2ban.service")(m); unit(false, "firewalld.service")(m) }},
+		"old variables change this": {"firewalld", func(m *executor.MockExecutor) {
+			unit(true, "firewalld.service")(m)
+			m.Env["NFTBAN_TAKEOVER"] = "1"
+			m.Env["NFTBAN_PANEL_AUTO_TAKEOVER"] = "1"
+		}},
 	} {
 		m, sf, pd := detectRun(t, func(m *executor.MockExecutor) { emptyInetFilter(m); c.setup(m) })
 		if sf.State != state.StateDetectComplete || pd.decision != authority.Abort || !pd.conflictInactive || !pd.enforcementSkipped() {
@@ -193,6 +197,8 @@ func TestInstallationBesideAnotherProgram_EndsCommittedInactive(t *testing.T) {
 		t.Run(strings.Join(units, "+"), func(t *testing.T) {
 			h := inactiveHost(t, units...)
 			gen, n := string(h.m.Files[switchop.ConvergenceGenerationPath]), len(h.m.Commands)
+			const conf, own = "/etc/nftables.conf", "#!/usr/sbin/nft -f\nflush ruleset\ntable inet filter {\n\tchain input {\n\t\ttype filter hook input priority 0;\n\t}\n}\n"
+			h.m.Files[conf] = []byte(own)
 			check := func(what string, sf *state.StateFile, rc int, out string) {
 				t.Helper()
 				if rc != state.ExitCommitted || sf.State != state.StateCommitted || sf.Authority != string(authority.Abort) {
@@ -200,6 +206,9 @@ func TestInstallationBesideAnotherProgram_EndsCommittedInactive(t *testing.T) {
 				}
 				if string(h.m.Files[switchop.ConvergenceGenerationPath]) != gen || h.m.NftTables["ip:nftban"] || h.m.Services[authority.NftbanDaemonUnit] {
 					t.Errorf("%s: NFTBan was activated", what)
+				}
+				if string(h.m.Files[conf]) != own {
+					t.Errorf("%s: %s of the administrator was changed:\n%s", what, conf, h.m.Files[conf])
 				}
 				for _, u := range units {
 					if !h.m.Services[u] {
@@ -244,6 +253,9 @@ func TestInstallationBesideAnotherProgram_EndsCommittedInactive(t *testing.T) {
 			sf, rc, out = h.runTransaction(t)
 			if rc != state.ExitCommitted || sf.State != state.StateCommitted || sf.Authority != string(authority.Fresh) || sf.Conflicts != "" {
 				t.Errorf("after the conflict: rc = %d state = %s authority = %s conflicts = %q\n%s", rc, sf.State, sf.Authority, sf.Conflicts, out)
+			}
+			if !strings.Contains(string(h.m.Files[conf]), "nftban-boot.nft") {
+				t.Errorf("after the conflict: no NFTBan include in %s", conf)
 			}
 			if h.m.NftTables["ip:nftban"] {
 				t.Error("the installer activated NFTBan; only 'nftban enable' may")

@@ -666,7 +666,12 @@ func phasePrepare(ctx context.Context, exec executor.Executor, sf *state.StateFi
 	}
 
 	// 7. Integrate NFTBan include into system nftables.conf
-	if pd.distro != nil && pd.distro.NftConfPath != "" {
+	if len(pd.others) > 0 && pd.enforcementSkipped() {
+		// v1.242 (owner 2026-12-29): inactive beside another firewall. The file belongs to the
+		// administrator and the integration also takes out its "flush ruleset" and its empty
+		// table; the run of 'nftban enable' after the conflict does it.
+		log.Info("system nftables.conf not changed: %s", pd.skipReason())
+	} else if pd.distro != nil && pd.distro.NftConfPath != "" {
 		// v1.229.13 Lane 3D.4 — THE GATE IS NOW ARMED IN PRODUCTION.
 		// The include target became the generated boot projection, so the include now
 		// DEPENDS on that projection having been established in this run. Changed

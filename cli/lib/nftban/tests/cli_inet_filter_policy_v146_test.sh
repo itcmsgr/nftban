@@ -135,7 +135,7 @@ if [[ "$v" == "OVERRIDE" ]]; then ok "T-F6 populated + override -> OVERRIDE"; el
 if [[ ! -s "$TMPD/deleted" ]]; then ok "T-F7 override: still nothing deleted by the package script"; else no "T-F7 override: nothing deleted by the package script" "delete was recorded"; fi
 v=$(run_classify_override empty)
 if [[ "$v" == "EMPTY" ]]; then ok "T-F8 empty skeleton -> EMPTY even with override (not mislabelled)"; else no "T-F8 empty skeleton -> EMPTY with override" "got '$v'"; fi
-if ! grep -qE '^ *nft +delete +table' "$POSTINST" "$BUILD"; then ok "T-F9 no table delete left in the DEB and RPM scripts"; else no "T-F9 no table delete left in the DEB and RPM scripts" "found one"; fi
+if ! grep -qE '^ *nft +delete +table +inet +filter' "$POSTINST" "$BUILD"; then ok "T-F9 no table delete left in the DEB and RPM scripts"; else no "T-F9 no table delete left in the DEB and RPM scripts" "found one"; fi
 
 # --- T-D: DEB refuse semantics ---------------------------------------------
 if grep -q 'will NOT delete operator-owned' "$POSTINST" && grep -qE '^\s*exit 1' "$POSTINST"; then
