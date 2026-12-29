@@ -23,7 +23,7 @@ func TestServiceActiveNeedsAnAnswer(t *testing.T) {
 		{"echo active; exit 1", false},
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil { //nolint:gosec // a command of this test
+		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil { // #nosec G306 -- a command of this test must be executable
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", dir+":/usr/bin:/bin")
