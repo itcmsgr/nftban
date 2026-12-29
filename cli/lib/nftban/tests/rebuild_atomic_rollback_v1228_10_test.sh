@@ -54,7 +54,7 @@ source "$(dirname "$SRC")/../lib/nft_writers.sh"
 
 # v1.241: a recording nftban-core in the sandbox, never the installed one.
 export NFTBAN_LIB_DIR="$WORK/lib" NFTBAN_CONFIG_DIR="$WORK/etc" CORE_LOG="$WORK/core.log"; mkdir -p "$WORK/lib/bin"; : > "$CORE_LOG"
-printf '#!/bin/bash\necho "$*" >> "$CORE_LOG"; [[ -z "${CORE_FAIL:-}" ]] || { echo "no netlink"; exit 1; }\n[[ "$2" != content || ! -f "${CORE_BANS:-}" ]] || { cat "$CORE_BANS"; echo "RULESET_CONTENT elements=2" >&2; }\n' > "$WORK/lib/bin/nftban-core"; chmod +x "$WORK/lib/bin/nftban-core"
+printf '#!/bin/bash\necho "$*" >> "$CORE_LOG"; [[ -z "${CORE_FAIL:-}" ]] || { echo "no netlink"; exit 1; }\n[[ "$2" != content || ! -f "${CORE_BANS:-}" ]] || { cat "$CORE_BANS"; echo "RULESET_CONTENT elements=2" >&2; }\n[[ "$3" != --rendered-at ]] || cat > "$CORE_LOG.exact"\n' > "$WORK/lib/bin/nftban-core"; chmod +x "$WORK/lib/bin/nftban-core"
 FN="$WORK/fn.sh"
 awk '/^_rebuild_rollback\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$SRC" > "$FN"
 # v1.241: the rollback feeds nft through the product's _fw_nft_stdin (real code, extracted too).
@@ -350,12 +350,15 @@ if unshare -rn nft list ruleset >/dev/null 2>&1; then # the real nft in an empty
 else
     echo "  - no network namespace with nft here: the transaction was not given to the real nft"
 fi
+[[ ! -e "$CORE_LOG.exact" ]] && ok "refused commit: no lifetimes written" || no "lifetimes written after a refused commit"
 RC=$(run_rollback "$D"); [[ "$RC" == "0" && "$(commits "$D")" == "1" ]] && ok "still one transaction" || no "commits" "rc=$RC $(commits "$D")"
+[[ "$(cat "$CORE_LOG.exact" 2>/dev/null)" == "add element ip nftban blacklist_ipv4 { 11.1.0.0/24 timeout 50s }" ]] \
+    && ok "neighbouring bans get their own lifetime back (nft joins them): the ban ranges, and only they, are written exactly" || no "exact write of the ban ranges" "$(cat "$CORE_LOG.exact" 2>&1)"
 [[ ! -e "$D/rollback_bans.nft" && ! -e "$WORK/run/nft_writers.intent" ]] && ok "nothing left behind, the write section is open again" || no "left behind" "$(ls "$D" "$WORK/run")"
 for why in fail empty; do
-    D="$WORK/s_bans_$why"; mk_snapshot "$D" VALID
+    : > "$CORE_LOG"; D="$WORK/s_bans_$why"; mk_snapshot "$D" VALID
     if [[ $why == fail ]]; then RC=$(CORE_FAIL=1 run_rollback "$D"); else RC=$(CORE_BANS=/nonexistent run_rollback "$D"); fi
-    [[ "$RC" == "0" && "$(commits "$D")" == "1" ]] && ok "content not available ($why): the rollback is done all the same" || no "rollback refused without content ($why)" "rc=$RC"
+    [[ "$RC" == "0" && "$(commits "$D")" == "1" ]] && ! grep -q rendered-at "$CORE_LOG" && ok "content not available ($why): the rollback is done all the same" || no "rollback refused without content ($why)" "rc=$RC"
 done
 unset CORE_BANS
 

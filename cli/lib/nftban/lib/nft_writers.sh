@@ -175,6 +175,18 @@ nftban_whitelist_exact_stored() {
     return 1
 }
 
+# nftban_ban_ranges_exact CONTENT_FILE RENDERED_AT: v1.242: nft joins neighbouring network bans into one
+# range with one lifetime. After a load of "ruleset content" into the range sets, each ban gets its own
+# lifetime back, as after a reload. Called by a holder of the write boundary, before it is released.
+# RENDERED_AT is the time (Unix seconds) before the content was made. Prints the reason and returns 1 when not done.
+nftban_ban_ranges_exact() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" out
+    out="$({ grep -F ' nftban blacklist_ipv' "$1" || true; } | "$core" ruleset whitelist-exact --rendered-at "$2" 2>&1)" && return 0
+    out="${out//$'\n'/ }"
+    printf '%s' "${out:0:300}"
+    return 1
+}
+
 # v1.238.2: the root-lock helpers are called by module_authority.sh's EXPORTED
 # _nftban_plan_lock_acquire / _nftban_plan_lock_release, so they must reach the same child shells
 # (see the export note in module_authority.sh). Guarded by exported_function_closure_v1238_2_test.
