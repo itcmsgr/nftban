@@ -145,7 +145,7 @@ func runDaemonSync(quickMode bool, join string, total time.Duration) error {
 		if errors.Is(err, ipc.ErrNotDelivered) {
 			code = syncExitNotDelivered
 		}
-		return &syncExit{code, fmt.Sprintf("daemon not running: %v\nStart with: sudo systemctl start nftband", err)}
+		return &syncExit{code, fmt.Sprintf("daemon not running: %v\nStart with: %s", err, daemonStartHint(defaultConfigDir))}
 	}
 	fmt.Println("  ✅ Connected to nftband daemon")
 	fmt.Println()

@@ -163,6 +163,7 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 			Message:     "nft returned empty ruleset",
 			Remediation: "Run: nftban firewall rebuild",
 		})
+		applySwitchedOff(result)
 		result.Summary = computeSummary(result)
 		return result, nil
 	}
@@ -303,6 +304,9 @@ func ValidateKernel(ctx context.Context) (*ValidationResult, error) {
 	if f := bootContentFinding(); f != nil {
 		result.Findings = append(result.Findings, *f)
 	}
+
+	// v1.242: a switched-off NFTBan is not broken.
+	applySwitchedOff(result)
 
 	// Compute summary
 	result.Summary = computeSummary(result)
