@@ -520,6 +520,10 @@ func classifyRuntimeTable(exec executor.Executor, family, name string) string {
 		}
 	}
 	if rules == 0 {
+		// v1.242: a drop policy decides about packets without any rule.
+		if strings.Contains(r.Stdout, "policy drop") {
+			return "foreign"
+		}
 		return "empty"
 	}
 	if rt == "" || mixed {
@@ -564,15 +568,17 @@ func tableInert(out string) bool {
 	return len(targets) > 0
 }
 
-// savedRulesInert is tableInert for the output of iptables-save. It is asked as well because rules of
-// iptables-legacy are not in the nft tables.
+// savedRulesInert is tableInert for the output of iptables-save and ip6tables-save. They are asked as
+// well because rules of iptables-legacy are not in the nft tables. An ip6tables-save that is missing or
+// fails says nothing; the nft tables of ip6 are classified by their content anyway.
 func savedRulesInert(exec executor.Executor) bool {
-	r := exec.Run("iptables-save")
-	if r.ExitCode != 0 {
-		return false
-	}
+	v4, v6 := exec.Run("iptables-save"), exec.Run("ip6tables-save")
+	return v4.ExitCode == 0 && savedInert(v4.Stdout) && (v6.ExitCode != 0 || savedInert(v6.Stdout))
+}
+
+func savedInert(out string) bool {
 	chains := map[string]bool{}
-	for _, raw := range strings.Split(r.Stdout, "\n") {
+	for _, raw := range strings.Split(out, "\n") {
 		f := strings.Fields(raw)
 		switch {
 		case len(f) == 0 || strings.HasPrefix(f[0], "#") || f[0] == "COMMIT":

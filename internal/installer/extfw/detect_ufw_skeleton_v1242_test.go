@@ -69,6 +69,8 @@ func TestUFWSkeletonV1242(t *testing.T) {
 		unknown  bool
 	}{
 		{"left by ufw disable", ufwLeftNft, six, ufwLeftSave, false, false},
+		{"ip6tables-legacy rules", ufwLeftNft, six, ufwLeftSave + "V6*filter\n:INPUT ACCEPT [0:0]\n-A INPUT -p tcp --dport 22 -j DROP\nCOMMIT\n", true, false},
+		{"ip6 table without a rule but with policy drop", ufwLeftNft, "table ip6 filter {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n", ufwLeftSave, true, false},
 		{"one real rule", sub(ufwLeftNft, jump, realRule), six, sub(ufwLeftSave, "COMMIT", "-A ufw-before-forward -p tcp --dport 22 -j ACCEPT\nCOMMIT"), true, false},
 		{"policy drop", sub(ufwLeftNft, "policy accept", "policy drop"), six, sub(ufwLeftSave, ":INPUT ACCEPT", ":INPUT DROP"), true, false},
 		{"jump with a condition", sub(ufwLeftNft, jump, "ip saddr 192.0.2.1 "+jump), six, sub(ufwLeftSave, "-A FORWARD -j", "-A FORWARD -s 192.0.2.1/32 -j"), true, false},
@@ -81,7 +83,9 @@ func TestUFWSkeletonV1242(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := runtimeMock(map[string]string{"ip filter": c.v4, "ip6 filter": c.v6})
-			m.RunResults["iptables-save:"] = executor.Result{ExitCode: 0, Stdout: c.save}
+			v4, v6, _ := strings.Cut(c.save, "V6")
+			m.RunResults["iptables-save:"] = executor.Result{ExitCode: 0, Stdout: v4}
+			m.RunResults["ip6tables-save:"] = executor.Result{ExitCode: 0, Stdout: v6}
 			res := Detect(m, nil)
 			active := false
 			for _, n := range res.Active {
@@ -91,5 +95,30 @@ func TestUFWSkeletonV1242(t *testing.T) {
 				t.Fatalf("conflict=%v active=%v unknown=%v, want %v %v; tables %+v", res.RulesConflict(), active, res.Unknown, c.conflict, c.unknown, res.Tables)
 			}
 		})
+	}
+}
+
+// A stopped iptables service (Rocky 9) leaves eight tables without a rule, policy accept. Four COMMIT
+// lines were counted as rules.
+func TestStoppedIptablesServiceV1242(t *testing.T) {
+	build := func(policy string) *DetectionResult {
+		tables := map[string]string{}
+		save := ""
+		for _, n := range []string{"filter", "raw", "mangle", "nat"} {
+			for _, f := range []string{"ip", "ip6"} {
+				tables[f+" "+n] = "table " + f + " " + n + " {\n\tchain OUTPUT {\n\t\ttype filter hook output priority filter; policy " + strings.ToLower(policy) + ";\n\t}\n}\n"
+			}
+			save += "*" + n + "\n:OUTPUT " + policy + " [0:0]\nCOMMIT\n"
+		}
+		m := runtimeMock(tables)
+		m.RunResults["iptables-save:"] = executor.Result{ExitCode: 0, Stdout: save}
+		m.RunResults["ip6tables-save:"] = executor.Result{ExitCode: 0, Stdout: save}
+		return Detect(m, nil)
+	}
+	if res := build("ACCEPT"); res.RulesConflict() || len(res.Active) != 0 {
+		t.Errorf("empty tables, policy accept: active %v, tables %+v", res.Active, res.Tables)
+	}
+	if res := build("DROP"); !res.RulesConflict() {
+		t.Error("policy drop must stay a conflict")
 	}
 }
