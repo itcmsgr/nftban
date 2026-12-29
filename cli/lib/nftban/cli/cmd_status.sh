@@ -2064,17 +2064,17 @@ _status_section_protection() {
         if [[ "$last_ts" =~ ^[0-9]+$ ]]; then
             local now_ts
             now_ts=$(date +%s)
-            local diff=$((now_ts - last_ts))
-            if [[ $diff -lt 3600 ]]; then
-                rbl_last_check="$((diff / 60)) min ago"
-            elif [[ $diff -lt 86400 ]]; then
-                rbl_last_check="$((diff / 3600)) hours ago"
+            local rbl_age=$((now_ts - last_ts))
+            if [[ $rbl_age -lt 3600 ]]; then
+                rbl_last_check="$((rbl_age / 60)) min ago"
+            elif [[ $rbl_age -lt 86400 ]]; then
+                rbl_last_check="$((rbl_age / 3600)) hours ago"
             else
-                rbl_last_check="$((diff / 86400)) days ago"
+                rbl_last_check="$((rbl_age / 86400)) days ago"
             fi
             # Same STALE limit as `nftban health rbl` (48 h). v1.241 U18: only an ENABLED check is
             # expected to run; a disabled RBL keeps its last-run age without the STALE verdict.
-            [[ $diff -gt 172800 && "$rbl_status" == "ENABLED" ]] && rbl_last_check+=", STALE — result Unavailable"
+            [[ $rbl_age -gt 172800 && "$rbl_status" == "ENABLED" ]] && rbl_last_check+=", STALE — result Unavailable"
         fi
     fi
     # v1.240 (lane rbl3): enabled with no completed check = no valid measurement.
