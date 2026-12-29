@@ -685,16 +685,32 @@ _cc_restore_list() {
 # protection): the rollback keeps them as they are NOW, not as they were before the apply.
 CC_RUNTIME_SETS="blacklist_manual_ipv4 blacklist_manual_ipv6 http_bot_ban http_bot_ban6 http_bot_emergency http_bot_emergency6 campaign_prefix_ipv4"
 
+# _cc_ban_ranges_now <file>: v1.242: blacklist_ipv4/_ipv6 hold the stored ranges (feeds, countries, files)
+# and the timed network bans. Their content is made as for a reload, from the restored configuration:
+# stored ranges and live timed bans with their remaining time. No file = not possible (reason on stdout).
+_cc_ban_ranges_now() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" why=""
+    if [[ ! -x "$core" ]]; then why="nftban-core not found"
+    elif ! "$core" ruleset content > "$1" 2> "$1.err" || ! grep -q '^RULESET_CONTENT ' "$1.err"; then why="$(_cc_oneline "$(tail -n 1 "$1.err" 2>/dev/null)")"; fi
+    rm -f "$1.err"
+    [[ -z "$why" ]] || { rm -f "$1"; printf '%s' "$why"; }
+}
+
 # _cc_rollback_lists_tx: the pre-apply tables with today's runtime sets, for the ONE rollback transaction.
 # The old elements of a runtime set are left out of the dump. A 'flush set' after the table is created in
 # the same file is not an option: nft 1.0.9 crashes on it (measured on Rocky 9.8, 2026-12-22).
 _cc_rollback_lists_tx() {
-    local fam set els now_f path el eset line op left adds="" skip=" " old_ifs="$IFS"
+    local fam set els now_f path el eset line op left adds="" skip=" " old_ifs="$IFS" ranges=""
+    [[ ! -s "$CC_WORK/.ranges" ]] || ranges="blacklist_ipv4 blacklist_ipv6"
     IFS=' '
-    for set in $CC_RUNTIME_SETS; do
+    for set in $CC_RUNTIME_SETS $ranges; do
         fam=ip; [[ "$set" == *6 ]] && fam=ip6
         awk -v t="table $fam nftban" -v s="$set" 'index($0, "table ") == 1 { in_t = (index($0, t) == 1) } in_t && $1 == "set" && $2 == s { f = 1 } END { exit !f }' \
             "$CC_WORK/kernel-before.nft" || continue
+        if [[ -n "$ranges" && "$set" == blacklist_ipv[46] ]]; then
+            skip+="$set "; adds+="$(grep -F "add element $fam nftban $set {" "$CC_WORK/.ranges" || true)"$'\n'
+            continue
+        fi
         now_f=$(nft list set "$fam" nftban "$set" 2>/dev/null) || continue
         els=$(printf '%s\n' "$now_f" | tr '\n\t' '  ' | sed -n 's/.*elements = {\([^}]*[^ }][^}]*\)}.*/\1/p')
         skip+="$set "
@@ -719,6 +735,7 @@ _cc_rollback_lists_tx() {
         path="./${path#"$CC_CONFIG"/}"
         while IFS=$'\t' read -r el fam set _ line; do
             [[ "${1:-}" == no-whitelist && "$set" == whitelist_* ]] && continue
+            [[ -n "$ranges" && "$set" == blacklist_ipv[46] ]] && continue   # already in the content above
             if [[ "$line" == *EXPIRES_AT=* ]]; then
                 left="${line#*EXPIRES_AT=}"; left=$(date -u -d "${left%%[[:space:]]*}" +%s 2>/dev/null) || continue
                 left=$((left - $(cc_now))); (( left > 0 )) || continue
@@ -1104,13 +1121,29 @@ _cc_rollback_locked() {
         # If the kernel refuses that addition, the pre-apply tables alone are loaded, as before v1.241.
         # nft can refuse a stored and a timed neighbour added in one file ("File exists", 1.0.9): the
         # whitelist additions alone are then left to the exact write below, so the bans stay.
+        # v1.242: read and written in one section, so no ban of the daemon falls between the two.
+        local ranges_why="" ranges_t0 exact_why
+        ranges_t0=$(cc_now)   # before the render: the lifetimes in it count from here
+        rm -f "$CC_WORK/.ranges"
+        if nftban_writers_acquire 2>"$tx.err"; then ranges_why="$(_cc_ban_ranges_now "$CC_WORK/.ranges")"
+        else ranges_why="$(_cc_oneline "$(cat "$tx.err" 2>/dev/null)")"; fi
         if { { cat "$tx.head"; _cc_rollback_lists_tx; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >"$tx.err" 2>&1; }; then :
         elif { { cat "$tx.head"; _cc_rollback_lists_tx no-whitelist; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >/dev/null 2>&1; }; then wl_left=1
+        elif [[ -s "$CC_WORK/.ranges" ]] && { rm -f "$CC_WORK/.ranges"; { cat "$tx.head"; _cc_rollback_lists_tx no-whitelist; } > "$tx.lists" && nftban_nft_write -f "$tx.lists" >/dev/null 2>&1; }; then
+            wl_left=1; ranges_why="$(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
         else
             lists_note="Bans and unbans made during the confirmation window could not be kept in the kernel; entries stored in files return with the next sync. Check: nftban list banned. Reason: $(_cc_oneline "$(head -c 300 "$tx.err" 2>/dev/null)")"
             err=$(nftban_nft_write -f "$tx" 2>&1) || tx_failed=1
         fi
-        rm -f "$tx.head" "$tx.lists" "$tx.err"
+        # .ranges is still there: its content was made and nothing in the chain above gave it up.
+        if [[ -s "$CC_WORK/.ranges" && -z "$lists_note" && -z "$tx_failed" ]]; then
+            exact_why="$(nftban_ban_ranges_exact "$CC_WORK/.ranges" "$ranges_t0")" \
+                || logger -t nftban -p daemon.warning "commit-confirm rollback: neighbouring network bans can have one common lifetime ($exact_why)" 2>/dev/null || true
+        fi
+        nftban_writers_release
+        [[ -z "$ranges_why" || -n "$lists_note" ]] \
+            || lists_note="Timed bans of networks are those from before the apply: the ones made or lifted during the confirmation window could not be kept. Check: nftban list banned. Reason: $ranges_why"
+        rm -f "$tx.head" "$tx.lists" "$tx.err" "$CC_WORK/.ranges"
         if [[ -n "$tx_failed" ]]; then
             rm -f "$tx"
             # Owner D10: KEEP the current kernel state + ALARM. Never auto-delete protection.

@@ -185,6 +185,9 @@ func (w *NFTBackendWrapper) FlushSet(tableName, setName string) error {
 		return err
 	}
 
+	if nftsync.IsBanRangeSetName(setName) {
+		defer nftsync.LockBanRanges()()
+	}
 	return w.nft.FlushSet(set)
 }
 
@@ -199,6 +202,10 @@ func (w *NFTBackendWrapper) AddElements(tableName, setName string, elements []Se
 		return 0, nil
 	}
 
+	if nftsync.IsBanRangeSetName(setName) {
+		defer nftsync.LockBanRanges()()
+	}
+
 	applied := 0
 	var firstErr error
 	for _, elem := range elements {
@@ -207,6 +214,9 @@ func (w *NFTBackendWrapper) AddElements(tableName, setName string, elements []Se
 			var set *nftables.Set
 			if set, err = w.setInFamily(setName, fam); err == nil {
 				err = w.nft.AddIPWithTimeout(set, elem.Value, time.Duration(elem.TTL)*time.Second)
+				if err == nil && elem.TTL == 0 && nftsync.IsBanRangeSetName(setName) {
+					nftsync.NotePermanentBanRange(elem.Value)
+				}
 			}
 		}
 		if err != nil {
@@ -279,6 +289,9 @@ func (w *NFTBackendWrapper) DeleteElements(tableName, setName string, elements [
 			return fmt.Errorf("delete from %s: %w", setName, err)
 		}
 		byFam[fam] = append(byFam[fam], elem.Value)
+	}
+	if nftsync.IsBanRangeSetName(setName) {
+		defer nftsync.LockBanRanges()()
 	}
 	for _, fam := range []nftables.TableFamily{nftables.TableFamilyIPv4, nftables.TableFamilyIPv6} {
 		ips := byFam[fam]

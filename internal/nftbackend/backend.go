@@ -375,6 +375,16 @@ type BanRequest struct {
 	Origin bansource.Origin
 }
 
+// banWritesRangeSet reports whether the ban goes to blacklist_ipv4/_ipv6, which a full sync replaces
+// (the routing of getBlacklistSetForSource).
+func banWritesRangeSet(req BanRequest) bool {
+	source := req.Source
+	if source == "" {
+		source = "manual"
+	}
+	return strings.Contains(req.IP, "/") || storageIsReplaceManaged(source, req.Origin)
+}
+
 // BanResult contains the result of a ban operation
 type BanResult struct {
 	Success bool
@@ -388,6 +398,9 @@ type BanResult struct {
 // This is the ONLY authorized ban implementation
 // Uses netlink for ~50x faster performance vs CLI
 func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
+	if banWritesRangeSet(req) { // before b.mu, so that single addresses never wait for a sync
+		defer nftsync.LockBanRanges()()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.refreshIfTablesAbsent() // v1.241: pick up a table installed after start (bounded)
@@ -504,6 +517,9 @@ func (b *Backend) Ban(ctx context.Context, req BanRequest) (*BanResult, error) {
 		b.stats.LastError = fmt.Sprintf("netlink error: %v", err)
 		return nil, fmt.Errorf("nft add element failed: %w", err)
 	}
+	if timeout == 0 && nftsync.IsBanRangeSetName(setName) {
+		nftsync.NotePermanentBanRange(req.IP)
+	}
 
 	b.stats.Bans++
 
@@ -545,6 +561,7 @@ type UnbanResult struct {
 // This is the ONLY authorized unban implementation
 // v1.33.0: Tries hash set first (fast), then interval set
 func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, error) {
+	defer nftsync.LockBanRanges()() // an unban always looks into the range set as well
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.refreshIfTablesAbsent() // v1.241: pick up a table installed after start (bounded)
@@ -627,6 +644,9 @@ func (b *Backend) Unban(ctx context.Context, req UnbanRequest) (*UnbanResult, er
 			var removed bool
 			if removed, stillCovered, err = b.nft.OpenRange(intervalSet, req.IP, req.Keep); err == nil && !removed {
 				err = os.ErrNotExist
+			}
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				nftsync.NoteUnbannedRange(req.IP, req.Keep)
 			}
 		}
 		if err == nil {
@@ -858,6 +878,9 @@ func (b *Backend) exemptAddRejection(set, element string) (bool, string) {
 }
 
 func (b *Backend) AddElement(ctx context.Context, req AddElementRequest) error {
+	if nftsync.IsBanRangeSetName(req.Set) {
+		defer nftsync.LockBanRanges()()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -936,6 +959,9 @@ func (b *Backend) AddElement(ctx context.Context, req AddElementRequest) error {
 		b.stats.LastError = fmt.Sprintf("add element: %v", err)
 		return fmt.Errorf("nft add element failed: %w", err)
 	}
+	if timeout == 0 && nftsync.IsBanRangeSetName(req.Set) {
+		nftsync.NotePermanentBanRange(req.Element)
+	}
 
 	return nil
 }
@@ -950,6 +976,9 @@ type DeleteElementRequest struct {
 // DeleteElement removes an element from any set
 // This is the ONLY authorized delete element implementation
 func (b *Backend) DeleteElement(ctx context.Context, req DeleteElementRequest) error {
+	if nftsync.IsBanRangeSetName(req.Set) {
+		defer nftsync.LockBanRanges()()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -1031,6 +1060,9 @@ type FlushSetRequest struct {
 // FlushSet flushes all elements from a set
 // This is the ONLY authorized flush set implementation
 func (b *Backend) FlushSet(ctx context.Context, req FlushSetRequest) error {
+	if nftsync.IsBanRangeSetName(req.Set) {
+		defer nftsync.LockBanRanges()()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -1095,6 +1127,9 @@ type ApplyRulesetRequest struct {
 // This is the ONLY authorized apply ruleset implementation
 // NOTE: This still uses CLI as netlink doesn't support loading .nft files
 func (b *Backend) ApplyRuleset(ctx context.Context, req ApplyRulesetRequest) error {
+	if !req.Check { // the file can hold network bans
+		defer nftsync.LockBanRanges()()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 

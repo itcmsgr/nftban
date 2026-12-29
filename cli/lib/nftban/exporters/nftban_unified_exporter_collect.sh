@@ -204,7 +204,7 @@ _nftban_exporter_feeds_status() {
            else [.feeds[] | select(.enabled == true)] as $e
              | if ($e | length) == 0 then "0"
                elif ([$e[] | select(.enforcement == "enforced")] | length) > 0 then "1"
-               elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing")] | length) > 0 then "-1"
+               elif ([$e[] | select((.consecutive_failures // 0) > 0 or .state == "expired" or .state == "missing" or .state == "damaged")] | length) > 0 then "-1"
                else "0" end
            end' < <(printf '%s\n' "$raw" 2>/dev/null) 2>/dev/null || echo ""
 }

@@ -3547,9 +3547,49 @@ delete table %s nftban
         printf '%s\n' "${_tbl["$_f"]}" >> "$candidate"
     done
 
+    # --- bans: what is in force now, not what the snapshot holds (v1.242) -------
+    # The snapshot is from before the rebuild. A ban accepted since then would be lost, a lifted one would
+    # come back. The four ban sets get the content of a reload instead (stored bans and lists, live timed
+    # bans with their remaining time), read and written in one section (as in _fw_atomic_load). When it
+    # cannot be made, the rollback itself goes first: the bans are then those of the snapshot, and it says so.
+    local _core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" _bans="$snapshot_dir/rollback_bans" _set _bans_why="" _bans_t0
+    # Taken before the render: the lifetimes in it count from here.
+    _bans_t0="$(date +%s)"
+    if [[ ! -x "$_core" ]]; then
+        _bans_why="nftban-core not found"
+    elif ! nftban_writers_acquire; then
+        _bans_why="the write section is busy"
+    elif ! "$_core" ruleset content > "$_bans.nft" 2> "$_bans.err" || ! grep -q '^RULESET_CONTENT ' "$_bans.err"; then
+        _bans_why="$(tail -n 1 "$_bans.err" 2>/dev/null)"
+        : "${_bans_why:=no content was made}"
+    else
+        # The snapshot's bans are left out. A "flush set" behind them, in the same transaction, crashes nft 1.1.5.
+        local _ban_sets=(ip.blacklist_ipv4 ip.blacklist_manual_ipv4 ip6.blacklist_ipv6 ip6.blacklist_manual_ipv6)
+        awk -v sets="$(printf ' %s ' "${_ban_sets[@]}")" '
+            skip { if (/[}][ \t]*$/) skip = 0; next }
+            /^table / { fam = $2 }
+            /^[ \t]*set [^ ]+ [{]/ { ours = index(sets, " " fam "." $2 " ") }
+            ours && /^[ \t]*elements = [{]/ { skip = !/[}][ \t]*$/; next }
+            { print }' "$candidate" > "$candidate.bans"
+        for _set in "${_ban_sets[@]}"; do
+            _f="${_set%%.*}"; _set="${_set/*./}"
+            [[ "${_tbl["$_f"]:-}" == *"set $_set {"* ]] || continue
+            grep -F "add element $_f nftban $_set {" "$_bans.nft" || true
+        done >> "$candidate.bans"
+        if _fw_nft_stdin "$candidate.bans" nft -c -f - 2>&1; then
+            mv -f -- "$candidate.bans" "$candidate"
+        else
+            _bans_why="nft refused them"
+        fi
+    fi
+    rm -f -- "$_bans.err" "$candidate.bans"
+    [[ -z "$_bans_why" ]] || echo "WARNING: the bans of the snapshot are restored; bans and unbans made since then are not in it ($_bans_why)" >&2
+
     # --- pre-validate; a failure here must not mutate anything -----------------
     # v1.241 row 1281: nft is fed on stdin by _fw_nft_stdin (in iptables_t it may not open NFTBan files).
     if ! _fw_nft_stdin "$candidate" nft -c -f - 2>&1; then
+        nftban_writers_release
+        rm -f -- "$_bans.nft"
         echo "ERROR: rollback REFUSED — snapshot candidate failed validation (nft -c)" >&2
         echo "       The firewall was NOT modified; current enforcement is unchanged." >&2
         echo "       Rejected candidate kept for inspection: $candidate" >&2
@@ -3557,7 +3597,15 @@ delete table %s nftban
     fi
 
     # --- commit as ONE transaction --------------------------------------------
-    if _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1; then
+    local _committed=0
+    _fw_nft_stdin "$candidate" nftban_nft_write -f - 2>&1 || _committed=$?
+    if [[ $_committed -eq 0 && -z "$_bans_why" ]]; then
+        _bans_why="$(nftban_ban_ranges_exact "$_bans.nft" "$_bans_t0")" \
+            || echo "WARNING: neighbouring network bans can have one common lifetime after the rollback ($_bans_why)" >&2
+    fi
+    rm -f -- "$_bans.nft"
+    nftban_writers_release
+    if [[ $_committed -eq 0 ]]; then
         local _wl_why
         _wl_why="$(nftban_whitelist_exact_stored)" \
             || echo "WARNING: whitelist not written exactly after the rollback ($_wl_why); the loaded entries stay, the next 'nftban sync' corrects them" >&2
