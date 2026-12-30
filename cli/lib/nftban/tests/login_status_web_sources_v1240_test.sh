@@ -109,6 +109,11 @@ has "web_access: 12 lines, 0 login events, no login event yet" "$out" && has "ro
 out=$(status '{"mode":"classic"}')
 has "Read since nftband started" "$out" && no "W7b activity printed without data" "" || ok "W7b no activity block without data"
 
+# W8 v1.243: coverage of the login services
+out=$(status '{"mode":"classic","coverage":{"overall":"PARTIAL","monitored":1,"relevant":3,"services":[{"name":"SSH","result":"MONITORED","installed":"yes","alert_only":"no"},{"name":"Web","result":"PARTIAL","installed":"yes","alert_only":"no","reason":"64 of 90 logs read"},{"name":"phpMyAdmin","result":"NOT_SUPPORTED","installed":"yes","alert_only":"no"},{"name":"Exim","result":"NOT_INSTALLED","installed":"no","alert_only":"no"}]}}')
+has "Login services on this server: PARTIAL (1 of 3 fully watched)" "$out" && has "  SSH: watched" "$out" && has "  Web: watched in part (64 of 90 logs read)" "$out" \
+  && has "  phpMyAdmin: NOT watched: NFTBan has no detector for it" "$out" && ! has "  Exim:" "$out" && ok "W8 coverage stated per service" || no "W8" "$(grep -A6 'Login services on' <<<"$out")"
+
 # W5 the ban rule states the 401 points
 has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
   && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"

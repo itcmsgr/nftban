@@ -205,6 +205,7 @@ nftban_login_cmd_status() {
         # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
         _nftban_login_input_sources_lines
         _nftban_login_activity_lines "$_lm_extra"
+        _nftban_login_coverage_lines "$_lm_extra"
         # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
         local _lm_act=""
         [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
@@ -435,6 +436,31 @@ _nftban_login_web_lines() {
         echo "  ⚠️  LoginMon does not monitor this log: $p ($r)."
         echo "     HTTP login failures written there are not counted."
     done < <(jq -r '(.web_sources.not_read // [])[] | [.path, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
+    return 0
+}
+
+# v1.243: is each login service of this server watched (status extra.coverage)? A service that is
+# not here is not listed. This is information; it changes no health state.
+_nftban_login_coverage_lines() {
+    local extra="${1:-}" name="" res="" why="" alert="" o="" m="" n="" word=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    IFS='|' read -r o m n < <(jq -r '.coverage // empty | [.overall, .monitored, .relevant] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null) || true
+    [[ -n "$o" ]] || return 0
+    echo ""
+    echo "Login services on this server: $o ($m of $n fully watched)"
+    while IFS='|' read -r name res alert why; do
+        [[ -n "$name" ]] || continue
+        case "$res" in
+            MONITORED)     word="watched" ;;
+            PARTIAL)       word="watched in part" ;;
+            NOT_MONITORED) word="NOT watched" ;;
+            NOT_SUPPORTED) word="NOT watched: NFTBan has no detector for it" ;;
+            STOPPED)       word="stopped, nothing to watch" ;;
+            *)             word="not verified" ;;
+        esac
+        [[ "$alert" == "yes" && ( "$res" == "MONITORED" || "$res" == "PARTIAL" ) ]] && word+=", alert only"
+        echo "  $name: $word${why:+ ($why)}"
+    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
     return 0
 }
 
