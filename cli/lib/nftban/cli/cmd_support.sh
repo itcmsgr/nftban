@@ -731,7 +731,7 @@ _collect_system() {
 
     _safe_cmd "$sys_dir/uname.txt" "Kernel info (uname)" uname -a
     _safe_cmd "$sys_dir/os-release.txt" "OS release" cat /etc/os-release
-    _safe_cmd "$sys_dir/hostname.txt" "Hostname" hostname -f
+    _safe_cmd "$sys_dir/hostname.txt" "Hostname" timeout 2 hostname -f
     _safe_cmd "$sys_dir/uptime.txt" "Uptime" uptime
     _safe_cmd "$sys_dir/date.txt" "System time" date -Iseconds
 
@@ -2606,7 +2606,7 @@ _cmd_support_bundle() {
 
         # Prepare email body
         local hostname_val
-        hostname_val="$(hostname -f 2>/dev/null || hostname)"
+        hostname_val="$(timeout 2 hostname -f 2>/dev/null || hostname)"
         local email_body gen_ts
         gen_ts="$(date -Iseconds)"
         email_body=$(cat <<EOF

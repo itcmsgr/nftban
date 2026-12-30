@@ -58,6 +58,7 @@ declare -gA _PV_KNOWN=(
     [8443_tcp]="Plesk HTTPS|sw-cp-server sw-cp-serverd" [8880_tcp]="Plesk HTTP|sw-cp-server sw-cp-serverd" [8447_tcp]="Plesk Installer|autoinstaller sw-cp-server"
     [9090_tcp]="Prometheus|prometheus" [9100_tcp]="Node exporter|node_exporter prometheus-node" [10050_tcp]="Zabbix agent|zabbix_agent2 zabbix_agentd" [10051_tcp]="Zabbix server|zabbix_server zabbix_proxy"
     [11234_tcp]="Imunify360|imunify360-agen" [27017_tcp]="MongoDB|mongod" [853_tcp]="DNS over TLS|named unbound"
+    [5355_tcp]="LLMNR|systemd-resolve" [5355_udp]="LLMNR|systemd-resolve"
 )
 # A process on another port: the name of the program, not of a protocol.
 declare -gA _PV_PROC=(

@@ -36,7 +36,7 @@ set -Eeuo pipefail
 
 readonly FAILED_SERVICE="${1:-unknown}"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S'); readonly TIMESTAMP
-HOSTNAME=$(hostname -f 2>/dev/null || hostname); readonly HOSTNAME
+HOSTNAME=$(timeout 2 hostname -f 2>/dev/null || hostname); readonly HOSTNAME
 
 # Load config
 NFTBAN_CONFIG_DIR="${NFTBAN_CONFIG_DIR:-/etc/nftban}"

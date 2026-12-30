@@ -1091,7 +1091,7 @@ nftban_report_cmd_status() {
 
     local mail_enabled="${MAIL_ENABLED:-${NFTBAN_MAIL_ENABLED:-false}}"
     local mail_recipients="${STATS_EMAIL_RECIPIENTS:-${NFTBAN_MAIL_RECIPIENT:-}}"
-    local mail_from="${MAIL_FROM:-${NFTBAN_MAIL_FROM:-nftban@$(hostname -f 2>/dev/null || hostname)}}"
+    local mail_from="${MAIL_FROM:-${NFTBAN_MAIL_FROM:-nftban@$(timeout 2 hostname -f 2>/dev/null || hostname)}}"
     local mail_cmd=""
 
     # Detect mail command

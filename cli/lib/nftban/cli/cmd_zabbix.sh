@@ -384,7 +384,7 @@ _cmd_zabbix_setup() {
 
     # Auto-detect hostname if needed
     if [[ "$hostname" == "auto" ]]; then
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     # Write config
@@ -527,7 +527,7 @@ _cmd_zabbix_status() {
     # Get actual hostname if auto
     local actual_hostname="$hostname"
     if [[ "$hostname" == "auto" ]]; then
-        actual_hostname=$(hostname -f 2>/dev/null || hostname)
+        actual_hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     if [[ "$json" == "true" ]]; then
@@ -735,7 +735,7 @@ _cmd_zabbix_test() {
 
         # Resolve hostname if auto
         if [[ "$hostname" == "auto" ]]; then
-            hostname=$(hostname -f 2>/dev/null || hostname)
+            hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
         fi
 
         if command -v zabbix_sender &>/dev/null; then
@@ -793,7 +793,7 @@ _cmd_zabbix_push() {
 
     # Resolve hostname if auto
     if [[ "$hostname" == "auto" ]]; then
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     # v1.241: the exporter reads the same files and skips Zabbix when it is not "true"; the push

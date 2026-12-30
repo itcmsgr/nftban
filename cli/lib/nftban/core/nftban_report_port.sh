@@ -1829,7 +1829,7 @@ nftban_port_generate_html_report() {
 
     # Get system info
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     local server_ip
     server_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "N/A")
     local current_date

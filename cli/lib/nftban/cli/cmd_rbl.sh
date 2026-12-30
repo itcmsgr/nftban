@@ -771,7 +771,7 @@ nftban_cmd_rbl_server() {
 
     # Get server hostname
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
     [[ $quiet -eq 0 ]] && echo "Server: $hostname"
     [[ $quiet -eq 0 ]] && echo ""
 

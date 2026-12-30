@@ -69,6 +69,20 @@ is "B1 all health checks: result unchanged" "$o" "rc=0"
 has "B1 all health checks: the user is told, also with the output switched off" "$(cat "$T")" "Working: health checks"
 grep -A3 'out="" level=WARNING' "$LIB/cli/cmd_status.sh" | grep 'nftban_progress_start "upkeep checks"' >/dev/null && ok "B2 status: upkeep checks" || no "B2 status"
 
+o=$(r 'source "$NFTBAN_LIB_DIR/core/nftban_config_doctor.sh" >/dev/null 2>&1; set +eE; trap - ERR
+    for f in core_integrity override_analysis global_drift all_modules security_gaps; do eval "_doctor_$f() { return 0; }"; done
+    _doctor_gather_data() { sleep 3; }; _doctor_render_json() { echo "{}"; }
+    nftban_cmd_config_doctor --json')
+is "B3 config doctor: JSON unchanged" "$o" "{}"
+has "B3 config doctor: the user is told" "$(cat "$T")" "Working: configuration and firewall audit"
+grep -B3 'nftban health check --cache-status &>/dev/null || _health_exit' "$LIB/cli/cmd_update.sh" | grep 'nftban_progress_start "health check"' >/dev/null && ok "B4 update verify: health check" || no "B4 update verify"
+mkdir -p "$W/bin"; printf '#!/bin/sh\n[ "$1" = -f ] && exec sleep 15\necho short\n' > "$W/bin/hostname"; chmod 755 "$W/bin/hostname"
+s=$SECONDS; o=$(PATH="$W/bin:$PATH" r 'source "$NFTBAN_LIB_DIR/cli/cmd_zabbix.sh" >/dev/null 2>&1; set +eE; trap - ERR; _cmd_zabbix_status --json')
+has "B5 zabbix status without DNS: the short name" "$o" '"hostname": "short"'
+(( SECONDS - s <= 5 )) && ok "B5 and in $((SECONDS - s)) s" || no "B5 $((SECONDS - s)) s"
+n=$(grep -rnE '\$\(hostname -f' "$LIB" --include='*.sh' --exclude-dir=tests --exclude-dir=setup | grep -vcE ':[0-9]+:[[:space:]]*#' || true)
+is "B6 no name lookup without a time limit" "$n" 0
+
 echo "=== C the CLI error log ==="
 mkdir -p "$W/log"; L="$W/log/cli-errors.log"
 c() { r 'source "$NFTBAN_LIB_DIR/core/nftban_health.sh" >/dev/null 2>&1; set +eE; trap - ERR; declare -gA NFTBAN_HEALTH_RESULTS=() NFTBAN_HEALTH_ISSUES=()

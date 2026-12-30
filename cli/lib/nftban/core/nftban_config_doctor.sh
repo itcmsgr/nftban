@@ -1481,6 +1481,10 @@ nftban_cmd_config_doctor() {
         shift
     done
 
+    # v1.243: these steps are silent for some seconds
+    local waiting=0
+    if declare -F nftban_progress_start >/dev/null && nftban_progress_start "configuration and firewall audit"; then waiting=1; fi
+
     # Gather all data (single pass)
     _doctor_gather_data
 
@@ -1490,6 +1494,7 @@ nftban_cmd_config_doctor() {
     _doctor_global_drift
     _doctor_all_modules
     _doctor_security_gaps
+    [[ $waiting -eq 0 ]] || nftban_progress_end
 
     # Auto-fix phase (if requested)
     if [[ $fix_mode -eq 1 ]]; then

@@ -564,7 +564,7 @@ nftban_mail_template_replace() {
 
     # Get values
     local hostname_val
-    hostname_val="$(hostname -f 2>/dev/null || hostname)"
+    hostname_val="$(timeout 2 hostname -f 2>/dev/null || hostname)"
 
     local server_ip
     server_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || echo "unknown")"
@@ -707,7 +707,7 @@ nftban_mail_send() {
     fi
 
     # Prepare email
-    local sender="${NFTBAN_SENDER:-nftban@$(hostname -f)}"
+    local sender="${NFTBAN_SENDER:-nftban@$(timeout 2 hostname -f 2>/dev/null || hostname)}"
     local from_name="${NFTBAN_FROM_NAME:-NFTBan Security System}"
     local subject_prefix="${NFTBAN_MAIL_SUBJECT_PREFIX:-[NFTBan]}"
     # Subject: a caller may set NFTBAN_MAIL_SUBJECT_OVERRIDE (a dynamically-scoped
@@ -716,7 +716,7 @@ nftban_mail_send() {
     # positional arg — $3 is reserved by existing callers (e.g. attachment path in
     # cmd_support.sh), so it must not be repurposed.
     local subject
-    subject="${NFTBAN_MAIL_SUBJECT_OVERRIDE:-${subject_prefix} Report from $(hostname -f)}"
+    subject="${NFTBAN_MAIL_SUBJECT_OVERRIDE:-${subject_prefix} Report from $(timeout 2 hostname -f 2>/dev/null || hostname)}"
 
     # C5 fix: Sanitize email headers to prevent CRLF injection
     sender="${sender//$'\r'/}"
@@ -869,7 +869,7 @@ Subject: ${subject}
 Content-Type: text/html; charset=UTF-8
 MIME-Version: 1.0
 Date: $(date -R)
-Message-ID: <$(type nftban_timestamp_unix &>/dev/null && nftban_timestamp_unix || date +%s).nftban@$(hostname -f)>
+Message-ID: <$(type nftban_timestamp_unix &>/dev/null && nftban_timestamp_unix || date +%s).nftban@$(timeout 2 hostname -f 2>/dev/null || hostname)>
 
 ${content_html}
 CURLEOF
@@ -976,9 +976,9 @@ nftban_mail_send_test() {
     fi
 
     echo "Sending test email..."
-    echo "  From: ${NFTBAN_SENDER:-nftban@$(hostname -f)}"
+    echo "  From: ${NFTBAN_SENDER:-nftban@$(timeout 2 hostname -f 2>/dev/null || hostname)}"
     echo "  To: $recipient"
-    echo "  Subject: ${NFTBAN_MAIL_SUBJECT_PREFIX:-[NFTBan]} Test Email from $(hostname -f)"
+    echo "  Subject: ${NFTBAN_MAIL_SUBJECT_PREFIX:-[NFTBan]} Test Email from $(timeout 2 hostname -f 2>/dev/null || hostname)"
     echo ""
 
     # Build test email content
@@ -1016,7 +1016,7 @@ EOF
     # than the generic "Report" subject nftban_mail_send uses by default. (Bug fix:
     # the on-screen subject said "Test Email" but the sent subject was "Report".)
     local NFTBAN_MAIL_SUBJECT_OVERRIDE
-    NFTBAN_MAIL_SUBJECT_OVERRIDE="${NFTBAN_MAIL_SUBJECT_PREFIX:-[NFTBan]} Test Email from $(hostname -f)"
+    NFTBAN_MAIL_SUBJECT_OVERRIDE="${NFTBAN_MAIL_SUBJECT_PREFIX:-[NFTBan]} Test Email from $(timeout 2 hostname -f 2>/dev/null || hostname)"
     nftban_mail_send "$test_content" "$recipient"
 }
 

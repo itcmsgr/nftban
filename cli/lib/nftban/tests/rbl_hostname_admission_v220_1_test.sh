@@ -90,6 +90,7 @@ run_server() {
     eval "$(_ip_stub)"
     export NFTBAN_RBL_CACHE_DIR; NFTBAN_RBL_CACHE_DIR="$(mktemp -d)"
     hostname() { echo "host.example"; }
+    timeout() { shift; "$@"; }   # v1.243: the lookup of the name has a time limit
     host() { printf '%s\n' "$HOSTOUT"; }
     nftban_rbl_cache_get() { return 1; }
     nftban_rbl_cache_set() { cat >/dev/null; }

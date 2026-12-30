@@ -649,7 +649,7 @@ _update_write_history() {
     local from_ver="$1" to_ver="$2" status="$3" install_type="$4" duration="$5"
     local history_file="${NFTBAN_DATA_DIR:-/var/lib/nftban}/update-history.json"
     local hostname_val
-    hostname_val=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
+    hostname_val=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
     local ts
     ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 

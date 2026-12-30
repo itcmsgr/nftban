@@ -130,7 +130,7 @@ nftban_pro_collect_inventory() {
     server_id=$(nftban_pro_get_server_id)
 
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
 
     # OS info
     local os_distro=""

@@ -115,7 +115,7 @@ nftban_report_collect_all() {
     fi
 
     # Basic system info
-    _data[HOSTNAME]=$(hostname -f 2>/dev/null || hostname)
+    _data[HOSTNAME]=$(timeout 2 hostname -f 2>/dev/null || hostname)
     _data[SERVER_IP]=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "unknown")
     _data[DATE]=$(date '+%Y-%m-%d')
     _data[TIME]=$(date '+%H:%M:%S')
