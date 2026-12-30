@@ -339,19 +339,22 @@ nftban_daemon_start_hint() {
 }
 export -f nftban_daemon_start_hint 2>/dev/null || true
 
-# The state of the protection, only from a result that exists already: the state 'nftban status'
-# has just established (argument), or the last validator result written by
-# nftban-firewall-validate.service when it is at most 5 minutes old, shown with its age.
-# Anything else is "not confirmed". No check is started for a banner.
+# The state of the protection, only from a result that exists already: the state the command has just
+# established (argument), or the last validator result written by nftban-firewall-validate.service
+# when it is at most 5 minutes old, shown with its age. No check is started for a banner.
+# v1.243: without such a result the first line says that THIS COMMAND did not check, and the second
+# one why and where the answer is. An older result is named with its age and has no colour of its own:
+# it is never shown as the current state. Output: line 1, then the fields of line 2 (one per line).
 _NFTBAN_BANNER_STATE_MAX_AGE_SEC=300
 _nftban_banner_protection() {
-    local state="${1:-}" when="checked now" f m now json
+    local state="${1:-}" when="checked now" f m now age json="" why="No check in the last 5 minutes, not a fault"
     if [[ -z "$state" ]]; then
         f="${NFTBAN_VALIDATE_DIR:-/run/nftban-firewall-validate}/last.json"
-        if [[ -r "$f" ]] && command -v jq >/dev/null 2>&1; then
+        if [[ -e "$f" || ( -d "${f%/*}" && ! -x "${f%/*}" ) ]]; then
+            why="The last result could not be read"
             m=$(stat -c %Y "$f" 2>/dev/null) || m=""
             printf -v now '%(%s)T' -1
-            if [[ "$m" =~ ^[0-9]+$ ]] && (( now >= m && now - m <= _NFTBAN_BANNER_STATE_MAX_AGE_SEC )); then
+            if [[ -r "$f" && "$m" =~ ^[0-9]+$ ]] && command -v jq >/dev/null 2>&1; then
                 json=$(jq -r '.status // empty' "$f" 2>/dev/null) || json=""
                 case "$json" in
                     protected|idle) state="PROTECTED" ;;
@@ -360,25 +363,94 @@ _nftban_banner_protection() {
                     emergency)      state="DEGRADED:D-EMERGENCY" ;;
                     down)           state="DOWN" ;;
                 esac
-                [[ "$state" != PROTECTED* ]] || ! nftban_no_new_bans_reason >/dev/null || state="DEGRADED"
-                when="checked $(( now - m )) s ago"
+                age=$(( now - m ))
+                if [[ -n "$state" ]] && (( age < 0 )); then
+                    state=""; why="The last result has a time in the future"
+                elif [[ -n "$state" ]] && (( age > _NFTBAN_BANNER_STATE_MAX_AGE_SEC )); then
+                    if   (( age >= 172800 )); then when="$(( age / 86400 )) days ago"
+                    elif (( age >= 7200 ));   then when="$(( age / 3600 )) hours ago"
+                    else                           when="$(( age / 60 )) minutes ago"
+                    fi
+                    why="Last result: ${state%%:*}, $when"; state=""
+                elif [[ -n "$state" ]]; then
+                    [[ "$state" != PROTECTED* ]] || ! nftban_no_new_bans_reason >/dev/null || state="DEGRADED"
+                    when="checked $age s ago"
+                fi
             fi
         fi
     fi
-    local icon="" text
+    local icon="" text next=""
     case "$state" in
         PROTECTED:converging) icon="🟢"; text="PROTECTED, converging ($when)" ;;
         PROTECTED*)           icon="🟢"; text="PROTECTED ($when)" ;;
         *D-EMERGENCY*)        icon="🟠"; text="EMERGENCY rules only ($when)" ;;
         DEGRADED*)            icon="🟠"; text="DEGRADED ($when)" ;;
         DOWN|DOWN:*)          icon="🔴"; text="DOWN ($when)"
-                              if [[ "$state" == "DOWN:D-UNVERIFIED" ]]; then icon="⚪"; text="not confirmed"
+                              if [[ "$state" == "DOWN:D-UNVERIFIED" ]]; then
+                                  icon="⚪"; text="UNKNOWN, the check could not read the firewall"
+                                  why="It may be active or not"; next="With administrator rights: nftban health"
                               elif nftban_switched_off; then icon="⚪"; text="NOT ACTIVE, NFTBan is switched off ($when)"; fi ;;
-        *)                    icon="⚪"; text="not confirmed" ;;
+        *)                    icon="⚪"; text="not checked by this command"; next="See: nftban status" ;;
     esac
     [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]] || icon=""
-    printf '%s' "${icon:+$icon }$text"
+    printf '%s\n' "${icon:+$icon }$text"
+    [[ -z "$next" ]] || printf '%s\n' "$why" "$next"
 }
+
+# v1.243: these commands print the verdict of their own run in their report. A cached one, or "not
+# checked", above it can only contradict it, so their banner has no protection line.
+_nftban_banner_own_verdict() {
+    case "${_NFTBAN_CMD_LABEL:-} " in
+        "nftban health "*|"nftban status "*|"nftban validate "*|"nftban firewall validate "*) return 0 ;;
+    esac
+    return 1
+}
+
+# The words for an administrator in place of the validator's module state (JSON keeps the state).
+# nftban_module_words <module> <state>
+nftban_module_words() {
+    local ab
+    case "$1:$2" in
+        portscan:observing)
+            # The state says that scan traffic reaches the detector; the ban is a separate step, so
+            # the validator cannot see it. Whether it bans: the detector's own answer.
+            ab=$(
+                set +e
+                declare -F _nftban_portscan_autoban >/dev/null 2>&1 \
+                    || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_portscan.sh" >/dev/null 2>&1
+                declare -F nftban_module_report_modes >/dev/null 2>&1 \
+                    || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1
+                m=$(nftban_module_report_modes portscan 2>/dev/null)
+                [[ "$m" =~ NFTBAN_REPORT_EFFECTIVE_MODE=([a-z]+) ]] || exit 0
+                _nftban_portscan_autoban "${BASH_REMATCH[1]}" 2>/dev/null
+            ) || ab=""
+            case "$ab" in
+                yes*) printf 'detecting, bans scanners' ;;
+                no*)  printf 'detecting only, bans are switched off' ;;
+                *)    printf 'detecting (bans: see nftban portscan status)' ;;
+            esac ;;
+        portscan:idle)      printf 'ready, no scan traffic seen yet' ;;
+        ddos:enforcing)     printf 'blocking' ;;
+        ddos:idle)          printf 'ready, nothing to block so far' ;;
+        botguard:enforcing) printf 'blocking' ;;
+        botguard:observing) printf 'watching suspects, none banned now' ;;
+        botguard:idle)      printf 'ready, no suspects now' ;;
+        loginmon:idle)      printf 'watching logins (its bans are in the manual list)' ;;
+        *)                  printf '%s' "$2" ;;
+    esac
+}
+
+# Filter for finding texts (human output only): what happened, what it means, what to do.
+nftban_plain_findings() {
+    local ack='or, if this is intended, add %s to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local'
+    local tail='The firewall and the other checks are not affected by this.' p=' source present but produced no readable logs( \(reason=[^)]*\))?'
+    # shellcheck disable=SC2059  # the format is the constant above
+    sed -E -e '/operator-acked/b' \
+        -e "s@LoginMon roundcube$p@Roundcube webmail is installed but no login log of it was found, so failed webmail logins are not detected. $tail To do: set log_logins to true in the Roundcube configuration, $(printf "$ack" roundcube)@" \
+        -e "s@LoginMon webauth$p@A web server is installed but no readable log of it was found, so failed web logins are not detected. $tail To do: check that its access log exists, $(printf "$ack" webauth)@" \
+        -e "s@LoginMon ftpauth$p@An FTP server is installed but no readable log of it was found, so failed FTP logins are not detected. $tail To do: check that it writes its login log, $(printf "$ack" ftpauth)@"
+}
+export -f nftban_module_words nftban_plain_findings 2>/dev/null || true
 
 # The effective detection mode of DDoS and PortScan, from the reader and with the words of
 # 'nftban modes' (lib/module_authority.sh nftban_module_report_modes: reads the published plan,
@@ -463,8 +535,10 @@ _nftban_banner_fields() {
 }
 
 # THE renderer. _nftban_banner_render [protection state established by the command]
+# Without that state, a command with a verdict of its own gets no protection line.
 _nftban_banner_render() {
-    local width=$(( NFTBAN_WIDTH - 2 )) inner sys host kernel icons title cols prot border
+    local width=$(( NFTBAN_WIDTH - 2 )) inner sys host kernel icons title cols border
+    local -a prot=()
     (( width < 58 )) && width=58
     (( width > 70 )) && width=70
     inner=$(( width - 2 ))
@@ -475,7 +549,10 @@ _nftban_banner_render() {
     _nftban_banner_panel
     icons=$(nftban_icon_pair)
     title="$icons  NFTBan v$(nftban_get_version)"
-    prot="Protection: $(_nftban_banner_protection "${1:-}")"
+    if [[ -n "${1:-}" ]] || ! _nftban_banner_own_verdict; then
+        mapfile -t prot < <(_nftban_banner_protection "${1:-}")
+        prot[0]="Protection: ${prot[0]:-not checked by this command}"
+    fi
 
     printf '%b%s%b\n' "$NFTBAN_COLOR_DIM" "$border" "$NFTBAN_COLOR_RESET"
     if [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]]; then
@@ -489,10 +566,13 @@ _nftban_banner_render() {
     _nftban_banner_fields "$inner" "Uptime: $(_nftban_banner_uptime)" "Mode: $(_nftban_banner_mode)" \
         "$([[ "$NFTBAN_DETECTED_PANEL" == "none" ]] || printf 'Panel: %s' "$NFTBAN_DETECTED_PANEL")"
     _nftban_banner_fields "$inner" "Command: ${_NFTBAN_CMD_LABEL:-nftban}"
-    if [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]]; then
-        _nftban_banner_line "$inner" "$prot" "$(( ${#prot} + 1 ))"
-    else
-        _nftban_banner_line "$inner" "$prot"
+    if (( ${#prot[@]} > 0 )); then
+        if [[ "$NFTBAN_BANNER_EMOJI" == "yes" ]]; then
+            _nftban_banner_line "$inner" "${prot[0]}" "$(( ${#prot[0]} + 1 ))"
+        else
+            _nftban_banner_line "$inner" "${prot[0]}"
+        fi
+        _nftban_banner_fields "$inner" "${prot[@]:1}"
     fi
     printf '%b%s%b\n\n' "$NFTBAN_COLOR_DIM" "$border" "$NFTBAN_COLOR_RESET"
 }
@@ -789,73 +869,39 @@ nftban_warning_banner() {
 # PROGRESS INDICATORS
 # =============================================================================
 
-# Progress spinner state
-declare -g _NFTBAN_SPINNER_PID=""
-declare -g _NFTBAN_SPINNER_MSG=""
+# v1.243 (owner rule: a user must never think that a slow command hangs): one waiting line for any
+# step that can be silent for more than 2 seconds. It goes to the user's terminal itself, so it is
+# seen when the output is captured or piped, never gets into that output, and does not exist for a
+# timer, a service or a script without a terminal. The seconds count up, the end clears the line.
+declare -g _NFTBAN_PROGRESS_PID="" _NFTBAN_PROGRESS_T0=0
 
-# Start a background spinner for long operations
-# Usage: nftban_progress_start "Loading feeds..."
+# Usage: nftban_progress_start "health checks"; ...; nftban_progress_end
+# A start inside another one is ignored: the outer line stays until its own end.
 nftban_progress_start() {
-    local message="${1:-Processing...}"
-    _NFTBAN_SPINNER_MSG="$message"
-
-    # Don't start spinner if not a terminal
-    [[ ! -t 1 ]] && return 0
-
-    # Kill any existing spinner
-    nftban_progress_end 2>/dev/null
-
-    # Start spinner in background
+    local tty="${NFTBAN_PROGRESS_TTY:-/dev/tty}" what="${1:-this step}" owner="$BASHPID"
+    [[ -z "$_NFTBAN_PROGRESS_PID" ]] || return 1
+    { : >> "$tty"; } 2>/dev/null || return 1
+    _NFTBAN_PROGRESS_T0=$SECONDS
+    # All its files are closed or its own: a caller that captures the output does not wait for it.
     (
-        local spinchars='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
-        local i=0
-        while true; do
-            printf "\r${NFTBAN_COLOR_CYAN}%s${NFTBAN_COLOR_RESET} %s " "${spinchars:i++%${#spinchars}:1}" "$message"
-            sleep 0.1
+        trap - ERR EXIT; set +e
+        n=0
+        while sleep 1; do
+            kill -0 "$owner" 2>/dev/null || exit 0
+            n=$(( n + 1 ))
+            (( n < 2 )) || printf '\r\033[K  Working: %s, %d s. Please wait (Ctrl+C stops it).' "$what" "$n" >> "$tty"
         done
-    ) &
-    _NFTBAN_SPINNER_PID=$!
-
-    # Ensure spinner is killed on script exit
-    trap 'nftban_progress_end 2>/dev/null' EXIT
+    ) </dev/null >/dev/null 2>&1 &
+    _NFTBAN_PROGRESS_PID=$!
+    return 0
 }
 
-# Update spinner message (optional)
-# Usage: nftban_progress_update "Step 2 of 5..."
-nftban_progress_update() {
-    local message="${1:-Processing...}"
-    _NFTBAN_SPINNER_MSG="$message"
-
-    # If spinner is running, it will pick up new message on next iteration
-    # For simplicity, restart with new message
-    if [[ -n "$_NFTBAN_SPINNER_PID" ]] && kill -0 "$_NFTBAN_SPINNER_PID" 2>/dev/null; then
-        nftban_progress_end
-        nftban_progress_start "$message"
-    fi
-}
-
-# Stop the spinner and optionally show completion message
-# Usage: nftban_progress_end "Done!" or nftban_progress_end
-# Function accepts optional arguments for progress customization
-# called with and without args depending on context
-# shellcheck disable=SC2120
 nftban_progress_end() {
-    local message="${1:-}"
-
-    # Kill spinner process
-    if [[ -n "$_NFTBAN_SPINNER_PID" ]]; then
-        kill "$_NFTBAN_SPINNER_PID" 2>/dev/null
-        wait "$_NFTBAN_SPINNER_PID" 2>/dev/null
-        _NFTBAN_SPINNER_PID=""
-    fi
-
-    # Clear line and show completion message
-    if [[ -t 1 ]]; then
-        printf "\r\033[K"  # Clear line
-        if [[ -n "$message" ]]; then
-            echo -e "${NFTBAN_COLOR_GREEN}✓${NFTBAN_COLOR_RESET} $message"
-        fi
-    fi
+    [[ -n "$_NFTBAN_PROGRESS_PID" ]] || return 0
+    kill "$_NFTBAN_PROGRESS_PID" 2>/dev/null || true
+    wait "$_NFTBAN_PROGRESS_PID" 2>/dev/null || true
+    _NFTBAN_PROGRESS_PID=""
+    (( SECONDS - _NFTBAN_PROGRESS_T0 < 2 )) || printf '\r\033[K' 2>/dev/null >> "${NFTBAN_PROGRESS_TTY:-/dev/tty}" || true
 }
 
 # Simple progress bar for operations with known count
@@ -886,7 +932,6 @@ nftban_progress_bar() {
 }
 
 export -f nftban_progress_start
-export -f nftban_progress_update
 export -f nftban_progress_end
 export -f nftban_progress_bar
 
@@ -1062,9 +1107,9 @@ nftban_render_findings() {
     if [[ "$visible_count" -gt 0 ]]; then
         echo "  Findings ($visible_count):"
         if [[ "$_verbose" == "true" ]]; then
-            echo "$_json" | jq -r '.findings[] | "    [\(.severity | ascii_upcase)] \(.code): \(.message)"' 2>/dev/null
+            echo "$_json" | jq -r '.findings[] | "    [\(.severity | ascii_upcase)] \(.code): \(.message)"' 2>/dev/null | nftban_plain_findings
         else
-            echo "$_json" | jq -r '.findings[] | select(.severity != "info" and .severity != "INFO") | "    [\(.severity | ascii_upcase)] \(.code): \(.message)"' 2>/dev/null
+            echo "$_json" | jq -r '.findings[] | select(.severity != "info" and .severity != "INFO") | "    [\(.severity | ascii_upcase)] \(.code): \(.message)"' 2>/dev/null | nftban_plain_findings
         fi
         if [[ "$_verbose" != "true" && "$info_count" -gt 0 ]]; then
             echo "    (${info_count} INFO finding(s) hidden — use --verbose to show)"

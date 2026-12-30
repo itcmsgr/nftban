@@ -360,6 +360,7 @@ _status_housekeeping_run() (
     # shellcheck disable=SC2034 # the checks append to them
     NFTBAN_HEALTH_WARNINGS=() NFTBAN_HEALTH_ERRORS=()
     out="" level=WARNING
+    declare -F nftban_progress_start >/dev/null 2>&1 && nftban_progress_start "upkeep checks"
     for c in "${_NFTBAN_HOUSEKEEPING_CHECKS[@]}"; do
         declare -F "nftban_health_check_$c" >/dev/null 2>&1 || exit 1
         "nftban_health_check_$c" 0 >/dev/null 2>&1
@@ -368,6 +369,7 @@ _status_housekeeping_run() (
         [[ "$r" == 0 ]] || out+="${out:+, }$c"
         [[ "$r" -lt 2 ]] || level=ERROR
     done
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
     [[ -z "$out" ]] || printf '%s|%s' "$level" "$out"
 )
 
@@ -1292,14 +1294,19 @@ _status_section_system() {
         _status_inactive_rows
     elif [[ -n "$mod_verdict" ]]; then
         if _status_verdict_needs_action "$mod_verdict"; then
-            printf "  %-20s %s\n" "Modules............." "${mod_verdict} — action needed (the State line above is firewall enforcement)"
+            printf "  %-20s %s\n" "Modules............." "${mod_verdict} — action needed. The firewall itself: see State above. What needs attention:"
             local _ml _mm _ms _mr _mn
+            # v1.243: words for the administrator, and lines that fit the screen.
+            mod_lines="$(_status_verdict_plain_words <<<"$mod_lines")"
             while IFS='|' read -r _mm _ms _mr _mn; do
                 [[ -n "$_mm" ]] && _status_verdict_needs_action "$_ms" || continue
                 [[ "$_ms" == "UNKNOWN" && "$_mr" == "not measured yet"* ]] && continue
+                [[ "$_mm" != loginmon ]] || _mm="login monitor"
                 _ml="${_mm}: ${_ms} — ${_mr}"
                 [[ -n "$_mn" && "$_mn" != "-" ]] && _ml="${_ml} (next: ${_mn})"
-                printf "  %-20s %s\n" "" "$_ml"
+                while IFS= read -r _ml; do
+                    printf "  %-20s %s\n" "" "$_ml"
+                done < <(fold -s -w 76 <<<"$_ml")
             done <<<"$mod_lines"
         else
             printf "  %-20s %s\n" "Modules............." "$mod_verdict"
@@ -1712,6 +1719,21 @@ _status_verdict_pick() {
     printf 'UNKNOWN|no verdict for this module|nftban status --json\n'
 }
 
+# Filter for "module|STATE|reason|next" lines: the reason in administrator words.
+_status_verdict_plain_words() {
+    local m st why next rest
+    # Without the words of nftban_output.sh the lines pass unchanged; a verdict is never lost.
+    declare -F nftban_module_words >/dev/null 2>&1 && declare -F nftban_plain_findings >/dev/null 2>&1 || { cat; return 0; }
+    while IFS='|' read -r m st why next; do
+        [[ -n "$m" ]] || continue
+        if [[ "$st" == ACTIVE ]]; then
+            rest=""; [[ "$why" == *";"* ]] && rest=";${why#*;}"
+            why="$(nftban_module_words "$m" "${why%%;*}")$rest"
+        fi
+        printf '%s|%s|%s|%s\n' "$m" "$st" "$why" "$next"
+    done | nftban_plain_findings
+}
+
 # Args: STATE NEXT. The next command, for every state that asks the operator to act.
 _status_verdict_next_row() {
     case "$1" in ACTIVE|INACTIVE|DISABLED|"NOT APPLICABLE") return 0 ;; esac
@@ -1732,6 +1754,9 @@ _status_section_protection() {
     # output_terminal passes the lines it built for the headline, so rows and headline agree.
     local _vd="${2:-}" _v_st _v_why _v_next
     [[ -n "$_vd" ]] || _vd="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
+
+    # v1.243: administrator words in the rows; --json keeps the validator's words.
+    _vd="$(_status_verdict_plain_words <<<"$_vd")"
 
     # Suricata IDS (check binary + service + EVE freshness for consistent reporting)
     # Matches the same 3-tier check used by portscan and ddos modules

@@ -648,7 +648,7 @@ nftban_health_cmd_truth() {
                 }'
         else
             echo ""
-            echo "NFTBan Health — Four-Axis Truth Table"
+            echo "NFTBan Health — result of this check"
             echo "═══════════════════════════════════════════════════════════════"
             echo ""
             printf "  %-14s %s\n" "Overall:" "DOWN"
@@ -736,7 +736,7 @@ nftban_health_cmd_truth() {
     fi
 
     echo ""
-    echo "NFTBan Health — Four-Axis Truth Table"
+    echo "NFTBan Health — result of this check"
     echo "═══════════════════════════════════════════════════════════════"
     echo ""
     # v1.242: switched off by the administrator (validator finding VAL-INACTIVE-001), not broken.
@@ -855,7 +855,7 @@ nftban_health_cmd_truth() {
     fi
 
     echo ""
-    echo "  Module       Config     Structure  Runtime    Effective"
+    echo "  Module       Config     Structure  Runtime    Now"
     echo "  ───────────  ─────────  ─────────  ─────────  ─────────"
 
     # Render each standard module
@@ -872,7 +872,7 @@ nftban_health_cmd_truth() {
         [[ "$runtime" == "null" ]] && runtime="-"
         [[ "$effective" == "null" ]] && effective="-"
 
-        printf "  %-11s  %-9s  %-9s  %-9s  %s\n" "$mod" "$config" "$structural" "$runtime" "$effective"
+        printf "  %-11s  %-9s  %-9s  %-9s  %s\n" "$mod" "$config" "$structural" "$runtime" "$(nftban_module_words "$mod" "$effective")"
     done
 
     # v1.219.0 — HTTP Exploit Scanner (BotScan) health block. Shell-side, CHEAP-READ ONLY

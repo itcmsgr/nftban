@@ -93,7 +93,7 @@ h=$(head_of "$out")
 [[ "$h" == "  System Status — PROTECTED · Modules: DEGRADED" ]] \
     && ok "M1 BotScan DEGRADED_INPUT_BLIND: headline names the module verdict ('${h#  }')" || bad "M1 headline: '$h'"
 grep -qE '^  Modules\.+ +DEGRADED — action needed' <<<"$out" && ok "M1 SYSTEM Modules line: DEGRADED — action needed" || bad "M1 Modules line: $out"
-grep -qF 'botscan: DEGRADED — some log sources were not scanned (DEGRADED_INPUT_BLIND) (next: nftban botscan status)' <<<"$out" \
+grep -qF 'botscan: DEGRADED — some log sources were not scanned (DEGRADED_INPUT_BLIND) (next: nftban botscan status)' < <(tr -s '\n ' ' ' <<<"$out") \
     && ok "M1 the module, its reason and its next command are printed" || bad "M1 module line: $out"
 grep -qE '^  State\.+ +PROTECTED$' <<<"$out" && ok "M1 State line unchanged (firewall enforcement)" || bad "M1 State: $out"
 [[ "$out" == *$'\nRC=0' ]] && ok "M1 exit code unchanged (0 for PROTECTED)" || bad "M1 rc: $out"
@@ -115,7 +115,7 @@ h=$(head_of "$out")
 for g in "stale scan|both|172800s|0|NOT SCANNING" "broken hand-off|both|5s|4|HAND-OFF BROKEN" "paused action mode|paused|5s|0|BotScan"; do
     IFS='|' read -r gn gm gl gh gt <<<"$g"
     out=$(term "$VDOC" OK_SCANNED_NO_BOTS "$gm" "$gl" "$gh")
-    [[ "$(head_of "$out")" == *" · Modules: DEGRADED" ]] && grep -F 'botscan: DEGRADED — ' <<<"$out" | grep -F "$gt" >/dev/null \
+    [[ "$(head_of "$out")" == *" · Modules: DEGRADED" ]] && grep -F 'botscan: DEGRADED — ' < <(tr -s '\n ' ' ' <<<"$out") | grep -F "$gt" >/dev/null \
         && ok "M4 $gn with last state OK: DEGRADED in the headline, with its reason" || bad "M4 $gn: $(head_of "$out")"
 done
 

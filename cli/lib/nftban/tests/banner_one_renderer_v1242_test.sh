@@ -104,22 +104,66 @@ is "C5 an alias shows the registered name" "$(lab 'log status')" "Command: nftba
 is "C6 third level" "$(lab 'zabbix targets list')" "Command: nftban zabbix targets list"
 
 echo "=== D protection ==="
-p() { grep 'Protection:' <<< "$(b "nftban_banner_dispatch feeds list")" | sed -e 's/^| //' -e 's/ *|$//'; }
-is "D1 no result" "$(p)" "Protection: ⚪ not confirmed"
+# v1.243: never a bare "not confirmed": reason, meaning and next command are in the box.
+box() { sed -e 's/^| //' -e 's/ *|$//' <<< "$(b "nftban_banner_dispatch ${1:-feeds list}")"; }
+p() { grep 'Protection:' <<< "$(box "$@")" || true; }
+NOT="Protection: ⚪ not checked by this command"
+no_result() { # label, reason
+    local o; o=$(box)
+    is "$1: this command did not check" "$(grep 'Protection:' <<< "$o")" "$NOT"
+    has "$1: the reason" "$o" "$2"; has "$1: the next command" "$o" "See: nftban status"
+    hasnt "$1: no green light" "$o" "🟢"; hasnt "$1: not the old words" "$o" "not confirmed"
+}
+no_result "D1 missing" "No check in the last 5 minutes, not a fault"
 echo '{"status":"protected"}' > "$W/val/last.json"; touch -d '-100 seconds' "$W/val/last.json"
 [[ "$(p)" =~ ^Protection:\ 🟢\ PROTECTED\ \(checked\ 10[0-9]\ s\ ago\)$ ]] && ok "D2 fresh result with its age" || no "D2 $(p)"
+hasnt "D2 no second line" "$(box)" "See: nftban status"
 touch -d '-301 seconds' "$W/val/last.json"
-is "D3 a result older than 5 minutes" "$(p)" "Protection: ⚪ not confirmed"
-touch -d '+1 hour' "$W/val/last.json"
-is "D4 a result from the future" "$(p)" "Protection: ⚪ not confirmed"
+no_result "D3 expired" "Last result: PROTECTED, 5 minutes ago"
+echo '{"status":"down"}' > "$W/val/last.json"; touch -d '-14 hours' "$W/val/last.json"
+no_result "D3 expired, down" "Last result: DOWN, 14 hours ago"
+echo '{"status":"protected"}' > "$W/val/last.json"; touch -d '+1 hour' "$W/val/last.json"
+no_result "D4 from the future" "The last result has a time in the future"
 echo '{"status":"down"}' > "$W/val/last.json"
 has "D5 down" "$(p)" "🔴 DOWN"
 echo '{"status":"something-new"}' > "$W/val/last.json"
-is "D6 an unknown word" "$(p)" "Protection: ⚪ not confirmed"
+no_result "D6 an unknown word" "The last result could not be read"
 echo 'broken' > "$W/val/last.json"
-is "D7 a broken file" "$(p)" "Protection: ⚪ not confirmed"
+no_result "D7 a broken file" "The last result could not be read"
+: > "$W/val/last.json"
+no_result "D7 an empty file" "The last result could not be read"
+if (( EUID != 0 )); then
+    echo '{"status":"protected"}' > "$W/val/last.json"; chmod 000 "$W/val/last.json"
+    no_result "D7 an unreadable file" "The last result could not be read"
+    chmod 644 "$W/val/last.json"; chmod 000 "$W/val"
+    no_result "D7 an unreadable directory" "The last result could not be read"
+    chmod 755 "$W/val"
+fi
 rm -f "$W/val/last.json"
-has "D8 could not be inspected" "$(b 'nftban_banner DOWN:D-UNVERIFIED')" "Protection: ⚪ not confirmed"
+o=$(b 'nftban_banner DOWN:D-UNVERIFIED')
+has "D8 could not be inspected: said as it is" "$o" "Protection: ⚪ UNKNOWN, the check could not read the firewall"
+has "D8 next command" "$o" "With administrator rights: nftban health"; hasnt "D8 never PROTECTED" "$o" "PROTECTED"
+# One verdict per screen: a command that prints its own gets no cached one, whatever the cache says.
+for s in protected down none; do
+    rm -f "$W/val/last.json"; [[ "$s" == none ]] || echo "{\"status\":\"$s\"}" > "$W/val/last.json"
+    for a in health "health config" validate "firewall validate" "status --verbose"; do
+        is "D9 $a, cache $s: a banner" "$(count "$(b "nftban_banner_dispatch $a")")" 1
+        is "D9 $a, cache $s: no second verdict" "$(p "$a")" ""
+    done
+    is "D9 capture of health, cache $s" "$(grep -c 'Protection:' <<< "$(TTY=false b 'NFTBAN_BANNER_MODE=capture; nftban_banner_capture_begin health')" || true)" 0
+done
+rm -f "$W/val/last.json"
+
+echo "=== D10 words for the administrator ==="
+is "D10 PortScan bans" "$(b "_nftban_portscan_autoban() { echo 'yes block'; }; nftban_module_words portscan observing")" "detecting, bans scanners"
+is "D10 PortScan alert only" "$(b "_nftban_portscan_autoban() { echo 'no alert'; }; nftban_module_words portscan observing")" "detecting only, bans are switched off"
+is "D10 PortScan, not readable: no claim" "$(b "_nftban_portscan_autoban() { echo unknown; }; nftban_module_words portscan observing")" "detecting (bans: see nftban portscan status)"
+is "D10 a word it does not know stays" "$(b 'nftban_module_words ddos new-word')" "new-word"
+raw='LoginMon roundcube source present but produced no readable logs (reason=roundcube_present_log_logins_off_or_no_userlogins)'
+o=$(b "nftban_plain_findings <<< '    [WARN] VAL-LOGINMON-002: $raw'")
+hasnt "D11 no internal reason" "$o" "reason="; has "D11 the code stays for support" "$o" "[WARN] VAL-LOGINMON-002: Roundcube"
+has "D11 the effect" "$o" "failed webmail logins are not detected"; has "D11 what to do" "$o" "To do: set log_logins"
+is "D11 an acknowledged source is not reworded" "$(b "nftban_plain_findings <<< '$raw — operator-acked via X'")" "$raw — operator-acked via X"
 
 echo "=== E the box ==="
 longhost="host-$(printf 'x%.0s' {1..90}).example.net"

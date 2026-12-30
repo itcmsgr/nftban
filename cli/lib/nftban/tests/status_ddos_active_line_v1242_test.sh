@@ -33,7 +33,7 @@ W="$(mktemp -d)"; trap 'rm -rf -- "$W"' EXIT
 
 SRC="${NFTBAN_TEST_SUBJECT:-$LIB/cli/cmd_status.sh}"
 command -v jq >/dev/null || { echo "SKIP: jq missing"; exit 0; }
-sed -n '/^_status_section_protection() {/,/^}/p; /^_status_verdict_pick() {/,/^}/p; /^_status_verdict_next_row() {/,/^}/p; /^_status_verdict_validator_lines() {/,/^}/p' "$SRC" > "$W/f.sh"
+sed -n '/^_status_section_protection() {/,/^}/p; /^_status_verdict_pick() {/,/^}/p; /^_status_verdict_next_row() {/,/^}/p; /^_status_verdict_validator_lines() {/,/^}/p; /^_status_verdict_plain_words() {/,/^}/p' "$SRC" > "$W/f.sh"
 grep -q '^_status_section_protection' "$W/f.sh" && grep -q '^_status_verdict_validator_lines' "$W/f.sh" \
     || { echo "PRECONDITION_MISSING: functions in $SRC" >&2; exit 1; }
 # Args: ddos module JSON, findings JSON. Prints the DDoS lines of the section.
