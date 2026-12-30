@@ -69,7 +69,7 @@ _remove_immutable_flags() { return 0; }
 _update_same_version_installed() { return 0; }
 _update_probe_inode() { echo 1; }
 _update_reinstall_happened() { return 0; }
-run() { : > "$W/calls"; ( PATH="$W/bin:$PATH"; _NFTBAN_UPDATE_FORCE="$1"; _update_via_rpm 1.243.0 ) >/dev/null 2>&1; echo "$?" > "$W/rc"; grep -v '^rpm -qp' "$W/calls" | sed "s#$W/dl[^/]*/##"; }
+run() { : > "$W/calls"; ( PATH="$W/bin:$PATH"; _NFTBAN_UPDATE_FORCE="$1"; _update_via_rpm 1.243.0 ) >/dev/null 2>&1; echo "$?" > "$W/rc"; grep -v '^rpm -qp' "$W/calls" | sed -E 's#/[^ ]*/##'; }
 os sles suse 16.1
 is "SLES: update with zypper" "$(run 0)" "zypper --non-interactive install --allow-unsigned-rpm --oldpackage nftban-suse16-x86_64.rpm"
 is "SLES: repair of the same version" "$(run 1)" "zypper --non-interactive install --allow-unsigned-rpm --oldpackage --force nftban-suse16-x86_64.rpm"
