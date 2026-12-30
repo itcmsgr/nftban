@@ -81,7 +81,12 @@ printf '#!/bin/bash\necho "$*" >> "%s/sc"\ncase "$1" in show) cat "%s/conflicts"
 start() { : > "$W/sc"; ( PATH="$W/bin:$PATH"; source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_nftables_start ) >/dev/null 2>&1; echo "$? $(grep -c '^start nftables.service' "$W/sc")"; }
 echo "shutdown.target firewalld.service" > "$W/conflicts"; : > "$W/firewalld"
 is "SUSE, firewalld runs: nftables.service is not started" "$(start)" "1 0"
-rm "$W/firewalld"; is "SUSE, firewalld stopped: it is started" "$(start)" "0 1"
+cn() { : > "$W/sc"; ( PATH="$W/bin:$PATH"; export NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTABLES_SERVICE=nftables.service; source "$ROOT/cli/lib/nftban/cli/cmd_nftables.sh"; _nftban_nftables_converge() { return 0; }; "$1" ) >/dev/null 2>&1; echo "$? $(grep -cE '^(start|enable) nftables' "$W/sc")"; }
+is "nftban nftables start is refused" "$(cn _nftban_nftables_cmd_start)" "1 0"
+is "nftban nftables enable is refused" "$(cn _nftban_nftables_cmd_enable)" "1 0"
+is "nftban nftables reload converges without the unit" "$(cn _nftban_nftables_cmd_reload)" "0 0"
+rm "$W/firewalld"; is "nftban nftables start, firewalld stopped" "$(cn _nftban_nftables_cmd_start)" "0 1"
+is "SUSE, firewalld stopped: it is started" "$(start)" "0 1"
 echo "shutdown.target" > "$W/conflicts"; : > "$W/firewalld"; is "EL and Debian: as before" "$(start)" "0 1"
 echo "RESULT: $P passed, $F failed"
-[[ $F -eq 0 && $P -ge 21 ]]
+[[ $F -eq 0 && $P -ge 25 ]]

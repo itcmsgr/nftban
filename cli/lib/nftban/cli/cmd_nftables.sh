@@ -396,9 +396,21 @@ _nftban_nftables_converge() {
     return 0
 }
 
+# _nftban_nftables_held VERB: rc 0 = systemd would stop another running firewall if nftables.service
+# started (SUSE: Conflicts=firewalld.service); VERB is refused then, with the reason. NFTBan never
+# stops another firewall, also not through systemd.
+_nftban_nftables_held() {
+    local held
+    # shellcheck source=/dev/null
+    declare -F nftban_nftables_held_by >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" || return 1
+    held=$(nftban_nftables_held_by) || return 1
+    echo "${NFTABLES_SERVICE} was not $1: systemd would stop $held, which NFTBan never changes. See: nftban health conflicts" >&2
+}
+
 _nftban_nftables_cmd_start() {
     echo "Starting nftables service..."
     local result=0
+    if _nftban_nftables_held started; then return 1; fi
     systemctl start "${NFTABLES_SERVICE}" || result=$?
     if [[ $result -ne 0 ]]; then
         echo "ERROR: Failed to start nftables service" >&2
@@ -432,8 +444,11 @@ _nftban_nftables_restart_or_reload() {
     local verb="$1" result=0
     echo "Converging NFTBan firewall (nftables ${verb})..."
     if ! systemctl is-active --quiet "${NFTABLES_SERVICE}" 2>/dev/null; then
-        echo "  ${NFTABLES_SERVICE} is not active — starting it first..."
-        systemctl start "${NFTABLES_SERVICE}" || result=$?
+        # Beside another firewall the NFTBan rules still converge; only the unit is left alone.
+        if ! _nftban_nftables_held started; then
+            echo "  ${NFTABLES_SERVICE} is not active — starting it first..."
+            systemctl start "${NFTABLES_SERVICE}" || result=$?
+        fi
         if [[ $result -ne 0 ]]; then
             echo "ERROR: Failed to start ${NFTABLES_SERVICE}" >&2
             return $result
@@ -456,6 +471,7 @@ _nftban_nftables_cmd_reload() {
 
 _nftban_nftables_cmd_enable() {
     echo "Enabling nftables service at boot..."
+    if _nftban_nftables_held enabled; then return 1; fi
     systemctl enable "${NFTABLES_SERVICE}"
     local result=$?
 
