@@ -120,6 +120,10 @@ f(){ grep -m1 -E "^$1 " <<<"$o" | grep -oE '(LISTENING|FILTERED|LOCAL ONLY) +[A-
 eq "V16 two origins" "$(f 22)" "SYSTEM+1"
 eq "V17 the panel" "$(f 21)" DIRECTADMIN
 eq "V18 no rule, no origin" "$(f 3306)" "-"
+printf '#!/bin/sh\n[ "$1 $2" = "ports inbound-floor" ] && echo ADMIN=3306\n' > "$SB/bin/core"; chmod 0755 "$SB/bin/core"
+o="$(run one 'NFTBAN_PORT_WIDTH=120' "NFTBAN_CORE_BIN=$SB/bin/core")"
+eq "V18b the web port floor is answered by nftban-core" "$(f 3306)" "ADMIN"
+o="$(run one 'NFTBAN_PORT_WIDTH=120')"
 o="$(run one 'NFTBAN_PORT_FULL=1')"
 [[ "$(grep -E '^7000 ' <<<"$o")" == *UNKNOWN* && "$(grep -E '^8099 ' <<<"$o")" == *ADMIN* ]] && ok "V19 ADMIN from the file; a port in no file is UNKNOWN" || no "V19" "$(grep -E '^(7000|8099) ' <<<"$o" || true)"
 eq "V20 --full has a row for every entry" "$(grep -cE '^[0-9]+ +(TCP|UDP) ' <<<"$(sed -n '/^INBOUND SERVICES/,/^CONFIGURED/p' <<<"$o")")" 1008

@@ -105,7 +105,7 @@ _pv_origin_list() {
 # Which configuration lists each inbound port. The files are read as text, never run: what they are
 # for the firewall load is in internal/ports (ports.d, enabled panels, the web port floor).
 _pv_load_origins() {
-    local d="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f line o p r v pn up floor="80,443" fo="SYSTEM"
+    local d="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f line o p r v pn up floor
     _PV_ORIGIN=()
     for f in "$d"/ports.d/*.conf; do
         [[ -r "$f" ]] || continue
@@ -136,13 +136,9 @@ _pv_load_origins() {
             done < "$d/conf.d/panels/$pn/main.conf"
         done < "$f"
     fi
-    for f in "$d/nftban.conf" "$d/nftban.conf.local"; do
-        [[ -r "$f" ]] || continue
-        while IFS= read -r line; do
-            [[ "$line" =~ ^[[:space:]]*NFTBAN_BASELINE_TCP_IN=[\"\']?([^\"\'#]*) ]] && { floor="${BASH_REMATCH[1]}"; fo=ADMIN; }
-        done < "$f"
-    done
-    _pv_origin_list "$floor" tcp "$fo"
+    # The web port floor has one interpreter, nftban-core. Without its answer these ports show no origin.
+    floor=$("${NFTBAN_CORE_BIN:-/usr/lib/nftban/bin/nftban-core}" ports inbound-floor 2>/dev/null) || floor=""
+    [[ ! "$floor" =~ ^(SYSTEM|ADMIN)=([0-9,]*)$ ]] || _pv_origin_list "${BASH_REMATCH[2]}" tcp "${BASH_REMATCH[1]}"
     # Published by a DNAT rule: the bridge or the table names the program.
     for p in "${!NFTBAN_PORT_DNAT[@]}"; do
         o=""

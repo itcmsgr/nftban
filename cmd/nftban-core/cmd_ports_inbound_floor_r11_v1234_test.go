@@ -152,3 +152,20 @@ func TestR11RenderEffective_AdminRemovalOf80And443Honoured(t *testing.T) {
 		t.Fatalf("tcp_ports_in = %q; want exactly the SSH safeguard + ports.d (\"18765, 55000\"): an administrator's removal of 80/443 must not be reversed", tin)
 	}
 }
+
+// 'nftban port status' shows who opened the web ports; only this program reads the key.
+func TestInboundFloorLine(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		set   bool
+		want  string
+	}{{"", false, "SYSTEM=80,443"}, {"", true, "ADMIN="}, {"none", true, "ADMIN="}, {"8443, 80", true, "ADMIN=80,8443"}} {
+		got, err := inboundFloorLine(&nftbanconf.Config{BaselineTCPIn: c.value, BaselineTCPInSet: c.set})
+		if err != nil || got != c.want {
+			t.Errorf("%q set=%v: got %q, %v; want %q", c.value, c.set, got, err, c.want)
+		}
+	}
+	if _, err := inboundFloorLine(&nftbanconf.Config{BaselineTCPIn: "http", BaselineTCPInSet: true}); err == nil {
+		t.Error("an invalid value must be an error, never the default")
+	}
+}
