@@ -162,8 +162,8 @@ Any of these failing tells you to roll back:
 
 ## 2. Rebuild the firewall schema
 
-The command is **`nftban firewall rebuild`**. (The bare `nftban rebuild` is an inert stub in this
-build — it only prints that rebuild is handled by the distro package. Use the `firewall` form.)
+The command is **`nftban firewall rebuild`**. (There is no bare `nftban rebuild` command: only its
+`--help` prints a note. Use the `firewall` form.)
 
 Rebuild applies the base ruleset atomically: it renders to a temporary file, dry-run validates
 it with `nft -c -f`, and only on success loads it in a single `nft -f` transaction. If that
@@ -197,7 +197,7 @@ nftban health
 A firewall rebuild on a host with large feed sets can run for **several minutes**. The
 installer's own phase deadline does not terminate it: `switchop.Rebuild` runs the
 subprocess on `context.Background()`, so it is exempt by policy from the 300-second global
-wall-clock budget (`cmd/nftban-installer/main.go:51`). A long rebuild is therefore not, by
+wall-clock budget (`globalTimeout` in `cmd/nftban-installer/main.go`). A long rebuild is therefore not, by
 itself, evidence of a fault.
 
 **That exemption does not cover every caller.** Whether a long rebuild survives depends on
@@ -377,7 +377,7 @@ Reinstall from the official package for your distro, then confirm with `nftban h
 ## Failure modes and caveats
 
 - **Rollback is destructive.** It overwrites the current install with the newest backup and cannot be
-  undone. Read `nftban update list` first.
+  undone. Read `nftban rollback list` first.
 - **Collect before you repair.** `--repair` re-runs a whole phase and overwrites the state
   that explains the incident. See [section 0](#0-before-you-mutate-anything-collect-evidence).
 - **A failed collection is not a zero.** In a support bundle, `UNKNOWN` and `UNAVAILABLE`

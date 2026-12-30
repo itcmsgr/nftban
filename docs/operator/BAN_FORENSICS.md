@@ -1,6 +1,6 @@
 # Ban forensics
 
-**Last verified: v1.218.5.**
+**Last verified: v1.242.1 (against the source code).**
 
 This page explains how to answer, after the fact, the questions an operator asks about a ban: *is this
 IP actually banned right now, which module banned it, when, why, and in which nftables set?* It covers
@@ -23,7 +23,7 @@ DATE|TIME|SOURCE|IP|COUNTRY|STATUS|REASON|BAN_ID|TIMEOUT|CLASS
 
 | Field | Meaning |
 |-------|---------|
-| `SOURCE` | which subsystem banned the IP: `manual`, `login`, `portscan`, `ddos`, `feeds`, `suricata` |
+| `SOURCE` | which subsystem banned the IP: `manual`, `login`, `portscan`, `ddos`, `feeds`, `suricata`, `botscan` (as of v1.238; before, BotScan bans were logged as `ddos` or `manual`) |
 | `STATUS` | `BANNED`, `UNBANNED`, or `RESYNC` (RESYNC = an idempotent re-push of an existing ban, not a new event) |
 | `REASON` | free text; `|` and newlines are sanitized out |
 | `BAN_ID` | links a `BANNED` record to its later `UNBANNED` record (present since v1.41.0; empty before) |
@@ -65,14 +65,13 @@ The nftables set an IP sits in already tells you how it was banned:
 | Set | Holds | Structure |
 |-----|-------|-----------|
 | `whitelist_ipv4` / `whitelist_ipv6` | trusted IPs; bypass all checks | — |
-| `blacklist_manual_ipv4` / `blacklist_manual_ipv6` | manual bans **and** auto-detect bans (login, portscan, ddos) | hash (single IP) |
-| `blacklist_ipv4` / `blacklist_ipv6` | feed and geoban bans | interval / CIDR-aggregated |
+| `blacklist_manual_ipv4` / `blacklist_manual_ipv6` | manual bans **and** auto-detect bans (login, portscan, ddos, botscan) | hash (single IP) |
+| `blacklist_ipv4` / `blacklist_ipv6` | feed and geoban bans, and every ban of a range (CIDR), manual or automatic | interval / CIDR-aggregated |
 
-So the set distinguishes *manual/auto* (`blacklist_manual_*`) from *feed/geoban* (`blacklist_*`). To
+So for a single address the set distinguishes *manual/auto* (`blacklist_manual_*`) from *feed/geoban*
+(`blacklist_*`). To
 pin down the **exact module** behind a manual/auto ban, read the `SOURCE` field in `bans.log`
-(`login` / `portscan` / `ddos` / `manual` / `feeds` / `suricata`). Emergency direct bans (see
-[Emergency recovery](EMERGENCY_RECOVERY_AND_ROLLBACK.md)) land in the unified `blacklist_ipv4` /
-`blacklist_ipv6` set.
+(`login` / `portscan` / `ddos` / `manual` / `feeds` / `suricata` / `botscan`).
 
 ## 4. Daemon events
 

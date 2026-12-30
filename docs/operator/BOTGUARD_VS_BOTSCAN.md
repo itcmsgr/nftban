@@ -1,6 +1,6 @@
 # HTTP Guard (BotGuard) vs HTTP Exploit Scanner (BotScan)
 
-*Versioned contract — as of v1.219.0.*
+*Versioned contract — as of v1.219.0, checked against v1.242.1.*
 
 NFTBan has **two independent HTTP protection subsystems.** They are not the same component, and one does not control the other.
 

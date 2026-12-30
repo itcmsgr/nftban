@@ -1,6 +1,6 @@
 # MAC Profiles: SELinux and AppArmor
 
-*As of v1.147.* Operator-facing reference for NFTBan's Mandatory Access Control
+*Since v1.147, checked against v1.242.1.* Operator-facing reference for NFTBan's Mandatory Access Control
 (MAC) integration: SELinux on EL/RHEL-family systems, AppArmor on Debian/Ubuntu.
 
 NFTBan uses MAC profiles as defense-in-depth around the `nftband` daemon.
@@ -37,7 +37,7 @@ different MAC systems, so NFTBan ships both:
 | EL / RHEL family (AlmaLinux, Rocky, CentOS Stream, RHEL) | SELinux | policy module `nftban` |
 | Debian / Ubuntu | AppArmor | profile `usr.lib.nftban.bin.nftband` |
 
-## 3. What v1.147 changes
+## 3. What the profiles do (since v1.147)
 
 ### SELinux (EL family)
 - Ships the policy sources `nftban.te` / `nftban.if` / `nftban.fc` and a compiled
@@ -55,17 +55,16 @@ different MAC systems, so NFTBan ships both:
   `process2:nnp_transition` permission — NNP is *not* relaxed on any host.
 - Defines NFTBan file types: `nftban_conf_t` (`/etc/nftban`),
   `nftban_var_lib_t` (`/var/lib`, `/var/cache`), `nftban_log_t` (`/var/log/nftban`),
-  `nftban_var_run_t` (`/run/nftban`).
+  `nftban_var_run_t` (`/run/nftban`, `/run/nftban-writers`).
 - Allows the netlink/nftables operations the daemon needs, plus the system reads
   and helper executions it performs today.
 - **Fixes the EL Enforcing failure** where the daemon could not program nftables:
   `cannot list tables: socket: permission denied`.
 
-The `nftband_t` domain in v1.147 is deliberately **broad** — it reflects what the
+The `nftband_t` domain is deliberately **broad** — it reflects what the
 daemon does today (it shells out to `bash`/`nft`/`iptables`/`journalctl`/
-`systemctl`/`rpm`/`ssh` and reads several system resources). Tightening it is a
-tracked follow-up (`D-V147-REDUCE-NFTBAND-SHELLOUTS-AND-TIGHTEN-MAC-DOMAIN`) and
-must follow a reduction in daemon shell-outs, not precede it.
+`systemctl`/`rpm`/`ssh` and reads several system resources). Tightening it must
+follow a reduction in daemon shell-outs, not precede it.
 
 ### AppArmor (Debian / Ubuntu)
 - Ships the daemon profile to `/etc/apparmor.d/usr.lib.nftban.bin.nftband`.
@@ -84,18 +83,14 @@ must follow a reduction in daemon shell-outs, not precede it.
 The daemon received **two small defensive nil-guards** (in `daemon_init.go` and
 `daemon_socket.go`) so it degrades gracefully — rather than nil-panicking — when a
 systemd-passed socket fd is mediated to nil under confinement. This is a robustness
-fix, **not** a least-privilege redesign (that is v1.147-B). Because of these two
-changes the daemon binary is **not** byte-identical to v1.146.0.
+fix, **not** a least-privilege redesign.
 
-## 4. What v1.147 MAC does NOT do
-- Does **not** use polkit to fix SELinux (see §5).
-- Does **not** redesign the daemon's least-privilege model — that is **v1.147-B**.
-- Does **not** add audit uid/gid/pid logging or whitelist/immutable-file verification
-  — those are **v1.147-C**.
-- Does **not** change the public JSON schema (stays `1.83.0`).
-- Does **not** change NFTBan firewall ruleset semantics.
-- Does **not** remove the v1.146 Shape-B boot include or change
-  `nftban-firewall-init` / `nftables.service` behavior.
+## 4. What the MAC profiles do NOT do
+- Do **not** use polkit to fix SELinux (see §5).
+- Do **not** change the daemon's least-privilege model: `nftband` runs as root with
+  `CAP_NET_ADMIN` and `CAP_DAC_OVERRIDE` (`nftband.service`).
+- Do **not** change NFTBan firewall ruleset semantics.
+- Do **not** change `nftban-firewall-init` / `nftables.service` behavior.
 
 ## 5. Why polkit is not the fix
 
@@ -105,7 +100,7 @@ changes the daemon binary is **not** byte-identical to v1.146.0.
 
 The EL Enforcing `socket: permission denied` is a kernel MAC denial against the
 daemon's domain. The only correct fix is a SELinux policy module that grants the
-daemon's domain the netlink/nftables access it needs — which is what v1.147 ships.
+daemon's domain the netlink/nftables access it needs — which is what NFTBan ships.
 
 ## 6. Operator commands and checks
 
@@ -140,14 +135,13 @@ NFTBan nftables objects; no `socket: permission denied`; no NFTBan AVC denials.
 (`%post` is guarded by `selinuxenabled`); behavior is unchanged.
 
 **AppArmor complain:** the profile is loaded; the daemon works normally; any
-would-be denials are logged but not enforced. A future enforce flip is a separate
-lane/release.
+would-be denials are logged but not enforced. Enforce mode is not tested.
 
 ## 8. Troubleshooting
 
 **SELinux module not loaded** — `semodule -l | grep nftban` empty: re-run
 `semodule -i /usr/share/nftban/selinux/nftban.pp` (needs `selinuxenabled`). On EL
-the policy requires the EL9+ refpolicy; EL8 is out of scope for v1.147 (see §9).
+the policy requires the EL9+ refpolicy; EL8 is out of scope (see §9).
 
 **`nftband` not labeled / wrong context** — `ps -eZ | grep nftband` shows `init_t`
 instead of `nftband_t`: run the `restorecon` line in §6, then
@@ -174,11 +168,11 @@ fails as a "disconnected path". Confirm the profile line reads
 
 ## 9. Scope: distro coverage
 
-| Family | Status (v1.147) |
+| Family | Status |
 |---|---|
 | Ubuntu 22.04 / 24.04 / 26.04, Debian 12 / 13 (AppArmor, complain) | validated |
 | AlmaLinux 9, Rocky 9, CentOS Stream 9 (SELinux Enforcing) | validated |
-| EL10 family (AlmaLinux 10 / Rocky 10 / CentOS Stream 10) | validation in progress |
+| EL10 family (SELinux Enforcing) | supported by the policy; RHEL 9.9 and 10.3 were tested with v1.241.1, not again for v1.242 (see the [README](../../README.md#rpm-packages-el-family)) |
 | EL8 (SELinux Enforcing) | out of scope / deferred — its older refpolicy lacks types the module requires |
 
 ## 10. Why `attach_disconnected` (background)
@@ -193,13 +187,10 @@ even in complain mode. The daemon's `sd_notify(READY=1)` then never reached syst
 The `attach_disconnected` profile flag attaches such paths to the namespace root so
 the profile's file rules apply, which restores `sd_notify` readiness.
 
-## 11. Related and future work
-- **v1.147-B** — daemon least-privilege redesign (run as a dedicated user, reduce
-  capabilities/syscalls).
-- **v1.147-C** — audit-log uid/gid/pid and whitelist/immutable-file verification.
-- `D-V147-REDUCE-NFTBAND-SHELLOUTS-AND-TIGHTEN-MAC-DOMAIN` — reduce daemon
-  shell-outs, then tighten both the SELinux domain and the AppArmor profile and
-  consider flipping AppArmor to enforce.
+## 11. Not implemented
+- A daemon that runs as a dedicated user, with fewer capabilities and syscalls.
+- Fewer daemon shell-outs, and after that a tighter SELinux domain and AppArmor
+  profile.
 
 ## 12. Health posture surface map
 
@@ -230,7 +221,6 @@ audit (use `lynis`/`oscap` for that).
 ### Intentionally excluded (and why)
 - **`rp_filter`** — high false-positive rate (asymmetric / multi-homed routing and
   some hosting/panel setups legitimately disable it). Not flagged by default.
-  Deferred to an opt-in advisory.
 - **Panel admin ports** (e.g. `2222` / `2087` / `8443` listening) — *open ≠
   insecure*; that is the control panel's job. Belongs to panel-firewall handling,
   not posture.
@@ -238,8 +228,7 @@ audit (use `lynis`/`oscap` for that).
   legitimate; on iptables-nft hosts NFTBan's own rules appear via translation.
   Firewall-conflict / rule-fingerprint detection owns this, not posture.
 - **sysctl network hardening** (`tcp_syncookies` / `accept_redirects` /
-  `log_martians`) — a narrow low-FP subset is **deferred** (a separate optional
-  lane), not shipped in v1.158.
+  `log_martians`) — not checked by posture.
 
 ### `--json` behavior (documented, not a regression)
 `nftban health posture` accepts `--json` (it is parsed and **stripped** by the
@@ -248,9 +237,7 @@ audit (use `lynis`/`oscap` for that).
 posture fields as JSON. For machine-readable posture today, use the compact posture
 fields surfaced via the status data collector (`_collect_posture_info` populates
 `POSTURE_STATUS` / `POSTURE_DETAILS` / `POSTURE_WARNINGS` / `POSTURE_ISSUES`, which
-`nftban status --json` already serializes through its own status-JSON path). A
-dedicated structured `health posture --json` schema is a future item; this section
-documents current behavior so callers do not assume a JSON posture document exists.
+`nftban status --json` already serializes through its own status-JSON path).
 
 ## 13. MAC posture verdicts (v1.158)
 
