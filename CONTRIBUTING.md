@@ -6,7 +6,7 @@ Thank you for your interest in contributing to NFTBan! This document provides gu
 
 NFTBan enforces correctness through:
 
-- [STATUS.md](STATUS.md) — CI/CD audit surface (build, security, contract gates)
+- [docs/BUILD_STATUS.md](docs/BUILD_STATUS.md) — CI/CD audit surface (build, security, contract gates)
 - [docs/DESIGN_PRINCIPLES.md](docs/DESIGN_PRINCIPLES.md) — engineering contract
 - [docs/RUNTIME_MODE_AUTHORITY_CONTRACT.md](docs/RUNTIME_MODE_AUTHORITY_CONTRACT.md) — runtime mode
   authority and evidence standard ([ADR-0001](docs/adr/ADR-0001-runtime-mode-authority.md),
@@ -108,7 +108,7 @@ The wiki describes released behaviour and is updated separately.
 
 ### Prerequisites
 
-- Go 1.24+
+- Go 1.26.12+ (the `go` directive in `go.mod`)
 - Bash 4.4+
 - nftables
 - Linux (Rocky/Alma/Ubuntu/Debian)
@@ -133,13 +133,17 @@ cd nftban
 ```
 nftban/
 ├── cli/                    # Bash CLI
+│   ├── sbin/              # nftban command and helper programs
 │   └── lib/nftban/
 │       ├── core/          # Core functionality
 │       ├── cli/           # Command handlers
 │       ├── helpers/       # Utility functions
-│       └── setup/         # Installation helpers
+│       └── setup/         # Setup of external monitoring tools
 ├── cmd/                    # Go binaries
-│   └── nftban-core/       # Main Go binary
+│   ├── nftband/           # Daemon
+│   ├── nftban-core/       # Fast CLI operations
+│   ├── nftban-installer/  # Install, update, restore
+│   └── nftban-validate/   # Kernel validator (and other tools)
 ├── internal/              # Go internal packages
 ├── pkg/                    # Go public packages (ipc, version)
 ├── install/               # Installation scripts
@@ -226,8 +230,9 @@ journalctl =
 ### 5. nftables Networking Standard
 
 - **nftables only** — iptables legacy is not supported
-- Always use the `inet` family
-- Example: `nft add rule inet filter input tcp dport 22 accept`
+- NFTBan uses the family-split tables `ip nftban` and `ip6 nftban`; it has no `inet` table
+- Direct nft writes are allowed only in the files listed in
+  [docs/ARCHITECTURE-NFT-POLICY.md](docs/ARCHITECTURE-NFT-POLICY.md) (checked by CI)
 
 ### 6. Systemd & Security
 
@@ -246,7 +251,7 @@ journalctl =
 ### 8. AI / Automation Rule
 
 Any AI or automated contributor must obey:
-- README "Official Supported Platforms & Build Contract"
+- README "Requirements" and "Available Packages"
 - This CONTRIBUTING.md
 - No exceptions
 
@@ -353,8 +358,8 @@ nftban smoke
 # Extended system validation (includes controlled state changes — ban/unban lifecycle, whitelist tests)
 nftban selftest
 
-# Full test suite
-./tests/test_all_commands.sh
+# Shell test files (some need root or a lab host; read the header first)
+ls cli/lib/nftban/tests/
 
 # ShellCheck (bash linting)
 shellcheck cli/lib/nftban/**/*.sh

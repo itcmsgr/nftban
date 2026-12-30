@@ -6,24 +6,24 @@ This document describes how to reproduce and verify NFTBan release binaries from
 
 ### Go Version
 
-The project requires **Go 1.25.13** (as specified in `go.mod`). Release binaries are
+The project requires **Go 1.26.12** (as specified in `go.mod`). Release binaries are
 built with exactly this toolchain, and a pre-publication gate rejects any shipped binary
 whose embedded compiler is not the `go.mod` version.
 
 ```bash
 # Verify your Go version
 go version
-# Expected output: go version go1.25.13 linux/amd64
+# Expected output: go version go1.26.12 linux/amd64
 ```
 
 ### Required System Packages
 
 **For CGO-disabled builds (nftban-core):**
-- Go 1.25.13
+- Go 1.26.12
 - No additional system dependencies
 
 **For CGO-enabled builds (nftband):**
-- Go 1.25.13
+- Go 1.26.12
 - GCC compiler (build-essential on Debian/Ubuntu)
 
 ```bash
@@ -58,12 +58,17 @@ The official release binary for `nftban-core` is built using the [SLSA Go Builde
 ```bash
 # nftban-core
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/itcmsgr/nftban/pkg/version.FullVersion=vX.Y.Z" \
+  -ldflags="-s -w \
+    -X github.com/itcmsgr/nftban/pkg/version.Version=X.Y.Z \
+    -X github.com/itcmsgr/nftban/pkg/version.GitCommit=$(git rev-parse HEAD) \
+    -X github.com/itcmsgr/nftban/pkg/version.BuildSource=tag:vX.Y.Z" \
   -o nftban-core-linux-amd64 \
   ./cmd/nftban-core
 ```
 
-Replace `vX.Y.Z` with the actual version tag (e.g., `v1.18.0`).
+Replace `X.Y.Z` with the actual version (e.g., `1.242.1`). `Version` has no `v` prefix, `BuildSource`
+names the tag with it. The flags are those of `.github/slsa/nftban-core.yml`; the build date is
+deliberately not set.
 
 ### Local Development Build
 
@@ -99,7 +104,7 @@ ls -la bin/
 ### Step 1: Download Release Artifacts
 
 ```bash
-VERSION="v1.18.0"  # Replace with target version
+VERSION="v1.242.1"  # Replace with target version
 
 # Download binary and provenance
 wget "https://github.com/itcmsgr/nftban/releases/download/${VERSION}/nftban-core-linux-amd64"
@@ -110,9 +115,6 @@ wget "https://github.com/itcmsgr/nftban/releases/download/${VERSION}/SHA256SUMS"
 ### Step 2: Verify SHA256 Checksums
 
 ```bash
-# Download checksums file
-wget "https://github.com/itcmsgr/nftban/releases/download/${VERSION}/SHA256SUMS"
-
 # Verify the binary
 sha256sum -c SHA256SUMS --ignore-missing
 ```
@@ -126,17 +128,19 @@ cd nftban
 
 # Build with identical flags
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags="-s -w -X github.com/itcmsgr/nftban/pkg/version.FullVersion=${VERSION}" \
+  -ldflags="-s -w \
+    -X github.com/itcmsgr/nftban/pkg/version.Version=${VERSION#v} \
+    -X github.com/itcmsgr/nftban/pkg/version.GitCommit=$(git rev-parse HEAD) \
+    -X github.com/itcmsgr/nftban/pkg/version.BuildSource=tag:${VERSION}" \
   -o my-nftban-core \
   ./cmd/nftban-core
 
 # Compare checksums
-sha256sum nftban-core-linux-amd64 my-nftban-core
+sha256sum ../nftban-core-linux-amd64 my-nftban-core
 ```
 
 **Note:** Local builds may not match byte-for-byte due to:
 - Different Go toolchain patch versions
-- Different build timestamps embedded in debug info (mitigated by `-s -w`)
 - Different module cache state
 
 For cryptographic verification, use SLSA provenance instead.
@@ -171,16 +175,12 @@ slsa-verifier verify-artifact nftban-core-linux-amd64 \
 slsa-verifier verify-artifact nftban-core-linux-amd64 \
   --provenance-path nftban-core-linux-amd64.intoto.jsonl \
   --source-uri github.com/itcmsgr/nftban \
-  --source-tag v1.18.0
+  --source-tag v1.242.1
 ```
 
 ### Expected Output
 
-```
-Verified signature against tance: &#10003;
-Verified build identity: slsa-framework/slsa-github-generator
-PASSED: Verified SLSA provenance
-```
+The verification succeeded when the output has a line that starts with `PASSED:` and the exit code is 0.
 
 ## 5. SHA256 Checksums
 
@@ -199,6 +199,9 @@ The `SHA256SUMS` file contains checksums for:
 - **RPM packages:** `nftban-el9-x86_64.rpm`, `nftban-el10-x86_64.rpm`
 - **DEB packages:** `nftban-ubuntu22.04-amd64.deb`, `nftban-ubuntu24.04-amd64.deb`, `nftban-ubuntu26.04-amd64.deb`, `nftban-debian12-amd64.deb`, `nftban-debian13-amd64.deb`
 - **Binaries:** `nftban-core-linux-amd64`, `nftband-linux-amd64`
+
+`sbom.spdx.json`, `MANIFEST.txt` and `VERIFY.txt` are not listed in `SHA256SUMS`, and `SHA256SUMS` is
+not signed.
 
 ### Verification Commands
 
@@ -229,10 +232,10 @@ sha256sum nftban-core-linux-amd64
 
 | Factor | Impact | Mitigation |
 |--------|--------|------------|
-| Go version | Different binaries | Pin to Go 1.25.13 (enforced pre-publication) |
+| Go version | Different binaries | Pin to Go 1.26.12 (enforced pre-publication) |
 | `-trimpath` flag | Removes local paths | Always use `-trimpath` |
 | `-s -w` ldflags | Strips debug info | Always use both flags |
-| Build timestamp | May be embedded | Stripped by `-s -w` |
+| Build timestamp | Would change the binary | Not injected for `nftban-core` |
 | Module cache | Different downloads | Use `go mod download` first |
 
 ### What SLSA Provenance Proves

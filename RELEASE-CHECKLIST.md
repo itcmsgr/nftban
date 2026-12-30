@@ -39,7 +39,7 @@ Every release must pass this checklist.
 
 - [ ] `/etc/nftban` is root-owned
 - [ ] `/var/lib/nftban` is root:nftban
-- [ ] Daemon-writable dirs are nftban:nftban
+- [ ] Subdirectories have the owner and mode of `build/fhs-spec.yaml`
 - [ ] `/run/nftban` created via tmpfiles
 - [ ] Executables have +x
 
@@ -110,12 +110,13 @@ Before tagging a release:
 - [ ] **Repository authority confirmed** (`./tools/repo-authority-guard.sh`) — the clone is the
       canonical repository on the post-rewrite history epoch, with no borrowed object store and
       full tag parity. Releasing from a wrong-epoch clone would ship pre-rewrite sources.
-- [ ] VERSION file updated
+- [ ] VERSION and VERSION_DATE files updated
 - [ ] CHANGELOG.md updated with release notes
 - [ ] All generated files regenerated (`./build/generate-fhs-outputs.sh`)
 - [ ] Pre-commit hooks pass
 - [ ] Health check passes (`.github/ci/health_check.sh`)
-- [ ] Git tag created with version
+- [ ] Git tag created with version (the release workflow creates a draft)
+- [ ] After the acceptance checks: draft published with the `release-publish.yml` workflow
 
 ---
 
