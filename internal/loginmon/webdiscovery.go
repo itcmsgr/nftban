@@ -116,10 +116,19 @@ func isExcludedWebLog(path string) bool {
 	return false
 }
 
-// discoverFromGlobs is the testable core: glob → canonicalize → regular-file +
-// non-excluded filter → dedup → most-recent-mtime bound. Separated so it can be
-// unit-tested with real temp files + injected globs.
+// discoverFromGlobs returns at most webAuthMaxFiles files of discoverAllFromGlobs.
 func discoverFromGlobs(globs []string) []string {
+	out := discoverAllFromGlobs(globs)
+	if len(out) > webAuthMaxFiles {
+		out = out[:webAuthMaxFiles]
+	}
+	return out
+}
+
+// discoverAllFromGlobs is the testable core: glob → canonicalize → regular-file +
+// non-excluded filter → dedup → most recent first. Separated so it can be
+// unit-tested with real temp files + injected globs.
+func discoverAllFromGlobs(globs []string) []string {
 	seen := make(map[string]bool)
 	type fent struct {
 		path  string
@@ -150,9 +159,6 @@ func discoverFromGlobs(globs []string) []string {
 		}
 	}
 	sort.Slice(ents, func(i, j int) bool { return ents[i].mtime > ents[j].mtime })
-	if len(ents) > webAuthMaxFiles {
-		ents = ents[:webAuthMaxFiles]
-	}
 	out := make([]string, 0, len(ents))
 	for _, e := range ents {
 		out = append(out, e.path)
@@ -174,6 +180,9 @@ type WebLogNotRead struct {
 type WebSources struct {
 	Read    []string        `json:"read,omitempty"`
 	NotRead []WebLogNotRead `json:"not_read,omitempty"`
+	// v1.243: readable logs that are not watched because Limit is reached. 0: none.
+	OverLimit int `json:"over_limit,omitempty"`
+	Limit     int `json:"limit,omitempty"`
 }
 
 // WebLogReasonDenied: open/stat/list returned EACCES/EPERM (SELinux or AppArmor policy, or file permissions).

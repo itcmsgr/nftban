@@ -204,6 +204,7 @@ nftban_login_cmd_status() {
         # Start), so this shows the input sources nftband reports (status extra.input_sources),
         # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
         _nftban_login_input_sources_lines
+        _nftban_login_activity_lines "$_lm_extra"
         # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
         local _lm_act=""
         [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
@@ -417,6 +418,14 @@ _nftban_login_web_lines() {
             echo "  nftband reads $n_read web access logs (e.g. $first)."
         fi
     fi
+    # v1.243: logs over the limit of nftband are not watched; the number is stated.
+    local n_over="" n_limit=""
+    n_over=$(jq -r '.web_sources.over_limit // 0' <<<"$extra" 2>/dev/null) || n_over=0
+    n_limit=$(jq -r '.web_sources.limit // 0' <<<"$extra" 2>/dev/null) || n_limit=0
+    if [[ "$n_over" =~ ^[0-9]+$ && "$n_limit" =~ ^[0-9]+$ && "$n_over" -gt 0 ]]; then
+        echo "  ⚠️  $n_read of $((n_read + n_over)) web access logs are watched (limit $n_limit). $n_over are not watched."
+        echo "     HTTP login failures written to those $n_over logs are not counted."
+    fi
     while IFS='|' read -r p r; do
         [[ -n "$p" ]] || continue
         case "$r" in
@@ -426,6 +435,26 @@ _nftban_login_web_lines() {
         echo "  ⚠️  LoginMon does not monitor this log: $p ($r)."
         echo "     HTTP login failures written there are not counted."
     done < <(jq -r '(.web_sources.not_read // [])[] | [.path, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
+    return 0
+}
+
+# v1.243: what each source gave since nftband started (status extra.source_activity). "No login
+# events" with lines read is a quiet source or a log form nftband does not know; it is stated,
+# not judged.
+_nftban_login_activity_lines() {
+    local extra="${1:-}" s="" n="" e="" rej="" last="" when=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    jq -e '.source_activity' <<<"$extra" >/dev/null 2>&1 || return 0
+    echo "  Read since nftband started:"
+    while IFS='|' read -r s n e rej last; do
+        [[ -n "$s" ]] || continue
+        when="no login event yet"
+        if [[ "$last" =~ ^[0-9]+$ && "$last" -gt 0 ]]; then
+            when="last login event $(date -d "@$last" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "at $last")"
+        fi
+        [[ "$rej" =~ ^[0-9]+$ && "$rej" -gt 0 ]] && when+=", $rej login lines without a usable address"
+        echo "    $s: $n lines, $e login events, $when"
+    done < <(jq -r '.source_activity | to_entries | sort_by(.key)[] | [.key, .value.lines, .value.events, .value.rejected, (.value.last_event // 0)] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null)
     return 0
 }
 
@@ -1659,7 +1688,7 @@ MONITORED SERVICES (auto-detected):
                             BotScan endpoint-flood detector (requires BotScan enabled).
                             BotGuard handles HTTP burst/concurrency (L3/L4) only — it does
                             NOT detect low-and-slow L7 floods.
-      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the userlogins.log address is client-supplied and cannot be trusted for enforcement)
+      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the address in the Roundcube logs can be influenced by the client and cannot be trusted for enforcement). Read: errors.log (Roundcube writes it by default) and userlogins.log (only with log_logins on)
 
     FTP:
       • Pure-FTPd         - FTP login failures

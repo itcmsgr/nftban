@@ -65,6 +65,11 @@ const (
 	// SourceDovecotFile is Dovecot's own log file (log_path / info_log_path set to a
 	// dedicated file, v1.240): provenance by file, Dovecot lines only.
 	SourceDovecotFile
+	// SourceRoundcubeErrors is the Roundcube errors.log (dedicated, v1.243, alert-only).
+	SourceRoundcubeErrors
+
+	// SourceCount is the number of sources; it stays last.
+	SourceCount
 )
 
 var sourceNames = map[Source]string{
@@ -73,7 +78,7 @@ var sourceNames = map[Source]string{
 	SourcePleskPanel: "plesk_panel", SourceCPanelAccess: "cpanel_access",
 	SourceWebAccess: "web_access", SourceRoundcube: "roundcube_log",
 	SourceVsftpdFile: "vsftpd_file", SourceProftpdFile: "proftpd_file", SourceEVE: "eve",
-	SourceDovecotFile: "dovecot_file",
+	SourceDovecotFile: "dovecot_file", SourceRoundcubeErrors: "roundcube_errors",
 }
 
 // String returns the stable source name used in logs and tests.

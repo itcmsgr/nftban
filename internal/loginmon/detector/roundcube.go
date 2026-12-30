@@ -113,14 +113,19 @@ func (d *RoundcubeDetector) roundcubePhrase(line []byte) []byte {
 	return nil
 }
 
-// accepts: the Roundcube userlogins log only.
-func (d *RoundcubeDetector) accepts(src Source) bool { return src == SourceRoundcube }
+// accepts: the two Roundcube logs, each with its own parser.
+func (d *RoundcubeDetector) accepts(src Source) bool {
+	return src == SourceRoundcube || src == SourceRoundcubeErrors
+}
 
 func (d *RoundcubeDetector) detectSource(src Source, line []byte) Result {
-	if src != SourceRoundcube {
-		return Result{}
+	switch src {
+	case SourceRoundcube:
+		return d.detect(line)
+	case SourceRoundcubeErrors:
+		return d.detectErrors(line)
 	}
-	return d.detect(line)
+	return Result{}
 }
 
 // Detect parses a Roundcube userlogins line (diagnostics and tests).

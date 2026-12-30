@@ -95,6 +95,20 @@ has "nftband reads 2 web access logs (e.g. /var/log/httpd/access_log)." "$blk" &
 out=$(status '{"mode":"classic"}')
 has "Web logins (" "$out" && no "W4 web block printed without web_sources" "$(block "$out")" || ok "W4 no web block without web_sources"
 
+# W6 v1.243: logs over the limit are counted in the text; none over the limit = no line
+out=$(status '{"mode":"classic","web_sources":{"read":["/a.log","/b.log"],"over_limit":26,"limit":2}}')
+blk=$(block "$out")
+has "2 of 28 web access logs are watched (limit 2). 26 are not watched." "$blk" && ok "W6 the logs over the limit are stated" || no "W6" "$blk"
+out=$(status '{"mode":"classic","web_sources":{"read":["/a.log","/b.log"],"limit":64}}')
+has "are not watched" "$out" && no "W6b a limit line without logs over the limit" "$out" || ok "W6b no limit line when all are watched"
+
+# W7 v1.243: activity per source
+out=$(status '{"mode":"classic","source_activity":{"web_access":{"lines":12,"events":0,"rejected":0,"last_line":1798620000},"roundcube_errors":{"lines":3,"events":1,"rejected":2,"last_line":1798620000,"last_event":1798620000}}}')
+has "web_access: 12 lines, 0 login events, no login event yet" "$out" && has "roundcube_errors: 3 lines, 1 login events, last login event 2026-" "$out" \
+  && has "2 login lines without a usable address" "$out" && ok "W7 activity per source stated" || no "W7" "$(grep -A4 'Read since' <<<"$out")"
+out=$(status '{"mode":"classic"}')
+has "Read since nftband started" "$out" && no "W7b activity printed without data" "" || ok "W7b no activity block without data"
+
 # W5 the ban rule states the 401 points
 has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
   && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"
