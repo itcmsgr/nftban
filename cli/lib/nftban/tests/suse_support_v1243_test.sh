@@ -78,10 +78,11 @@ is "EL10: dnf as before" "$(run 0)" "dnf install -y nftban-el10-x86_64.rpm"
 is "EL10: reinstall as before" "$(run 1)" "dnf reinstall -y nftban-el10-x86_64.rpm"
 # SUSE's nftables.service has Conflicts=firewalld.service: its start would stop a running firewalld.
 printf '#!/bin/bash\necho "$*" >> "%s/sc"\ncase "$1" in show) cat "%s/conflicts" ;; is-active) [[ -e "%s/firewalld" ]] ;; esac\n' "$W" "$W" "$W" > "$W/bin/systemctl"; chmod +x "$W/bin/systemctl"
-start() { : > "$W/sc"; ( PATH="$W/bin:$PATH"; source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_nftables_start ) >/dev/null 2>&1; echo "$? $(grep -c '^start nftables.service' "$W/sc")"; }
+start() { : > "$W/sc"; ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; # the IFS of the CLI
+     source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_nftables_start ) >/dev/null 2>&1; echo "$? $(grep -c '^start nftables.service' "$W/sc")"; }
 echo "shutdown.target firewalld.service" > "$W/conflicts"; : > "$W/firewalld"
 is "SUSE, firewalld runs: nftables.service is not started" "$(start)" "1 0"
-cn() { : > "$W/sc"; ( PATH="$W/bin:$PATH"; export NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTABLES_SERVICE=nftables.service; source "$ROOT/cli/lib/nftban/cli/cmd_nftables.sh"; _nftban_nftables_converge() { return 0; }; "$1" ) >/dev/null 2>&1; echo "$? $(grep -cE '^(start|enable) nftables' "$W/sc")"; }
+cn() { : > "$W/sc"; ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; export NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTABLES_SERVICE=nftables.service; source "$ROOT/cli/lib/nftban/cli/cmd_nftables.sh"; _nftban_nftables_converge() { return 0; }; "$1" ) >/dev/null 2>&1; echo "$? $(grep -cE '^(start|enable) nftables' "$W/sc")"; }
 is "nftban nftables start is refused" "$(cn _nftban_nftables_cmd_start)" "1 0"
 is "nftban nftables enable is refused" "$(cn _nftban_nftables_cmd_enable)" "1 0"
 is "nftban nftables reload converges without the unit" "$(cn _nftban_nftables_cmd_reload)" "0 0"

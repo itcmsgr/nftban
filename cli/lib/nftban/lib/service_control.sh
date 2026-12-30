@@ -1579,7 +1579,10 @@ nftban_daemon_start() {
 # another firewall, also not through systemd.
 nftban_nftables_held_by() {
     local u
-    for u in $(systemctl show -p Conflicts --value nftables.service 2>/dev/null); do
+    local -a units=()
+    # The CLI runs with an IFS without the space, so the list is split here explicitly.
+    IFS=' ' read -ra units <<< "$(systemctl show -p Conflicts --value nftables.service 2>/dev/null)" || true
+    for u in "${units[@]}"; do
         [[ "$u" == *.service ]] || continue
         if systemctl is-active --quiet "$u" 2>/dev/null; then echo "$u"; return 0; fi
     done
