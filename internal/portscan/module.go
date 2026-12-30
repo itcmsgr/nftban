@@ -304,7 +304,9 @@ func (m *Module) Start(ctx context.Context) error {
 
 	// Enable portscan detection
 	if err := m.enable(); err != nil {
+		m.mu.Lock()
 		m.status.RecordError(err)
+		m.mu.Unlock()
 	}
 
 	// ⛔ v1.229.7 PR-4B: the plan exists NOW. m.enable() invokes the shell

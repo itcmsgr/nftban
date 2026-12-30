@@ -42,6 +42,9 @@ import (
 )
 
 // Where Roundcube is installed and where it writes its logs. Variables so tests can replace them.
+// Not read: a log folder inside the application (INSTALL/logs) and one that the administrator
+// set in log_dir; then the state is source_missing and the action names log_dir. For cPanel only
+// the installation is known, not where the log is.
 var (
 	roundcubeInstallPaths = []string{
 		"/var/www/html/roundcube",                   // DirectAdmin
@@ -260,6 +263,8 @@ func roundcubeRotated(dir, name string, now time.Time) bool {
 
 // scanRoundcubeSources: failed webmail logins (v1.186, alert-only since v1.241; on every panel
 // since v1.243). NFTBan changes nothing in Roundcube.
+// Limit: a log that is created between two scans is read from its end, so its first lines can be
+// missed until the next scan (at most 5 minutes). A rotated log is watched all the time.
 func (m *Module) scanRoundcubeSources(ctx context.Context) {
 	now := time.Now()
 	s := &roundcubeScan{at: now.Unix(), panel: "none", sources: findRoundcubeLogs(now)}

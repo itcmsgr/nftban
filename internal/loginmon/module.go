@@ -1317,7 +1317,7 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 			state = inputStateWatcherDown
 		}
 		m.recordInputStateReason("journal", state, "watcher_respawn")
-		m.status.RecordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
+		m.recordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
 			time.Since(start).Round(time.Millisecond), err, backoff))
 		log.Printf("[LOGINMON] journal: state=%s reason=watcher_respawn ran=%s err=%v",
 			state, time.Since(start).Round(time.Millisecond), err)
@@ -1862,7 +1862,7 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 			state = inputStateWatcherDown
 		}
 		m.recordFileWatcherState(service, logPath, state)
-		m.status.RecordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
+		m.recordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
 			WithMessage(fmt.Sprintf("File watcher DOWN: %s (%s) — respawning in %s", service, logPath, backoff)))
@@ -2038,7 +2038,7 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 	// state that could influence another detector. Roundcube uses this (untrustworthy webmail
 	// log attribution); the underlying attribution problem is tracked for permanent remediation.
 	if verdict.AlertOnly {
-		m.status.RecordEvent()
+		m.recordEvent()
 		metrics.RecordLoginmonDetection(detector.ReasonName[verdict.Reason], verdict.Service)
 		metrics.RecordLoginmonDetectionLatency(time.Since(startTime).Seconds())
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginAlert, ModuleName).
@@ -2064,7 +2064,7 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 		}
 	}
 
-	m.status.RecordEvent()
+	m.recordEvent()
 
 	// Record detection metrics
 	reasonName := detector.ReasonName[verdict.Reason]
@@ -2217,7 +2217,21 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 // handleExternalLoginEvent handles login events from other sources
 func (m *Module) handleExternalLoginEvent(e eventbus.Event) {
 	// External events are already processed, just log them
+	m.recordEvent()
+}
+
+// recordEvent and recordError change the module status, which Status() copies under m.mu, from
+// the log readers and the event bus (v1.243). The caller must not hold m.mu.
+func (m *Module) recordEvent() {
+	m.mu.Lock()
 	m.status.RecordEvent()
+	m.mu.Unlock()
+}
+
+func (m *Module) recordError(err error) {
+	m.mu.Lock()
+	m.status.RecordError(err)
+	m.mu.Unlock()
 }
 
 // runScoreDecay periodically decays IP scores
