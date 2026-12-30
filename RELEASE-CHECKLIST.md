@@ -91,6 +91,14 @@ For each fix that touches addresses, CIDRs, sets or rules, the PR and the releas
 
 ## G. Documentation Freeze
 
+Required for every release from v1.243:
+
+- [ ] Reviewed against the release, together: `README.md`, `AI_ASSISTED_DEVELOPMENT.md`,
+      `docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md`, `SECURITY.md` and the Wiki
+- [ ] A new feature is described as available only after it was verified in the built packages
+- [ ] A setting is not described as a function: the code that reads it was checked
+- [ ] Statements about an earlier version ("in v1.242.1 ...") are updated or removed
+- [ ] No placeholder is left, and counts (feeds, detectors, platforms) match the code
 - [ ] README platform table unchanged or intentionally updated
 - [ ] CONTRIBUTING.md unchanged or intentionally updated
 - [ ] Any contract change documented and approved

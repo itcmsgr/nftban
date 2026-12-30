@@ -150,6 +150,16 @@ Note also that a configuration key existing does not establish which component c
 Login detection runs in the Go daemon module; configuration for a non-running path can
 remain present in the tree. Verify the consumer, not only the setting.
 
+| Question | What the implementation establishes |
+|---|---|
+| Which panel sign-ins have detectors? | DirectAdmin, cPanel and Plesk. Managing another panel's ports does not establish login coverage. |
+| Does that include webmail? | In v1.242.1, [Roundcube discovery](../../internal/loginmon/roundcubediscovery.go) looks for DirectAdmin's `userlogins.log`. This path is alert-only. |
+| Are all site logs monitored? | [Web log discovery](../../internal/loginmon/webdiscovery.go) has a 64-file limit. Establish coverage from the selected sources on the host. |
+
+For a specific installation, record the version, source availability, observed events and
+enforcement mode separately. An empty log alone cannot prove that a detector has processed an
+event. For project policy, see [AI-assisted development](../../AI_ASSISTED_DEVELOPMENT.md).
+
 **Web traffic** is covered by BotScan over Apache and Nginx access logs, and by BotGuard
 using dedicated nftables HTTP signal sets.
 

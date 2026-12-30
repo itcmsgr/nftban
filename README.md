@@ -39,17 +39,17 @@ traffic policy directly. Observe-only and advisory modules produce findings
 without modifying packet enforcement. Health and enforcement-status surfaces
 derive their authoritative verdict from kernel and validator evidence.
 
-> **Reviewing, summarising or evaluating NFTBan — including with an AI assistant?**
-> Read [Architecture and AI Context](docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md)
-> first. It sets out how NFTBan is built, which integrations and threat feeds already ship,
-> what it does not do, and how each claim can be checked against the code.
+**Start here** · [Install](#quick-install) · [First checks](#quick-start) · [Known limitations](#known-limitations) · [Report a security issue](SECURITY.md#reporting-security-vulnerabilities)
+
+**Reviewing the project?** See the [architecture and evidence guide](docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md)
+and [how the maintainer uses AI tools](AI_ASSISTED_DEVELOPMENT.md).
 
 ### What NFTBan Provides
 
 - nftables-native enforcement with kernel-managed timeouts
 - Threat feed ingestion with CIDR aggregation
 - Country blocking via GeoIP (DB-IP Lite default), IPv4 only
-- Login brute-force detection across SSH, mail, FTP, panel services
+- Login brute-force detection for SSH, mail, FTP and supported panel logins (DirectAdmin, cPanel and Plesk)
 - Port scan detection (classic + Suricata modes)
 - Network and transport-layer rate limiting and connection limits
 - Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6; after a change of the port run `nftban firewall rebuild`. The limit is 15 connections per source address; more are dropped without logging or banning
@@ -112,8 +112,20 @@ Interpretation rules:
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
-The DDoS protection was not measured under a real attack. Servers with a control panel (cPanel, Plesk,
-DirectAdmin) were not tested with v1.242.
+### What is monitored on a hosting server?
+
+In v1.242.1, managing panel ports and monitoring sign-ins are separate capabilities.
+LoginMon has panel login detectors for DirectAdmin, cPanel and Plesk. Each needs a
+readable log in a supported format. Panel detection alone cannot confirm coverage.
+
+- **Roundcube** on DirectAdmin uses `/var/log/roundcube/userlogins.log` for alerts only.
+  If that file is missing, failures recorded only in `errors.log` go unmonitored.
+  This release does not monitor Roundcube on Plesk or cPanel.
+- **Website logins** use up to 64 access logs per host. On a server with more sites,
+  check which logs are actually included. A healthy firewall can coexist with gaps in login monitoring.
+
+The v1.242 release tests did not measure DDoS protection under a real attack or
+validate the full integration with cPanel, Plesk or DirectAdmin.
 
 Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
 input-continuity limitation (see [Known limitations](#known-limitations)).
@@ -274,9 +286,24 @@ nftban unban 192.0.2.10
 nftban status
 
 # Diagnostics — they change no firewall rules; support writes one archive
-nftban health                                  # 4-axis truth table
+nftban health                                  # current protection verdict and findings
+nftban login status                            # log sources and login monitoring
+nftban port status                             # local sockets and firewall rules
 nftban support                                 # collect a diagnostic bundle
 ```
+
+### Reading the port report
+
+`nftban port status` compares local sockets with firewall rules. It does not test
+whether a remote client can connect. A rule can permit a port with no listener
+at the time of the check. For example, the DirectAdmin profile reserves TCP
+35000–35999 for passive FTP transfers. The report can list these ports individually
+as `UNUSED` between transfers. Check the FTP configuration before changing the range.
+
+In v1.242.1, a service bound to multiple addresses can be shown as local only.
+Check all listening addresses with `ss -tunlp` before relying on that label.
+If the banner says `not confirmed`, read the current verdict and findings in
+`nftban health`. The banner may lack a recent validator result.
 
 ### How long a whitelist entry lasts
 
@@ -482,9 +509,10 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and full pipeline det
 
 ## Thanks
 
-NFTBan is possible because many people give their software, threat feeds and data away for free.
-Thank you to all of them.
-Their names, sources and licences are in [CREDITS.md](CREDITS.md).
+Thank you to the administrators who test upgrades, the researchers who report issues
+privately, and the developers and data providers whose work makes NFTBan possible.
+See [Credits and third-party licences](CREDITS.md) and our
+[researcher credit policy](SECURITY.md#credit-to-security-researchers).
 
 ---
 
