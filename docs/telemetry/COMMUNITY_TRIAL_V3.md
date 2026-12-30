@@ -55,7 +55,7 @@ The only identifier is a random, stable `install_id` (generated locally at `enab
     "distro": "debian|ubuntu|almalinux|rocky|centos|fedora|rhel|unknown",
     "distro_version": "12",
     "kernel_major_minor": "6.1",
-    "architecture": "x86_64|aarch64|unknown",
+    "architecture": "x86_64|unknown",
     "cpu_count_bucket": "1|2|2-4|4-8|8-16|16+",
     "ram_bucket": "<=1GB|1-2GB|2-4GB|4-8GB|8-16GB|16-32GB|32GB+",
     "container": "true|false|unknown"

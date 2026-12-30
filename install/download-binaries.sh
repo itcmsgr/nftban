@@ -25,7 +25,7 @@
 #   - Every file (package or binary) must match its line in the release SHA256SUMS,
 #     else nothing is installed and the script exits non-zero (integrity, not origin)
 #   - Also verifies SLSA provenance of a binary when the release has it and slsa-verifier is available
-#   - Supports amd64 and arm64 architectures
+#   - x86_64 (amd64) only: no other architecture is built or supported
 # =============================================================================
 
 set -Eeuo pipefail
@@ -88,8 +88,7 @@ detect_arch() {
     arch=$(uname -m)
     case "$arch" in
         x86_64)  echo "amd64" ;;
-        aarch64) echo "arm64" ;;
-        *)       error "Unsupported architecture: $arch" ;;
+        *)       error "Unsupported architecture: $arch. NFTBan is for x86_64 (amd64) only." ;;
     esac
 }
 
@@ -146,11 +145,10 @@ download_package() {
             filename="nftban-${os}-${arch}.deb"
             ;;
         rpm)
-            # RPM uses different arch naming: amd64→x86_64, arm64→aarch64
+            # RPM uses different arch naming: amd64→x86_64
             local rpm_arch="$arch"
             case "$arch" in
                 amd64)  rpm_arch="x86_64" ;;
-                arm64)  rpm_arch="aarch64" ;;
             esac
             filename="nftban-${os}-${rpm_arch}.rpm"
             ;;
@@ -225,7 +223,6 @@ get_latest_version() {
 # on 2026-11-14 against an independent download (`slsa-verifier version` = 2.7.1).
 SLSA_VERIFIER_VERSION="v2.7.1"
 SLSA_VERIFIER_SHA256_AMD64="946dbec729094195e88ef78e1734324a27869f03e2c6bd2f61cbc06bd5350339"
-SLSA_VERIFIER_SHA256_ARM64="5d3b2349ede7bfec19e7a21569f18b9f7410145ad12e9584b175370669e14061"
 
 install_slsa_verifier() {
     log "Installing SLSA verifier ${SLSA_VERIFIER_VERSION}..."
@@ -244,7 +241,6 @@ install_slsa_verifier() {
     arch=$(detect_arch)
     case "$arch" in
         amd64) expected="$SLSA_VERIFIER_SHA256_AMD64" ;;
-        arm64) expected="$SLSA_VERIFIER_SHA256_ARM64" ;;
         *)     warn "No pinned slsa-verifier checksum for architecture: $arch"; return 1 ;;
     esac
     local verifier_url="https://github.com/slsa-framework/slsa-verifier/releases/download/${SLSA_VERIFIER_VERSION}/slsa-verifier-linux-${arch}"

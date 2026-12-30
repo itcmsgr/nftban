@@ -538,7 +538,7 @@ zabbix_export:
           type: TRAP
           key: nftban.server.arch
           value_type: CHAR
-          description: 'CPU architecture (x86_64, aarch64)'
+          description: 'CPU architecture (x86_64)'
           inventory_link: HW_ARCH
         - uuid: 8a3698c5da7f4622bcea4458b30c6a0e
           name: 'NFTBan: Server CPU model'
