@@ -217,6 +217,14 @@ func detectControlPanel() (panelType string, hasPanel bool) {
 		return "hestiacp", true
 	}
 
+	// v1.243: the same panels as internal/installer/detect
+	if util.FileExists("/usr/local/cwpsrv") {
+		return "cwp", true
+	}
+	if util.FileExists("/usr/local/interworx") {
+		return "interworx", true
+	}
+
 	return "none", false
 }
 

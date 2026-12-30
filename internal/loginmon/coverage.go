@@ -419,8 +419,35 @@ func (m *Module) webCoverageLocked(set func(result, available, readable, reason 
 	case missed > 0:
 		set(CoveragePartial, covYes, covYes, fmt.Sprintf("%d of %d logs read", read, read+missed))
 	default:
+		if p := unreadSiteLogPanel(); p != "" {
+			set(CoveragePartial, covYes, covYes, "the site logs of "+p+" are not read")
+			return
+		}
 		set(CoverageMonitored, covYes, covYes, "")
 	}
+}
+
+// siteLogPanels keep the access logs of the web sites in folders that webAccessLogGlobs does not
+// list. A general log that is read does not make these sites watched.
+var siteLogPanels = []struct{ dir, name string }{
+	{"/usr/local/CyberCP", "CyberPanel"},
+	{"/usr/local/hestia", "HestiaCP"},
+	{"/usr/local/vesta", "VestaCP"},
+	{"/usr/local/cwpsrv", "CWP"},
+	{"/usr/local/interworx", "InterWorx"},
+	{"/usr/local/ispconfig", "ISPConfig"},
+	{"/etc/webmin/virtual-server", "Virtualmin"},
+	{"/www/server/panel", "aaPanel"},
+}
+
+// unreadSiteLogPanel names the first such panel that is here, or returns "".
+func unreadSiteLogPanel() string {
+	for _, p := range siteLogPanels {
+		if _, err := coverageStat(p.dir); err == nil {
+			return p.name
+		}
+	}
+	return ""
 }
 
 func reasonTail(r string) string {

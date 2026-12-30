@@ -872,7 +872,8 @@ nftban_login_cmd_enable() {
             echo "  Detected services are monitored automatically:"
             echo "  - SSH (journalctl)"
             echo "  - DirectAdmin, cPanel, Plesk (file watchers)"
-            echo "  - Dovecot, Postfix, Exim (journalctl)"
+            echo "  - Dovecot, Postfix, Exim (journal or their own log file)"
+            echo "  What is really read on this server: nftban login status"
             ;;
         *)
             echo "ERROR: Unknown target: $target" >&2
@@ -1780,7 +1781,8 @@ MONITORED SERVICES (auto-detected):
       • ProFTPD           - FTP login failures
 
     Panel:
-      • DirectAdmin       - Control panel login failures
+      • DirectAdmin, cPanel, Plesk - Control panel login failures
+        Other panels: NFTBan manages their ports, it does not read their logins
 
 BAN THRESHOLDS:
     The loginmon module in nftband bans by SCORE, not by a per-service

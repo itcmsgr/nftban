@@ -176,6 +176,26 @@ func TestCoverage_WebLimitAndWatchers(t *testing.T) {
 	}
 }
 
+// A panel that keeps its site logs elsewhere is never fully watched because one general log is read.
+func TestCoverage_SiteLogsOfOtherPanels(t *testing.T) {
+	for _, p := range siteLogPanels {
+		m := covModule(t, map[string]unitState{"nginx": {covYes, covYes}}, true, p.dir)
+		m.scanUnits()
+		m.webSources = &WebSources{Read: []string{"/var/log/nginx/access.log"}, Limit: 64}
+		for _, id := range []string{"http-auth", "wordpress"} {
+			if c := covOf(t, m, id); c.Result != CoveragePartial || c.Reason != "the site logs of "+p.name+" are not read" {
+				t.Errorf("%s %s: %+v", p.name, id, c)
+			}
+		}
+	}
+	m := covModule(t, map[string]unitState{"nginx": {covYes, covYes}}, true, "/usr/local/directadmin")
+	m.scanUnits()
+	m.webSources = &WebSources{Read: []string{"/a"}, Limit: 64}
+	if c := covOf(t, m, "http-auth"); c.Result != CoverageMonitored {
+		t.Errorf("DirectAdmin site logs are read: %+v", c)
+	}
+}
+
 func TestCoverage_MailAndPanels(t *testing.T) {
 	m := covModule(t, map[string]unitState{"exim": {covYes, covYes}, "dovecot": {covYes, covYes}, "directadmin": {covYes, covYes}}, true)
 	m.scanUnits()

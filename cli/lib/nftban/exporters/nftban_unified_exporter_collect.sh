@@ -345,10 +345,14 @@ collect_all_metrics() {
             panel="directadmin"
         elif [[ -d /usr/local/cwpsrv ]]; then
             panel="cwp"
-        elif [[ -d /usr/local/CyberPanel ]]; then
+        elif [[ -d /usr/local/CyberCP ]]; then
             panel="cyberpanel"
         elif command -v hestia &>/dev/null || [[ -d /usr/local/hestia ]]; then
             panel="hestia"
+        elif [[ -d /usr/local/vesta ]]; then
+            panel="vesta"
+        elif [[ -d /usr/local/interworx ]]; then
+            panel="interworx"
         fi
         metrics+="nftban_panel_info{panel=\"$panel\"} 1\n"
         # Zabbix string metric for host inventory

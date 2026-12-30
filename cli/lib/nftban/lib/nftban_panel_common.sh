@@ -306,7 +306,7 @@ _get_panel_info() {
         # Plesk (dedicated module)
         plesk_name)        echo "Plesk" ;;
         plesk_path)        echo "/usr/local/psa" ;;
-        plesk_ports)       echo "8443,8447,8880" ;;
+        plesk_ports)       echo "8443,8880" ;;  # 8447 is optional, see nftban_panel_plesk.sh
         plesk_var)         echo "PLESK" ;;
         # CWP (generic functions)
         cwp_name)          echo "CentOS Web Panel (CWP)" ;;
@@ -323,9 +323,14 @@ _get_panel_info() {
         interworx_path)    echo "/usr/local/interworx" ;;
         interworx_ports)   echo "2080,2443" ;;
         interworx_var)     echo "INTERWORX" ;;
+        # HestiaCP (v1.243: detected as "hestia"; shares the vesta port file and state name)
+        hestia_name)       echo "HestiaCP" ;;
+        hestia_path)       echo "/usr/local/hestia" ;;
+        hestia_ports)      echo "8083" ;;
+        hestia_var)        echo "VESTA" ;;
         # VestaCP/HestiaCP (generic functions)
         vesta_name)        echo "VestaCP / HestiaCP" ;;
-        vesta_path)        echo "/usr/local/vesta" ;;
+        vesta_path)        if [[ -d /usr/local/hestia ]]; then echo "/usr/local/hestia"; else echo "/usr/local/vesta"; fi ;;
         vesta_ports)       echo "8083" ;;
         vesta_var)         echo "VESTA" ;;
         # Generic server (reference config)

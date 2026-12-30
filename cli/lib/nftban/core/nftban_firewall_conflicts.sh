@@ -1054,7 +1054,7 @@ nftban_get_pkg_manager() {
 
 nftban_detect_panel() {
     # Detect which control panel is installed
-    # Returns: cpanel, plesk, directadmin, cwp, cyberpanel, hestia, none
+    # Returns: cpanel, plesk, directadmin, cwp, cyberpanel, hestia, vesta, interworx, none
 
     # cPanel
     if [[ -d /usr/local/cpanel ]] && [[ -f /usr/local/cpanel/cpanel ]]; then
@@ -1095,6 +1095,12 @@ nftban_detect_panel() {
     # VestaCP
     if [[ -d /usr/local/vesta ]]; then
         echo "vesta"
+        return 0
+    fi
+
+    # InterWorx
+    if [[ -d /usr/local/interworx ]]; then
+        echo "interworx"
         return 0
     fi
 
@@ -1143,6 +1149,11 @@ declare -gA NFTBAN_CONFLICT_REGISTRY=(
     ["vesta:rhel"]="firewalld iptables"
     ["vesta:debian"]="ufw iptables"
     ["vesta:default"]="firewalld ufw iptables"
+
+    # InterWorx conflicts
+    ["interworx:rhel"]="firewalld iptables"
+    ["interworx:debian"]="ufw iptables"
+    ["interworx:default"]="firewalld ufw iptables"
 
     # Generic server (no panel)
     ["none:rhel"]="firewalld fail2ban csf iptables"

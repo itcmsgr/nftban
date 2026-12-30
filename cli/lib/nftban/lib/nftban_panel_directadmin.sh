@@ -83,8 +83,8 @@ Actions:
                         • Reports any issues found
 
 DirectAdmin Ports Configured:
-  TCP INPUT:  20,21,${_da_ssh_port},25,53,80,110,143,443,465,587,993,995,2222,35000:35999
-  TCP OUTPUT: 20,21,${_da_ssh_port},25,53,80,110,113,143,443,465,587,993,995,2222
+  TCP INPUT:  20,21,${_da_ssh_port},25,53,853,80,110,143,443,465,587,993,995,2222,35000:35999
+  TCP OUTPUT: 20,21,${_da_ssh_port},25,53,853,80,110,113,143,443,465,587,993,995,2222
   UDP INPUT:  20,21,53,80,443,853
   UDP OUTPUT: 20,21,53,113,123,443,853
 

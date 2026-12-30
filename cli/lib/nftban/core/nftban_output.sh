@@ -480,6 +480,9 @@ _nftban_banner_panel() {
         elif [[ -d "/usr/local/psa" ]]; then NFTBAN_DETECTED_PANEL="Plesk"
         elif [[ -d "/usr/local/cwpsrv" ]]; then NFTBAN_DETECTED_PANEL="CWP"
         elif [[ -d "/usr/local/CyberCP" ]]; then NFTBAN_DETECTED_PANEL="CyberPanel"
+        elif [[ -d "/usr/local/hestia" ]]; then NFTBAN_DETECTED_PANEL="HestiaCP"
+        elif [[ -d "/usr/local/vesta" ]]; then NFTBAN_DETECTED_PANEL="VestaCP"
+        elif [[ -d "/usr/local/interworx" ]]; then NFTBAN_DETECTED_PANEL="InterWorx"
         else NFTBAN_DETECTED_PANEL="none"
         fi
         export NFTBAN_DETECTED_PANEL
