@@ -17,7 +17,7 @@
 # journalctl_exec_t / systemd_systemctl_exec_t which EL8 refpolicy 3.14.3 lacks;
 # wrap in optional_policy() if EL8 is ever in scope).
 
-policy_module(nftban, 1.2.17)
+policy_module(nftban, 1.2.18)
 
 ########################################
 # External type requires
@@ -403,6 +403,32 @@ logging_watch_journal_dir(nftband_t)
 #     logging_watch_generic_log_dirs = var_log_t:dir { getattr watch } + files_search_var.
 #     Directories only: no file permission, no other log type.
 logging_watch_generic_log_dirs(nftband_t)
+
+########################################
+# LoginMon: log files with the general type var_log_t, and FTP logs (read-only)
+########################################
+# v1.243 (row R5): `tail -F` puts an inotify watch on the FILE. (3) above allows directories only.
+# Denied on the file, tail keeps running, prints "cannot watch" and never delivers a line, while
+# LoginMon showed OK. Measured on Rocky 9.9 and AlmaLinux 10.3 Enforcing with the v1.243.0 test
+# package, 2026-12-30: 4 lines written to /var/log/roundcube/errors.log, 0 read; the inotify set of
+# tail held the directory and not the file. No AVC is logged (dontaudit).
+# Files of this type that LoginMon follows: /var/log/directadmin/{login,security}.log,
+# /var/log/plesk/panel.log, /var/log/plesk-roundcube/errors, /var/log/roundcube/errors.log,
+# /var/log/exim_mainlog, /var/log/pureftpd.log. Reading them was allowed already.
+# FTP logs (/var/log/proftpd, /var/log/vsftpd.log) have the type xferlog_t.
+# NOT granted: write/append/create/rename/setattr, ioctl, lock.
+gen_require(`
+	type var_log_t;
+')
+allow nftband_t var_log_t:file watch;
+
+optional_policy(`
+	gen_require(`
+		type xferlog_t;
+	')
+	allow nftband_t xferlog_t:dir { getattr search open read watch };
+	allow nftband_t xferlog_t:file { getattr open read watch };
+')
 
 ########################################
 # LoginMon: Exim mainlog (read-only)

@@ -43,6 +43,7 @@ package loginmon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -1864,6 +1865,7 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 		m.recordFileWatcherState(service, logPath, state)
 		m.recordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
+		log.Printf("[LOGINMON] %s: state=%s reason=watcher_respawn path=%s err=%v", service, state, logPath, err)
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
 			WithMessage(fmt.Sprintf("File watcher DOWN: %s (%s) — respawning in %s", service, logPath, backoff)))
 		select {
@@ -1888,12 +1890,15 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 		cmd = m.newWatcherCmd(ctx, logPath)
 	} else {
 		cmd = procenv.CommandContext(ctx, "tail", "-F", "-n", "0", logPath)
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C") // tailMessages reads its messages
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("pipe: %w", err)
 	}
 	defer stdout.Close()
+	msgs := &tailMessages{cmd: cmd}
+	cmd.Stderr = msgs
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start: %w", err)
@@ -1909,14 +1914,47 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 		WithMessage(fmt.Sprintf("File watcher %s: %s (%s)", verb, service, logPath)))
 
 	err = readLogLines(ctx, stdout, func(line []byte) { m.processLine(src, line) })
-	endWatcherChild(cmd)
+	endWatcherChild(cmd) // waits for stderr too: msgs is complete
 	if ctx.Err() != nil {
 		return nil
+	}
+	if msgs.blind != "" {
+		return fmt.Errorf("the log cannot be followed (%s); with SELinux check the label of the file", msgs.blind)
 	}
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
 	return fmt.Errorf("log stream ended (child exited)")
+}
+
+// tailMessages reads the stderr of a tail child (v1.243). When tail may not put a watch on the file
+// it says "cannot watch", keeps running and never delivers a line: the source was shown as OK and
+// read nothing. The child is ended, so the watcher is reported as down. When inotify has no free
+// watch, tail says something else and polls the file: that works and is left alone.
+type tailMessages struct {
+	cmd   *exec.Cmd
+	last  []byte // the end of an incomplete line
+	blind string
+}
+
+func (t *tailMessages) Write(p []byte) (int, error) {
+	t.last = append(t.last, p...)
+	for {
+		i := bytes.IndexByte(t.last, '\n')
+		if i < 0 {
+			break
+		}
+		line := t.last[:i]
+		t.last = t.last[i+1:]
+		if t.blind == "" && bytes.Contains(line, []byte("cannot watch")) {
+			t.blind = string(line)
+			_ = t.cmd.Process.Kill()
+		}
+	}
+	if len(t.last) > 4096 { // no message is that long
+		t.last = nil
+	}
+	return len(p), nil
 }
 
 // registerWatcherCmd / unregisterWatcherCmd keep m.fileWatcherCmds equal to the
