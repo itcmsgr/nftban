@@ -102,7 +102,11 @@ _nftban_fo_publish() {
   local dir="$1" tmp="$2" target="$3" og="$4" mode="$5"
   if ! chown -h -- "$og" "$tmp" 2>/dev/null; then rm -f -- "$tmp"; _nftban_fo_refuse "cannot set owner $og on the temp file"; return 1; fi
   if ! chmod -- "$mode" "$tmp" 2>/dev/null; then rm -f -- "$tmp"; _nftban_fo_refuse "cannot set mode $mode on the temp file"; return 1; fi
-  if command -v restorecon >/dev/null 2>&1; then restorecon -- "$tmp" 2>/dev/null || true; fi
+  # Without the nft lock descriptors where the library is loaded (lib/nft_writers.sh): SELinux logs a denial for each inherited one.
+  if command -v restorecon >/dev/null 2>&1; then
+    if declare -F nftban_exec_stdio_only >/dev/null; then nftban_exec_stdio_only restorecon -- "$tmp" 2>/dev/null || true
+    else restorecon -- "$tmp" 2>/dev/null || true; fi
+  fi
   if ! mv -fT -- "$tmp" "$target"; then rm -f -- "$tmp"; _nftban_fo_refuse "cannot move the temp file onto $target"; return 1; fi
   # Directory entry durability (best effort; coreutils sync fsyncs a named directory).
   sync -- "$dir" 2>/dev/null || true

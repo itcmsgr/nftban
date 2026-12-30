@@ -705,6 +705,11 @@ while IFS= read -r unit; do
     case "\$unit" in '#'*) continue ;; esac
     install -D -m 0644 "install/systemd/\$unit" "%{buildroot}/usr/lib/systemd/system/\$unit"
 done < %{_sourcedir}/nftban-systemd-install.list
+# v1.243: SUSE's nftables.service has Conflicts=firewalld.service. With this Wants= every start of
+# nftband would start it and so stop a running firewalld. nftables.service is enabled by itself.
+%if 0%{?suse_version}
+sed -i '/^Wants=nftables\.service$/d' %{buildroot}/usr/lib/systemd/system/nftband.service
+%endif
 
 # v1.107.1: ship boot-delay helper referenced by nftban-firewall-init.service ExecStart=
 # (matches source-install staging at internal/installer/payload/payload.go install/helpers entry)
@@ -960,6 +965,9 @@ if [ -f /etc/os-release ]; then
     case "\$ID" in
         rhel|rocky|almalinux|centos|fedora)
             echo "[✓] Supported OS family: RHEL/Rocky/AlmaLinux/CentOS/Fedora"
+            ;;
+        opensuse-leap|sles)
+            echo "[✓] Supported OS family: openSUSE Leap/SUSE Linux Enterprise Server"
             ;;
         *)
             echo "[!] Warning: Untested OS: \$ID (may work, but not officially supported)"

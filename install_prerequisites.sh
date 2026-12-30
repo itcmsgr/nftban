@@ -241,6 +241,9 @@ check_prerequisites() {
             ubuntu|debian|linuxmint)
                 ok "Supported OS family: Debian/Ubuntu"
                 ;;
+            opensuse-leap|sles)
+                ok "Supported OS family: openSUSE Leap/SUSE Linux Enterprise Server"
+                ;;
             *)
                 warn "Untested OS: $ID (may work, but not officially supported)"
                 ;;

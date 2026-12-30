@@ -1574,6 +1574,28 @@ nftban_daemon_start() {
     declare -F nft_ipc_is_daemon_running >/dev/null 2>&1 && nft_ipc_is_daemon_running
 }
 
+# nftban_nftables_held_by: prints the running unit that systemd would stop if nftables.service
+# started; rc 1 = none. SUSE's nftables.service has Conflicts=firewalld.service. NFTBan never stops
+# another firewall, also not through systemd.
+nftban_nftables_held_by() {
+    local u
+    for u in $(systemctl show -p Conflicts --value nftables.service 2>/dev/null); do
+        [[ "$u" == *.service ]] || continue
+        if systemctl is-active --quiet "$u" 2>/dev/null; then echo "$u"; return 0; fi
+    done
+    return 1
+}
+
+# Start nftables.service, unless that would stop another firewall.
+nftban_nftables_start() {
+    local held
+    if held=$(nftban_nftables_held_by); then
+        echo "ERROR: nftables.service was not started: systemd would stop $held, which NFTBan never changes. See: nftban health conflicts" >&2
+        return 1
+    fi
+    systemctl start nftables.service
+}
+
 # Start a specific service if enabled
 # Usage: nftban_service_start "suricata"
 nftban_service_start() {
@@ -1592,7 +1614,7 @@ nftban_service_start() {
 
     case "$service" in
         nftables)
-            systemctl start nftables.service
+            nftban_nftables_start
             ;;
         suricata)
             systemctl start suricata.service
@@ -1754,6 +1776,8 @@ export -f nftban_service_clear_failed
 export -f nftban_daemon_restart
 export -f nftban_daemon_start
 export -f nftban_service_start
+export -f nftban_nftables_start
+export -f nftban_nftables_held_by
 export -f nftban_services_status
 
 # =============================================================================

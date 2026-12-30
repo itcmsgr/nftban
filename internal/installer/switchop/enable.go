@@ -29,12 +29,33 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/render"
 )
 
+// NftablesHeldBy returns the running unit that systemd would stop if nftables.service started
+// ("" = none). SUSE's nftables.service has Conflicts=firewalld.service; the Enterprise Linux and
+// Debian units name no firewall. NFTBan never stops another firewall, also not through systemd.
+func NftablesHeldBy(exec executor.Executor) string {
+	r := exec.Run("systemctl", "show", "-p", "Conflicts", "--value", "nftables.service")
+	if r.ExitCode != 0 {
+		return ""
+	}
+	for _, u := range strings.Fields(r.Stdout) {
+		if strings.HasSuffix(u, ".service") && exec.ServiceActive(u) {
+			return u
+		}
+	}
+	return ""
+}
+
 // EnableNftables enables and starts the nftables service, then verifies.
 // Runs cleanXtCompat() first to remove stale xt target rules that would
 // prevent nftables from starting (common on CSF/cPanel servers).
 func EnableNftables(exec executor.Executor, distro *detect.DistroInfo, log *logging.Logger) error {
 	if distro != nil {
 		cleanXtCompat(exec, distro, log)
+	}
+
+	if held := NftablesHeldBy(exec); held != "" {
+		log.Warn("nftables.service is neither enabled nor started: systemd would stop %s, which NFTBan never changes", held)
+		return nil
 	}
 
 	if err := exec.ServiceEnable("nftables"); err != nil {

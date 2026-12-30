@@ -185,7 +185,10 @@ nftban_services_fix() {
 
         if [[ "$status" != "RUNNING" ]]; then
             echo "Starting nftables service..."
-            if systemctl start nftables.service 2>/dev/null; then
+            # v1.243: on SUSE a start would stop firewalld; the function refuses then and says why.
+            # shellcheck source=/dev/null
+            declare -F nftban_nftables_start >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh"
+            if nftban_nftables_start; then
                 echo "  ✅ nftables started successfully"
                 fixed=$((fixed + 1))
             else

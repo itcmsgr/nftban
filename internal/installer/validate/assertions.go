@@ -31,6 +31,7 @@ import (
 	"github.com/itcmsgr/nftban/internal/installer/panelfw"
 	"github.com/itcmsgr/nftban/internal/installer/payload"
 	"github.com/itcmsgr/nftban/internal/installer/services"
+	"github.com/itcmsgr/nftban/internal/installer/switchop"
 	lr "github.com/itcmsgr/nftban/internal/logretention"
 )
 
@@ -264,6 +265,9 @@ func assertNftablesActive(exec executor.Executor, log *logging.Logger) Assertion
 	r := AssertionResult{Name: "nftables_active", Passed: active}
 	if !active {
 		r.Detail = "nftables.service not active"
+		if held := switchop.NftablesHeldBy(exec); held != "" {
+			r.Detail += ": starting it would stop " + held + ", which NFTBan never changes"
+		}
 		log.Warn("ASSERT nftables_active: FAIL")
 	} else {
 		log.Debug("ASSERT nftables_active: PASS")
