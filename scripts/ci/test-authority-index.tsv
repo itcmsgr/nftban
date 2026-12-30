@@ -182,6 +182,7 @@ community_trial_v3_test	cli/lib/nftban/tests/community_trial_v3_test.sh	comms	te
 conf_local_group_botscan_v1239_1_test	cli/lib/nftban/tests/conf_local_group_botscan_v1239_1_test.sh	botscan	test	botscan-action-mode	ROOT_LAB	lab-manual	false	true	false	false	false	false			
 conffile_mutation_guard_test	cli/lib/nftban/tests/conffile_mutation_guard_test.sh	packaging	test	release-safety-conffile	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 config_authority_guard_controls_test	cli/lib/nftban/tests/config_authority_guard_controls_test.sh	core	test	config-authority-guards	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+config_doctor_keeps_settings_v12421_test	cli/lib/nftban/tests/config_doctor_keeps_settings_v12421_test.sh	core	test	config-doctor	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 config_final_overlay_precedence_test	cli/lib/nftban/tests/config_final_overlay_precedence_test.sh	core	test	config-precedence	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 config_kv_mutation_truth_test	cli/lib/nftban/tests/config_kv_mutation_truth_test.sh	core	test	config-mutation-safety	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 config_local_impl2_test	cli/lib/nftban/tests/config_local_impl2_test.sh	core	test	config-local	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

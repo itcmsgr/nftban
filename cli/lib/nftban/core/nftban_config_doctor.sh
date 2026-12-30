@@ -580,12 +580,12 @@ _doctor_override_analysis() {
                 # Dead: key not in base config
                 _DOCTOR_OVR_DEAD+=("$(printf '%s' "$local_val" | jq -Rsc --arg k "$key" --arg f "$local_file" \
                     '. as $v | {key: $k, file: $f, value: $v, source: "config.local"}')")
-                _doctor_finding "$_SEV_WARN" "override_dead" "Dead override: $key (not in schema)" "config.local"
+                _doctor_finding "$_SEV_WARN" "override_dead" "Local setting not in the shipped file: $key" "config.local"
             elif [[ "$class" == "stale" ]]; then
                 # Stale: override = default (redundant)
                 _DOCTOR_OVR_STALE+=("$(printf '%s' "$local_val" | jq -Rsc --arg k "$key" --arg f "$local_file" \
                     '. as $v | {key: $k, file: $f, value: $v, source: "config.local"}')")
-                _doctor_finding "$_SEV_INFO" "override_stale" "Stale override: $key=$local_val (same as default)" "config.local"
+                _doctor_finding "$_SEV_INFO" "override_stale" "Local setting same as the default: $key=$local_val" "config.local"
             else
                 # Active override
                 _DOCTOR_OVR_ACTIVE+=("$(printf '%s\n%s' "$default_val" "$local_val" | jq -Rsc --arg k "$key" \
@@ -1193,7 +1193,7 @@ _doctor_render_human() {
             local dk dv
             dk=$(echo "$d" | jq -r '.key')
             dv=$(echo "$d" | jq -r '.value')
-            echo "  ⚠ DEAD: $dk=$dv (not in schema)"
+            echo "  ⚠ DEAD: $dk=$dv (not in the shipped file; it can be valid: nftban config local doctor)"
         done
         for s in "${_DOCTOR_OVR_STALE[@]}"; do
             local sk sv
@@ -1385,50 +1385,24 @@ _doctor_auto_fix() {
         return 0
     fi
 
-    local fixed=0
+    local fixed=0 kept=0
 
-    # Fix 1: Remove dead overrides (keys in .conf.local not in schema)
-    local dead_keys
-    dead_keys=$(printf '%s\n' "${_DOCTOR_FINDINGS[@]}" | jq -r 'select(.type == "override_dead") | .message' 2>/dev/null || true)
-    if [[ -n "$dead_keys" ]]; then
-        while IFS= read -r msg; do
-            local key
-            key=$(echo "$msg" | grep -oP 'Dead override: \K[^ ]+' || true)
-            if [[ -n "$key" ]]; then
-                # Remove dead key from all .conf.local files
-                local conf_local
-                while IFS= read -r conf_local; do
-                    if grep -q "^${key}=" "$conf_local" 2>/dev/null; then
-                        sed -i "/^${key}=/d" "$conf_local"
-                        echo "  FIXED: removed dead override $key from $conf_local"
-                        ((fixed++)) || true
-                    fi
-                done < <(find "${NFTBAN_CONFIG_DIR:-/etc/nftban}" -name '*.conf.local' -type f 2>/dev/null)
-            fi
-        done <<< "$dead_keys"
-    fi
+    # v1.242.1: --fix never changes a setting of the administrator. A local setting that the shipped file
+    # does not name can be valid and in use, and one that equals the default is still a decision.
+    local entry key conf_local line why
+    for entry in "${_DOCTOR_OVR_DEAD[@]/#/dead:}" "${_DOCTOR_OVR_STALE[@]/#/stale:}"; do
+        why="not in the shipped file"
+        [[ "$entry" == dead:* ]] || why="same as the default"
+        key="$(jq -r '.key // empty' <<< "${entry#*:}" 2>/dev/null)" || key=""
+        conf_local="$(jq -r '.file // empty' <<< "${entry#*:}" 2>/dev/null)" || conf_local=""
+        [[ -n "$key" && -n "$conf_local" ]] || continue
+        line="$(grep -nE "^[[:space:]]*(export[[:space:]]+)?${key}=" "$conf_local" 2>/dev/null | tail -n 1 | cut -d: -f1)" || line=""
+        echo "  KEPT: $key in $conf_local${line:+:$line} ($why)"
+        ((kept++)) || true
+    done
+    [[ $kept -eq 0 ]] || echo "  $kept local setting(s) kept: --fix changes no setting. To check them: nftban config local doctor"
 
-    # Fix 2: Remove stale overrides (values same as defaults)
-    local stale_keys
-    stale_keys=$(printf '%s\n' "${_DOCTOR_FINDINGS[@]}" | jq -r 'select(.type == "override_stale") | .message' 2>/dev/null || true)
-    if [[ -n "$stale_keys" ]]; then
-        while IFS= read -r msg; do
-            local key
-            key=$(echo "$msg" | grep -oP 'Stale override: \K[^=]+' || true)
-            if [[ -n "$key" ]]; then
-                local conf_local
-                while IFS= read -r conf_local; do
-                    if grep -q "^${key}=" "$conf_local" 2>/dev/null; then
-                        sed -i "/^${key}=/d" "$conf_local"
-                        echo "  FIXED: removed stale override $key from $conf_local"
-                        ((fixed++)) || true
-                    fi
-                done < <(find "${NFTBAN_CONFIG_DIR:-/etc/nftban}" -name '*.conf.local' -type f 2>/dev/null)
-            fi
-        done <<< "$stale_keys"
-    fi
-
-    # Fix 3: Rebuild needed (module_missing, rate_limit_mismatch, drift_module_unapplied)
+    # Rebuild needed (module_missing, rate_limit_mismatch, drift_module_unapplied)
     local needs_rebuild=false
     if printf '%s\n' "${_DOCTOR_FINDINGS[@]}" | jq -e 'select(.type == "module_missing" or .type == "module_l4_rate_limit_mismatch" or .type == "drift_module_unapplied")' >/dev/null 2>&1; then
         needs_rebuild=true
@@ -1493,7 +1467,7 @@ nftban_cmd_config_doctor() {
                 echo "  --json              JSON output (machine-readable)"
                 echo "  --brief             Single summary line"
                 echo "  --fix               Auto-fix fixable issues (requires elevated privileges):"
-                echo "                      removes dead/stale .conf.local overrides and, on kernel/config"
+                echo "                      changes no setting; names the local settings to check; on kernel/config"
                 echo "                      drift, runs 'nftban firewall rebuild'. Without --fix the doctor"
                 echo "                      is read-only."
                 echo "  --module <name>     Audit single module only"
