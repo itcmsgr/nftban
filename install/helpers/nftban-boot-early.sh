@@ -9,7 +9,7 @@
 # meta:version="1.241.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-10-06"
-# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service, the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var. v1.241 crash consistency: E1 is loaded only when its generation line equals the projection's (a crash between the two publications leaves a stale E1 that may admit an obsolete SSH port: not loaded, UNPROTECTED, marker); projection absent = E1 loads."
+# meta:description="Runs in early boot, BEFORE the distro nftables.service loads the NFTBan boot projection (and once after it, as a declared backstop). Modes: bypass (kernel parameter nftban=disabled: make the projection inert for THIS boot only: bind mount, else rename-swap, else create), bypass-guard (after nftables.service: if NFTBan tables were loaded despite the bypass, delete ip/ip6 nftban only and record it as a DIVERGENCE), normal (no parameter: undo a previous bypass rename-swap; when the stored master switch is off, make sure the projection is inert, so a disabled NFTBan never loads at boot), content (after nftables.service: v1.241 asks nftban-validate --infrastructure; READY loads the durable set contents; MISSING (projection not loaded, absent/hookless) loads the emergency ruleset nftban-emergency.nft together with the whitelist in one nft transaction, verifies EMERGENCY and writes the BOOT_LOAD_FAILED recovery marker once per boot; E1 or its whitelist not loadable = nothing loaded, UNPROTECTED; UNINSPECTABLE loads nothing). Never touches nftables.service (except: content starts it on SUSE, where NFTBan does not enable it), the distro config, foreign tables or NFTBAN_ENABLED. Per-boot state goes to /run (tmpfs): /var may not be mounted yet, and nothing here may order nftables.service after /var. v1.241 crash consistency: E1 is loaded only when its generation line equals the projection's (a crash between the two publications leaves a stale E1 that may admit an obsolete SSH port: not loaded, UNPROTECTED, marker); projection absent = E1 loads."
 # meta:inventory.files="/etc/nftban/generated/nftban-boot.nft,/usr/lib/nftban/data/nftban-boot-inert.nft,/run/nftban-writers/boot-bypass.state,/run/nftban-writers/boot-content.state"
 # meta:inventory.binaries="mount,nft,install,mv,restorecon"
 # meta:inventory.privileges="root (early boot, systemd)"
@@ -338,6 +338,27 @@ content_emergency() {  # <why the projection is not in force> <validator>
     return 0
 }
 
+# start_nftables_unit: SUSE only (nftables.service names firewalld.service in Conflicts=; the
+# Enterprise Linux and Debian units name no service, so nothing happens there). An enabled
+# nftables.service would keep firewalld from starting at boot, also after NFTBan is removed, so NFTBan
+# does not enable it on SUSE and starts it here, while NFTBan is on. Never beside another firewall that
+# runs or starts at this boot: systemd would stop it.
+start_nftables_unit() {
+    local u list st
+    list="$(systemctl show -p Conflicts --value nftables.service 2>/dev/null)" || return 0
+    [[ "$list" == *.service* ]] || return 0
+    ! systemctl is-active --quiet nftables.service 2>/dev/null || return 0
+    [[ "$(systemctl is-enabled nftables.service 2>/dev/null)" != masked* ]] || return 0
+    for u in $list; do
+        [[ "$u" == *.service ]] || continue
+        st="$(systemctl is-enabled "$u" 2>/dev/null)"
+        if [[ "$st" == enabled* ]] || systemctl is-active --quiet "$u" 2>/dev/null; then
+            log "nftables.service not started: systemd would stop $u, which NFTBan never changes"; return 0
+        fi
+    done
+    systemctl start nftables.service || log "WARNING: nftables.service did not start (see: systemctl status nftables.service)"
+}
+
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
     local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0 unread
@@ -355,6 +376,7 @@ mode_content() {
     if [[ -e "$PROJ" ]] && grep -qxF -- "$MARKER" "$PROJ" 2>/dev/null; then
         record content-skipped "boot projection is inert; nothing loaded"; return 0
     fi
+    start_nftables_unit
     [[ -x "$validate" ]] || { record content-failed "validator ($validate) not available: NFTBan ruleset state unknown; nothing loaded, emergency ruleset NOT loaded"; return 0; }
     infra="$("$validate" --infrastructure 2>&1)"; irc=$?
     infra="${infra//$'\t'/: }"

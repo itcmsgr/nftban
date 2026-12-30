@@ -354,7 +354,7 @@ nftban_lifecycle_render() {
     echo "  Protection lifecycle"
     printf "  %-20s %s\n" "Stored choice......." "$LF_STORED"
     printf "  %-20s %s\n" "Applied now........." "tables ${LF_TABLES} · daemon ${LF_DAEMON} · timers active ${LF_TIMERS}"
-    [[ "$LF_LOADER" == nftband.service ]] && by=" (started by nftband.service)"
+    case "$LF_LOADER" in nftband.service|nftban-boot-content.service) by=" (started by $LF_LOADER)" ;; esac
     printf "  %-20s %s\n" "On reboot..........." "nftables.service ${LF_NFTSVC}${by} · include ${LF_INCLUDE} · projection ${LF_PROJECTION}"
     printf "  %-20s %s\n" "Recovery............" "$LF_RECOVERY"
     printf "  %-20s %s\n" "Emergency bypass...." "$LF_BYPASS"

@@ -43,11 +43,11 @@ func TestEnableNftables_NeverStopsAnotherFirewall(t *testing.T) {
 	const key = "systemctl:show:-p:Conflicts:--value:nftables.service"
 	for _, c := range []struct {
 		name, conflicts string
-		firewalld, want bool
+		firewalld, want, enable bool
 	}{
-		{"SUSE, firewalld runs", "shutdown.target firewalld.service", true, false},
-		{"SUSE, firewalld stopped", "shutdown.target firewalld.service", false, true},
-		{"Debian and EL, firewalld runs", "shutdown.target", true, true},
+		{"SUSE, firewalld runs", "shutdown.target firewalld.service", true, false, false},
+		{"SUSE, firewalld stopped", "shutdown.target firewalld.service", false, true, false},
+		{"Debian and EL, firewalld runs", "shutdown.target", true, true, true},
 	} {
 		mock := executor.NewMockExecutor()
 		mock.RunResults[key] = executor.Result{Stdout: c.conflicts + "\n"}
@@ -55,8 +55,8 @@ func TestEnableNftables_NeverStopsAnotherFirewall(t *testing.T) {
 		if err := EnableNftables(mock, nil, newTestLogger()); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if mock.Services["nftables"] != c.want || mock.ServicesEnabled["nftables"] != c.want {
-			t.Errorf("%s: started=%v enabled=%v, want %v", c.name, mock.Services["nftables"], mock.ServicesEnabled["nftables"], c.want)
+		if mock.Services["nftables"] != c.want || mock.ServicesEnabled["nftables"] != c.enable {
+			t.Errorf("%s: started=%v enabled=%v, want %v %v", c.name, mock.Services["nftables"], mock.ServicesEnabled["nftables"], c.want, c.enable)
 		}
 	}
 }

@@ -622,6 +622,7 @@ _nftban_enable_refuse_foreign_rules() {
 # NFTBan rules, at boot. Prints one of
 #   nftables.service  enabled itself (skipped with the argument "disabled": the answer after a disable)
 #   nftband.service   nftables.service is not enabled, but the enabled nftband.service wants it
+#   nftban-boot-content.service  SUSE: this NFTBan unit starts it, when no other firewall is enabled
 #   none              masked, or no enabled unit starts it
 #   unknown           systemd did not answer
 # Whether the rules file is there and included is a separate fact (lib/lifecycle_facts.sh).
@@ -634,6 +635,16 @@ nftban_rules_boot_loader() {
         masked*|not-found) echo none; return 0 ;;
         enabled)     [[ "${1:-}" == disabled ]] || { echo nftables.service; return 0; } ;;
     esac
+    # SUSE (nftables.service has Conflicts=firewalld.service): helpers/nftban-boot-early.sh content.
+    local -a others=()
+    mapfile -t others < <(nftban_nftables_conflict_units)
+    if [[ ${#others[@]} -gt 0 && "$(systemctl is-enabled nftban-boot-content.service 2>/dev/null)" == enabled ]]; then
+        local u
+        for u in "${others[@]}"; do
+            [[ "$(systemctl is-enabled "$u" 2>/dev/null)" != enabled ]] || { echo none; return 0; }
+        done
+        echo nftban-boot-content.service; return 0
+    fi
     den=$(systemctl is-enabled nftband.service 2>/dev/null) || true
     [[ -n "$den" ]] || { echo unknown; return 0; }
     [[ "$den" == enabled ]] || { echo none; return 0; }
@@ -1058,6 +1069,12 @@ nftban_enable_all() {
     # v1.235 row 486 (D4): nftables.service and suricata.service belong to other
     # managers. enable never enables, starts or unmasks them; it reports what that means.
     local svc_daemon="${NFTBAN_SERVICE_DAEMON:-nftband.service}"
+    # SUSE: nftables.service names firewalld in Conflicts=, so nftband.service does not want it there
+    # and it is never enabled (an enabled one keeps firewalld from starting at boot, also after NFTBan
+    # is removed). It is started here, and at boot by nftban-boot-content.service.
+    if [[ -n "$(nftban_nftables_conflict_units)" ]] && ! systemctl is-active --quiet nftables.service 2>/dev/null; then
+        nftban_nftables_start || true
+    fi
     # Daemon + socket: core units, restored per the unit record (D5).
     _nftban_restore_unit "nftband.socket" core
     _nftban_restore_unit "$svc_daemon" core
@@ -1067,6 +1084,8 @@ nftban_enable_all() {
             echo "  ✅ nftables.service enabled: it loads the NFTBan boot projection at boot" ;;
         nftband.service)
             echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftband.service starts it" ;;
+        nftban-boot-content.service)
+            echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftban-boot-content.service starts it" ;;
         none)
             echo "  ⚠️  nftables.service is not started at boot: NFTBan rules will NOT load at boot."
             echo "     NFTBan does not change another manager's service. To load NFTBan at boot:"
@@ -1574,16 +1593,21 @@ nftban_daemon_start() {
     declare -F nft_ipc_is_daemon_running >/dev/null 2>&1 && nft_ipc_is_daemon_running
 }
 
-# nftban_nftables_held_by: prints the running unit that systemd would stop if nftables.service
-# started; rc 1 = none. SUSE's nftables.service has Conflicts=firewalld.service. NFTBan never stops
-# another firewall, also not through systemd.
-nftban_nftables_held_by() {
+# nftban_nftables_conflict_units: the services nftables.service names in Conflicts=, one per line.
+# SUSE: firewalld.service. Enterprise Linux and Debian: none.
+nftban_nftables_conflict_units() {
     local u
     local -a units=()
     # The CLI runs with an IFS without the space, so the list is split here explicitly.
     IFS=' ' read -ra units <<< "$(systemctl show -p Conflicts --value nftables.service 2>/dev/null)" || true
-    for u in "${units[@]}"; do
-        [[ "$u" == *.service ]] || continue
+    for u in "${units[@]}"; do [[ "$u" != *.service ]] || echo "$u"; done
+}
+
+# nftban_nftables_held_by: prints the running unit that systemd would stop if nftables.service
+# started; rc 1 = none. NFTBan never stops another firewall, also not through systemd.
+nftban_nftables_held_by() {
+    local u
+    for u in $(nftban_nftables_conflict_units); do
         if systemctl is-active --quiet "$u" 2>/dev/null; then echo "$u"; return 0; fi
     done
     return 1
@@ -1781,6 +1805,7 @@ export -f nftban_daemon_start
 export -f nftban_service_start
 export -f nftban_nftables_start
 export -f nftban_nftables_held_by
+export -f nftban_nftables_conflict_units
 export -f nftban_services_status
 
 # =============================================================================

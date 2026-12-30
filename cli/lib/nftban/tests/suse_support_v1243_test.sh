@@ -77,7 +77,7 @@ os almalinux "rhel centos fedora" 10.1
 is "EL10: dnf as before" "$(run 0)" "dnf install -y nftban-el10-x86_64.rpm"
 is "EL10: reinstall as before" "$(run 1)" "dnf reinstall -y nftban-el10-x86_64.rpm"
 # SUSE's nftables.service has Conflicts=firewalld.service: its start would stop a running firewalld.
-printf '#!/bin/bash\necho "$*" >> "%s/sc"\ncase "$1" in show) cat "%s/conflicts" ;; is-active) [[ -e "%s/firewalld" ]] ;; esac\n' "$W" "$W" "$W" > "$W/bin/systemctl"; chmod +x "$W/bin/systemctl"
+printf '#!/bin/bash\necho "$*" >> "%s/sc"\ncase "$*" in show*) cat "%s/conflicts" ;; is-active*firewalld*) [[ -e "%s/firewalld" ]] ;; is-active*) exit 3 ;; is-enabled*firewalld*) cat "%s/fwd_enabled" ;; is-enabled*nftables*) echo disabled ;; is-enabled*) echo enabled ;; esac\n' "$W" "$W" "$W" "$W" > "$W/bin/systemctl"; chmod +x "$W/bin/systemctl"
 start() { : > "$W/sc"; ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; # the IFS of the CLI
      source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_nftables_start ) >/dev/null 2>&1; echo "$? $(grep -c '^start nftables.service' "$W/sc")"; }
 echo "shutdown.target firewalld.service" > "$W/conflicts"; : > "$W/firewalld"
@@ -89,5 +89,15 @@ is "nftban nftables reload converges without the unit" "$(cn _nftban_nftables_cm
 rm "$W/firewalld"; is "nftban nftables start, firewalld stopped" "$(cn _nftban_nftables_cmd_start)" "0 1"
 is "SUSE, firewalld stopped: it is started" "$(start)" "0 1"
 echo "shutdown.target" > "$W/conflicts"; : > "$W/firewalld"; is "EL and Debian: as before" "$(start)" "0 1"
+# At boot nftban-boot-content.service starts nftables.service on SUSE, only while NFTBan is on and no
+# other firewall is enabled (an enabled nftables.service keeps firewalld from starting at boot).
+boot() { : > "$W/sc"; echo "NFTBAN_ENABLED=\"$1\"" > "$W/services.conf"; ( PATH="$W/bin:$PATH"; printf '#!/bin/bash\n' > "$W/bin/nft"; chmod +x "$W/bin/nft"
+    NFTBAN_SERVICES_CONF="$W/services.conf" NFTBAN_BOOT_STATE_DIR="$W/st" NFTBAN_BOOT_PROJECTION="$W/none" NFTBAN_VALIDATE="$W/none" bash "$ROOT/install/helpers/nftban-boot-early.sh" content ) >/dev/null 2>&1; grep -c '^start nftables.service' "$W/sc"; }
+loader() { ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_rules_boot_loader ) 2>/dev/null; }
+rm -f "$W/firewalld"; echo "shutdown.target firewalld.service" > "$W/conflicts"; echo disabled > "$W/fwd_enabled"
+is "SUSE boot, NFTBan on" "$(boot true)" 1; is "SUSE boot: who loads the rules" "$(loader)" nftban-boot-content.service
+is "SUSE boot, NFTBan off: firewalld is left free" "$(boot false)" 0
+echo enabled > "$W/fwd_enabled"; is "SUSE boot, firewalld enabled" "$(boot true)" 0; is "SUSE boot, firewalld enabled: loader" "$(loader)" none
+echo "shutdown.target" > "$W/conflicts"; is "EL and Debian boot: the unit is not touched" "$(boot true)" 0
 echo "RESULT: $P passed, $F failed"
-[[ $F -eq 0 && $P -ge 25 ]]
+[[ $F -eq 0 && $P -ge 31 ]]

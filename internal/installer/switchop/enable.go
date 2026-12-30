@@ -20,6 +20,7 @@ package switchop
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,16 +34,21 @@ import (
 // ("" = none). SUSE's nftables.service has Conflicts=firewalld.service; the Enterprise Linux and
 // Debian units name no firewall. NFTBan never stops another firewall, also not through systemd.
 func NftablesHeldBy(exec executor.Executor) string {
-	r := exec.Run("systemctl", "show", "-p", "Conflicts", "--value", "nftables.service")
-	if r.ExitCode != 0 {
-		return ""
-	}
-	for _, u := range strings.Fields(r.Stdout) {
-		if strings.HasSuffix(u, ".service") && exec.ServiceActive(u) {
+	for _, u := range nftablesConflictUnits(exec) {
+		if exec.ServiceActive(u) {
 			return u
 		}
 	}
 	return ""
+}
+
+// nftablesConflictUnits lists the services nftables.service names in Conflicts=.
+func nftablesConflictUnits(exec executor.Executor) []string {
+	r := exec.Run("systemctl", "show", "-p", "Conflicts", "--value", "nftables.service")
+	if r.ExitCode != 0 {
+		return nil
+	}
+	return slices.DeleteFunc(strings.Fields(r.Stdout), func(u string) bool { return !strings.HasSuffix(u, ".service") })
 }
 
 // EnableNftables enables and starts the nftables service, then verifies.
@@ -58,7 +64,12 @@ func EnableNftables(exec executor.Executor, distro *detect.DistroInfo, log *logg
 		return nil
 	}
 
-	if err := exec.ServiceEnable("nftables"); err != nil {
+	// An enabled nftables.service with Conflicts=firewalld.service (SUSE) keeps firewalld from starting
+	// at boot, also after NFTBan is disabled or removed. There nftban-boot-content.service starts it.
+	enabled := "enabled and "
+	if len(nftablesConflictUnits(exec)) > 0 {
+		enabled = "started at boot by nftban-boot-content.service, "
+	} else if err := exec.ServiceEnable("nftables"); err != nil {
 		log.Warn("enable nftables: %v", err)
 	}
 	if err := exec.ServiceStart("nftables"); err != nil {
@@ -67,7 +78,7 @@ func EnableNftables(exec executor.Executor, distro *detect.DistroInfo, log *logg
 	if !exec.ServiceActive("nftables") {
 		return fmt.Errorf("nftables service not active after start")
 	}
-	log.Info("nftables service enabled and active")
+	log.Info("nftables service %sactive", enabled)
 	return nil
 }
 
