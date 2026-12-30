@@ -271,14 +271,14 @@ validate_family() {
     family=$(get_value "$file" "distro" "family")
 
     case "$family" in
-        rhel|debian)
+        rhel|debian|suse)
             echo -e "${GREEN}    ✓ Valid family: $family${NC}"
             # v1.19.20 FIX
             ((PASSED++)) || true
             return 0
             ;;
         *)
-            echo -e "${RED}    ✗ Invalid family: $family (expected: rhel or debian)${NC}"
+            echo -e "${RED}    ✗ Invalid family: $family (expected: rhel, debian or suse)${NC}"
             # v1.19.20 FIX
             ((ERRORS++)) || true
             return 1
@@ -293,7 +293,7 @@ validate_pkgmgr() {
     type=$(get_value "$file" "package_manager" "type")
 
     case "$type" in
-        dnf|yum|apt-get)
+        dnf|yum|apt-get|zypper)
             echo -e "${GREEN}    ✓ Valid package manager: $type${NC}"
             # v1.19.20 FIX
             ((PASSED++)) || true

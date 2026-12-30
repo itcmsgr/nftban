@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# =============================================================================
+# NFTBan v1.243 - openSUSE Leap 16 and SLES 16: profile, package name, zypper
+# =============================================================================
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 Antonios Voulvoulis <contact@nftban.com>
+# meta:name="suse_support_v1243_test"
+# meta:type="test"
+# meta:owner="Antonios Voulvoulis <contact@nftban.com>"
+# meta:created_date="2026-12-31"
+# meta:description="Both SUSE systems get their own profile and the suse16 package; an EL package is refused there and a SUSE package on EL; the update installs with zypper, never dnf"
+# meta:inventory.files="cli/lib/nftban/cli/cmd_update_detection.sh,cli/lib/nftban/cli/cmd_update_methods.sh,cli/lib/nftban/lib/nftban_distro_config.sh,etc/nftban/distros/opensuse-leap-16.conf,etc/nftban/distros/sles-16.conf"
+# meta:inventory.binaries="bash,grep,mktemp"
+# meta:inventory.env_vars="NFTBAN_DISTRO_AUTO_INIT,NFTBAN_DISTRO_CONF_DIR"
+# meta:inventory.config_files="etc/nftban/distros/*.conf"
+# meta:inventory.systemd_units=""
+# meta:inventory.network=""
+# meta:inventory.privileges="none"
+# =============================================================================
+# The functions read /etc/os-release; each is declared again from its own text with only that path replaced.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+W="$(mktemp -d)" || exit 2; trap 'rm -rf "$W"' EXIT
+P=0; F=0
+is() { if [[ "$2" == "$3" ]]; then echo "  [PASS] $1"; P=$((P+1)); else echo "  [FAIL] $1: got '$2', want '$3'"; F=$((F+1)); fi; }
+
+_update_log() { echo "$1 ${*:2}"; }
+nftban_mktemp_dir() { mktemp -d "$W/dl.XXXX"; }
+export NFTBAN_DISTRO_AUTO_INIT=false NFTBAN_DISTRO_CONF_DIR="$ROOT/etc/nftban/distros"
+# shellcheck disable=SC1091
+source "$ROOT/cli/lib/nftban/lib/nftban_distro_config.sh"
+# shellcheck disable=SC1091
+source "$ROOT/cli/lib/nftban/cli/cmd_update_detection.sh"
+# shellcheck disable=SC1091
+source "$ROOT/cli/lib/nftban/cli/cmd_update_methods.sh"
+set +e # the sourced files switch it on; this test reads return codes
+for fn in nftban_distro_detect _detect_distro; do
+    old="$(declare -f "$fn")"; new="${old//\/etc\/os-release/$W/os}"
+    [[ "$new" != "$old" ]] || { echo "PRECONDITION: $fn does not read /etc/os-release"; exit 2; }
+    eval "$new"
+done
+os() { printf 'ID="%s"\nID_LIKE="%s"\nVERSION_ID="%s"\n' "$@" > "$W/os"; }
+
+for s in "opensuse-leap:suse opensuse:16.1" "sles:suse:16.1"; do
+    IFS=: read -r id like ver <<<"$s"; os "$id" "$like" "$ver"
+    is "$id: profile" "$(basename "$(nftban_distro_find_config "$(nftban_distro_detect)")")" "$id-16.conf"
+    is "$id: package" "$(_get_distro_package_name)" "nftban-suse16-x86_64.rpm"
+    nftban_distro_parse_config "$NFTBAN_DISTRO_CONF_DIR/$id-16.conf"
+    is "$id: package manager" "$(nftban_distro_get_pkgmgr_cmd type)" "zypper"
+    is "$id: file of nftables.service" "$(nftban_distro_get_path nftables_conf)" "/etc/nftables/rules/main.nft"
+done
+_nftban_package_published nftban-suse16-x86_64.rpm; is "the package is one that a release publishes" "$?" 0
+
+_detect_system_pkg_manager() { echo rpm; }
+: > "$W/nftban-el10-x86_64.rpm"; : > "$W/nftban-suse16-x86_64.rpm"; : > "$W/nftban-suse15-x86_64.rpm"
+_validate_package_for_system "$W/nftban-el10-x86_64.rpm" >/dev/null; is "SLES refuses the EL10 package" "$?" 1
+_validate_package_for_system "$W/nftban-suse16-x86_64.rpm" >/dev/null; is "SLES accepts the suse16 package" "$?" 0
+os almalinux "rhel centos fedora" 10.1
+_validate_package_for_system "$W/nftban-suse16-x86_64.rpm" >/dev/null; is "EL10 refuses the suse16 package" "$?" 1
+_validate_package_for_system "$W/nftban-el10-x86_64.rpm" >/dev/null; is "EL10 accepts its own package" "$?" 0
+is "EL10: package" "$(_get_distro_package_name)" "nftban-el10-x86_64.rpm"
+
+# The package step of an update, with recording stand-ins for the package managers.
+mkdir "$W/bin"
+for c in zypper dnf rpm; do printf '#!/bin/bash\necho "%s $*" >> "%s/calls"\n' "$c" "$W" > "$W/bin/$c"; chmod +x "$W/bin/$c"; done
+_get_package_url() { echo "https://example.invalid/p.rpm"; }
+_download_package() { : > "$2"; }
+_remove_immutable_flags() { return 0; }
+_update_same_version_installed() { return 0; }
+_update_probe_inode() { echo 1; }
+_update_reinstall_happened() { return 0; }
+run() { : > "$W/calls"; ( PATH="$W/bin:$PATH"; _NFTBAN_UPDATE_FORCE="$1"; _update_via_rpm 1.243.0 ) >/dev/null 2>&1; echo "$?" > "$W/rc"; grep -v '^rpm -qp' "$W/calls" | sed "s#$W/dl[^/]*/##"; }
+os sles suse 16.1
+is "SLES: update with zypper" "$(run 0)" "zypper --non-interactive install --allow-unsigned-rpm --oldpackage nftban-suse16-x86_64.rpm"
+is "SLES: repair of the same version" "$(run 1)" "zypper --non-interactive install --allow-unsigned-rpm --oldpackage --force nftban-suse16-x86_64.rpm"
+os almalinux "rhel centos fedora" 10.1
+is "EL10: dnf as before" "$(run 0)" "dnf install -y nftban-el10-x86_64.rpm"
+is "EL10: reinstall as before" "$(run 1)" "dnf reinstall -y nftban-el10-x86_64.rpm"
+echo "RESULT: $P passed, $F failed"
+[[ $F -eq 0 && $P -ge 18 ]]
