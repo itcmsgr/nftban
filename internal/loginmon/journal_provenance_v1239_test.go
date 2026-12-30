@@ -62,7 +62,7 @@ func TestJournalOutputFieldsCarryTrustedFields(t *testing.T) {
 }
 
 func TestSharedSyslogPathsAreNotSources(t *testing.T) {
-	for _, p := range []string{"/var/log/maillog", "/var/log/mail.log", "/var/log/secure", "/var/log/auth.log", "/var/log//maillog"} {
+	for _, p := range []string{"/var/log/maillog", "/var/log/mail.log", "/var/log/secure", "/var/log/auth.log", "/var/log//maillog", "/var/log/mail"} {
 		if !isSharedSyslogPath(p) {
 			t.Errorf("%s must be a shared syslog file (no provenance)", p)
 		}

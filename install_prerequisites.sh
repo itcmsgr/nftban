@@ -631,83 +631,12 @@ check_conflicting_firewalls() {
     # Show current firewall rules summary
     analyze_firewall_rules
 
-    # In quiet mode, skip prompt and auto-fix
-    local auto_fix="n"
-    if [[ "${NFTBAN_QUIET:-0}" == "1" ]]; then
-        auto_fix="y"
-        info "Quiet mode: Automatically fixing conflicting firewalls"
-    else
-        read -p "Would you like NFTBan to automatically stop and disable these firewalls? [y/N]: " auto_fix
-    fi
-
-    if [[ "${auto_fix,,}" == "y" || "${auto_fix,,}" == "yes" ]]; then
-        echo ""
-        backup_firewall_rules || warn "Backup failed, but continuing..."
-        log "Automatically stopping and disabling conflicting firewalls..."
-
-        local fixed=0 failed=0
-
-        # Fix firewalld
-        if systemctl is-active --quiet firewalld 2>/dev/null || systemctl is-enabled --quiet firewalld 2>/dev/null; then
-            log "Stopping firewalld..."
-            if systemctl stop firewalld 2>/dev/null && systemctl disable firewalld 2>/dev/null; then
-                ok "firewalld stopped and disabled"
-                fixed=$((fixed + 1))
-            else
-                warn "Failed to stop/disable firewalld"
-                failed=$((failed + 1))
-            fi
-        fi
-
-        # Fix iptables - only auto-disable if iptables-nft
-        if systemctl is-active --quiet iptables 2>/dev/null || systemctl is-enabled --quiet iptables 2>/dev/null; then
-            local autofix_ipt_version
-            autofix_ipt_version=$(iptables --version 2>/dev/null || echo "")
-            if [[ "$autofix_ipt_version" == *"nf_tables"* ]]; then
-                log "Stopping iptables-nft (conflicts with nftables)..."
-                if systemctl stop iptables 2>/dev/null && systemctl disable iptables 2>/dev/null; then
-                    systemctl stop ip6tables 2>/dev/null || true
-                    systemctl disable ip6tables 2>/dev/null || true
-                    ok "iptables-nft stopped and disabled"
-                    fixed=$((fixed + 1))
-                else
-                    warn "Failed to stop/disable iptables-nft"
-                    failed=$((failed + 1))
-                fi
-            else
-                info "Skipping iptables-legacy (co-exists with nftables)"
-            fi
-        fi
-
-        # Fix ufw
-        if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-            log "Disabling ufw..."
-            if ufw --force disable 2>/dev/null && \
-               systemctl stop ufw 2>/dev/null && \
-               systemctl disable ufw 2>/dev/null; then
-                ok "ufw disabled"
-                fixed=$((fixed + 1))
-            else
-                warn "Failed to disable ufw"
-                failed=$((failed + 1))
-            fi
-        fi
-
-        echo ""
-        if [[ $failed -gt 0 ]]; then
-            error "Some firewalls could not be disabled automatically"
-            exit 1
-        else
-            ok "All conflicting firewalls have been stopped and disabled ($fixed fixed)"
-        fi
-    else
-        echo ""
-        error "Installation cannot continue with conflicting firewalls active"
-        exit 1
-    fi
-
+    # NFTBan never stops, disables or changes another firewall: detect, back up, inform, stop.
+    backup_firewall_rules || warn "The backup of the current rules failed"
     echo ""
-    return 0
+    error "Installation cannot continue while another firewall is active. Nothing was changed."
+    echo "  Decide which firewall this server uses. To use NFTBan, switch the other one off yourself, then run this again."
+    exit 1
 }
 
 # Check and fix xtables compatibility expressions in nftables.conf

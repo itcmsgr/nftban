@@ -947,7 +947,11 @@ echo ""
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo "  NFTBan v%{version} - Installation Prerequisite Checks"
 echo "════════════════════════════════════════════════════════════════════════════════"
+%if 0%{?suse_version}
+echo "  TIP: Use 'zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm' for automatic dependency resolution"
+%else
 echo "  TIP: Use 'dnf install ./nftban-core-*.rpm' for automatic dependency resolution"
+%endif
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1162,6 +1166,7 @@ fi
 # -----------------------------------------------------------------------------
 # CHECK 5: Required Repositories (Information Only)
 # -----------------------------------------------------------------------------
+%if ! 0%{?suse_version}
 echo ""
 echo "Checking available repositories..."
 
@@ -1174,6 +1179,7 @@ else
     echo "    To enable: dnf install -y epel-release"
     echo ""
 fi
+%endif
 
 # NOTE: CRB/PowerTools NOT required - all NFTBan deps are in base/AppStream repos
 
@@ -2002,7 +2008,11 @@ esac
 _pr_class=\$(sed -n 's/^RECOVERY_CLASS=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
 echo "[NFTBan ERROR] PACKAGE STEP FAILED: the NFTBan installer ended with exit \$INSTALLER_EXIT."
 if [ "\$INSTALLER_EXIT" -eq 127 ]; then
+%if 0%{?suse_version}
+    echo "[NFTBan ERROR] To recover, install the package again: zypper install --allow-unsigned-rpm --force <the nftban .rpm file>"
+%else
     echo "[NFTBan ERROR] To recover, install the package again: dnf reinstall <the nftban .rpm file>"
+%endif
 elif [ "\$INSTALLER_EXIT" -eq 75 ]; then
     echo "[NFTBan ERROR] To recover, wait until no other NFTBan installer is running, then:"
     echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
@@ -2011,7 +2021,11 @@ elif [ "\$_pr_class" = "REPAIR" ]; then
     echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
 else
     echo "[NFTBan ERROR] To recover, remove the cause named above, then install the package again:"
+%if 0%{?suse_version}
+    echo "[NFTBan ERROR]   zypper install --allow-unsigned-rpm --force <the nftban .rpm file>"
+%else
     echo "[NFTBan ERROR]   dnf reinstall <the nftban .rpm file>"
+%endif
 fi
 exit 1
 

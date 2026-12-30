@@ -95,6 +95,15 @@ nftban_system_enable() {
         nftables)
             local _start_rc=0
             echo "Enabling nftables management..."
+            # SUSE: the start would stop a running firewalld. Said before the setting is written.
+            if declare -F nftban_nftables_leave_alone >/dev/null; then
+                local _why _why_rc=0
+                _why=$(nftban_nftables_leave_alone) || _why_rc=$?
+                if [[ $_why_rc -eq 1 ]]; then
+                    echo "ERROR: nothing was changed: $_why" >&2
+                    return 1
+                fi
+            fi
             if declare -f _nftban_set_config &>/dev/null; then
                 _nftban_set_config "NFTABLES_ENABLED" "true"
             fi

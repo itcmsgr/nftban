@@ -622,7 +622,8 @@ _nftban_enable_refuse_foreign_rules() {
 # NFTBan rules, at boot. Prints one of
 #   nftables.service  enabled itself (skipped with the argument "disabled": the answer after a disable)
 #   nftband.service   nftables.service is not enabled, but the enabled nftband.service wants it
-#   nftban-boot-content.service  SUSE: this NFTBan unit starts it, when no other firewall is enabled
+#   nftban-boot-content.service  SUSE: this NFTBan unit starts it, or loads the rules itself when
+#                     another firewall is enabled
 #   none              masked, or no enabled unit starts it
 #   unknown           systemd did not answer
 # Whether the rules file is there and included is a separate fact (lib/lifecycle_facts.sh).
@@ -639,10 +640,6 @@ nftban_rules_boot_loader() {
     local -a others=()
     mapfile -t others < <(nftban_nftables_conflict_units)
     if [[ ${#others[@]} -gt 0 && "$(systemctl is-enabled nftban-boot-content.service 2>/dev/null)" == enabled ]]; then
-        local u
-        for u in "${others[@]}"; do
-            [[ "$(systemctl is-enabled "$u" 2>/dev/null)" != enabled ]] || { echo none; return 0; }
-        done
         echo nftban-boot-content.service; return 0
     fi
     den=$(systemctl is-enabled nftband.service 2>/dev/null) || true
@@ -1083,11 +1080,15 @@ nftban_enable_all() {
         nftband.service)
             echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftband.service starts it" ;;
         nftban-boot-content.service)
-            echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftban-boot-content.service starts it" ;;
+            echo "  ✅ NFTBan rules load at boot: nftables.service is not enabled itself, nftban-boot-content.service loads them" ;;
         none)
             echo "  ⚠️  nftables.service is not started at boot: NFTBan rules will NOT load at boot."
             echo "     NFTBan does not change another manager's service. To load NFTBan at boot:"
-            echo "       systemctl enable nftables.service   (a masked service first: systemctl unmask nftables.service)" ;;
+            if [[ -n "$(nftban_nftables_conflict_units)" ]]; then # SUSE: an enabled nftables.service blocks firewalld
+                echo "       systemctl enable nftban-boot-content.service   (if nftables.service is masked: systemctl unmask nftables.service)"
+            else
+                echo "       systemctl enable nftables.service   (a masked service first: systemctl unmask nftables.service)"
+            fi ;;
         *)
             echo "  ⚠️  UNKNOWN whether NFTBan rules load at boot (the state of nftables.service could not be read)."
             echo "     Check: systemctl is-enabled nftables.service" ;;

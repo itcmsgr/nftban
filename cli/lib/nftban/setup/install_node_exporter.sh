@@ -485,7 +485,7 @@ main() {
     # Determine installation method
     if [[ -z "$method" ]]; then
         case "$distro" in
-            fedora|rhel|centos|rocky|almalinux|debian|ubuntu)
+            fedora|rhel|centos|rocky|almalinux|debian|ubuntu|opensuse-leap|sles)
                 method="package"
                 info "Using package installation (recommended)"
                 ;;

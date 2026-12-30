@@ -339,6 +339,13 @@ _update_via_rpm() {
         fi
         "${_pm_cmd[@]}" 2>&1 | while read -r line; do echo "    $line"; done
         local pkg_exit="${PIPESTATUS[0]}"
+        if [[ "$pkg_manager" == zypper ]]; then
+            case "$pkg_exit" in
+                102|103|106)  # installed; a restart is recommended, or another repository was skipped
+                    [[ -z "$version" || "$(rpm -q --qf '%{VERSION}' nftban-core 2>/dev/null)" != "${version#v}" ]] || pkg_exit=0 ;;
+                107) _update_log ERROR "The package files are installed, but the NFTBan installer failed; the reason is in the lines above" ;;
+            esac
+        fi
         if [[ "$pkg_exit" -eq 0 && "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"
             return 1

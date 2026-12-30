@@ -314,6 +314,29 @@ func setupFakeSrcTree(t *testing.T) string {
 	return srcDir
 }
 
+// SUSE: the source install must not bring back the Wants= that stops a running firewalld.
+func TestStageAll_SUSEDropsWantsNftables(t *testing.T) {
+	for id, want := range map[string]bool{"opensuse-leap": false, "sles": false, "almalinux": true, "debian": true} {
+		srcDir := setupFakeSrcTree(t)
+		unit := filepath.Join(srcDir, "install/systemd/nftband.service")
+		body := []byte("[Unit]\nWants=nftables.service\nAfter=nftables.service\n")
+		if err := os.WriteFile(unit, body, 0644); err != nil {
+			t.Fatal(err)
+		}
+		mock := executor.NewMockExecutor()
+		mock.Dirs[srcDir] = true
+		mock.Dirs[filepath.Join(srcDir, "install/systemd")] = true
+		mock.Files[unit] = body
+		if err := StageAll(mock, srcDir, &detect.DistroInfo{ID: id}, newTestLogger()); err != nil {
+			t.Fatal(err)
+		}
+		got := string(mock.Files["/usr/lib/systemd/system/nftband.service"])
+		if strings.Contains(got, "\nWants=nftables.service\n") != want || !strings.Contains(got, "After=nftables.service") {
+			t.Errorf("%s: installed unit = %q", id, got)
+		}
+	}
+}
+
 func TestStageAll_StagesFromRealTree(t *testing.T) {
 	srcDir := setupFakeSrcTree(t)
 

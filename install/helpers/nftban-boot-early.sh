@@ -342,7 +342,8 @@ content_emergency() {  # <why the projection is not in force> <validator>
 # Enterprise Linux and Debian units name no service, so nothing happens there). An enabled
 # nftables.service would keep firewalld from starting at boot, also after NFTBan is removed, so NFTBan
 # does not enable it on SUSE and starts it here, while NFTBan is on. Never beside another firewall that
-# runs or starts at this boot: systemd would stop it.
+# runs or starts at this boot: systemd would stop it. rc 1 = the unit was left alone for such a reason;
+# mode_content then loads the boot projection itself, as nftables.service does on the other systems.
 start_nftables_unit() {
     local u list st
     list="$(systemctl show -p Conflicts --value nftables.service 2>/dev/null)" || return 0
@@ -353,19 +354,19 @@ start_nftables_unit() {
         [[ "$u" == *.service ]] || continue
         st="$(systemctl is-enabled "$u" 2>/dev/null)"
         if [[ "$st" == enabled* ]] || systemctl is-active --quiet "$u" 2>/dev/null; then
-            log "nftables.service not started: systemd would stop $u, which NFTBan never changes"; return 0
+            log "nftables.service not started: systemd would stop $u, which NFTBan never changes"; return 1
         fi
     done
     # Its start runs "flush ruleset": nothing may be loaded yet.
     if ! list="$(nft list tables 2>/dev/null)" || [[ -n "$list" ]]; then
-        log "nftables.service not started: rules are loaded already and its start would clear them"; return 0
+        log "nftables.service not started: rules are loaded already and its start would clear them"; return 1
     fi
     systemctl start nftables.service || log "WARNING: nftables.service did not start (see: systemctl status nftables.service)"
 }
 
 mode_content() {
     local STATE="${STATE_DIR}/boot-content.state"
-    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0 unread
+    local validate="${NFTBAN_VALIDATE:-/usr/lib/nftban/bin/nftban-validate}" work rc=0 sum infra irc lerr w t0 unread unit_held=0
     # Kernel bypass: the unit is already held by ConditionKernelCommandLine=!nftban=disabled;
     # checked here too, so no other start path can load the emergency ruleset under the bypass.
     for w in $(cat "${NFTBAN_PROC_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
@@ -380,9 +381,17 @@ mode_content() {
     if [[ -e "$PROJ" ]] && grep -qxF -- "$MARKER" "$PROJ" 2>/dev/null; then
         record content-skipped "boot projection is inert; nothing loaded"; return 0
     fi
-    start_nftables_unit
+    start_nftables_unit || unit_held=1
     [[ -x "$validate" ]] || { record content-failed "validator ($validate) not available: NFTBan ruleset state unknown; nothing loaded, emergency ruleset NOT loaded"; return 0; }
     infra="$("$validate" --infrastructure 2>&1)"; irc=$?
+    if [[ $unit_held -eq 1 && $irc -eq 10 && -s "$PROJ" ]]; then
+        if lerr="$(nft_load "$PROJ")"; then
+            log "boot projection loaded without nftables.service"
+            infra="$("$validate" --infrastructure 2>&1)"; irc=$?
+        else
+            infra="nft refused the boot projection: ${lerr}"
+        fi
+    fi
     infra="${infra//$'\t'/: }"
     case "$irc" in
         0)  ;;

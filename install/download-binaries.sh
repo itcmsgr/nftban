@@ -93,7 +93,7 @@ detect_arch() {
 }
 
 detect_os() {
-    # Returns: ubuntu22.04, ubuntu24.04, debian12, debian13, el9, el10
+    # Returns: ubuntu22.04, ubuntu24.04, debian12, debian13, el9, el10, suse16
     if [[ -f /etc/os-release ]]; then
         # shellcheck source=/dev/null
         source /etc/os-release
@@ -108,6 +108,9 @@ detect_os() {
             rhel|centos|rocky|almalinux|ol|centos-stream)
                 local major="${VERSION_ID%%.*}"
                 echo "el${major}"
+                ;;
+            opensuse-leap|sles)
+                echo "suse${VERSION_ID%%.*}"
                 ;;
             fedora)
                 echo "el10"  # Fedora uses el10 compatible packages
@@ -191,6 +194,12 @@ install_package() {
             ;;
         rpm)
             # Use dnf/yum to resolve dependencies (like README instructions)
+            # zypper: the checksum was verified before; the package has no signature
+            if [[ "$OS" == suse* ]]; then
+                zypper --non-interactive install --allow-unsigned-rpm "$pkg_path" || error "Failed to install RPM package"
+                ok "Package installed successfully"
+                return 0
+            fi
             if dnf install -y "$pkg_path" 2>/dev/null || yum install -y "$pkg_path" 2>/dev/null || rpm -Uvh "$pkg_path"; then
                 ok "Package installed successfully"
                 return 0

@@ -1468,6 +1468,7 @@ var mailLogPaths = map[string][]string{
 var sharedSyslogPaths = map[string]bool{
 	"/var/log/maillog": true, "/var/log/mail.log": true, "/var/log/mail.err": true,
 	"/var/log/mail.warn": true, "/var/log/mail.info": true,
+	"/var/log/mail": true, // SUSE
 	"/var/log/secure": true, "/var/log/auth.log": true,
 	"/var/log/messages": true, "/var/log/syslog": true,
 }

@@ -51,7 +51,7 @@ SB=$(mktemp -d); trap 'rm -rf "$SB"' EXIT
 K="$SB/kernel"; LIB="$SB/lib"; CONF="$SB/conf"; BIN="$SB/bin"; LOG="$SB/calls.log"
 mkdir -p "$K" "$LIB/bin" "$LIB/core" "$LIB/lib" "$CONF/ports.d" "$CONF/conf.d/ddos" "$BIN"
 cp "$FTH" "$LIB/core/"
-cp "$MODAUTH" "$LIB/lib/"
+cp "$MODAUTH" "$ROOT/cli/lib/nftban/lib/service_control.sh" "$LIB/lib/"
 printf 'DDOS_ENABLED="true"\n' > "$CONF/conf.d/ddos/main.conf"
 printf '22/T/I\n' > "$CONF/ports.d/00-ssh.conf"
 printf '18765/T/I\n' > "$CONF/ports.d/90-custom.conf"

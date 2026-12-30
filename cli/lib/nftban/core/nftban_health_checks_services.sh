@@ -858,7 +858,7 @@ nftban_health_check_loginmon_mail_journal() {
         local mf
         mf=$(timeout "$t" postconf -h maillog_file 2>/dev/null) || mf=""
         case "$mf" in
-            ""|/var/log/maillog|/var/log/mail.log|/var/log/mail.err|/var/log/mail.warn|/var/log/mail.info|/var/log/messages|/var/log/syslog) ;;
+            ""|/var/log/mail|/var/log/maillog|/var/log/mail.log|/var/log/mail.err|/var/log/mail.warn|/var/log/mail.info|/var/log/messages|/var/log/syslog) ;;
             *) [[ -f "$mf" ]] && postfix_units=() ;;
         esac
     fi

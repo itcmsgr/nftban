@@ -101,7 +101,15 @@ rm -f "$W/firewalld"; echo "shutdown.target firewalld.service" > "$W/conflicts";
 is "SUSE boot, NFTBan on" "$(boot true)" 1; is "SUSE boot: who loads the rules" "$(loader)" nftban-boot-content.service
 is "SUSE boot, NFTBan off: firewalld is left free" "$(boot false)" 0
 echo "table ip nat" > "$W/tables"; is "SUSE, the boot helper runs later, rules are loaded" "$(boot true)" 0; : > "$W/tables"
-echo enabled > "$W/fwd_enabled"; is "SUSE boot, firewalld enabled" "$(boot true)" 0; is "SUSE boot, firewalld enabled: loader" "$(loader)" none
+echo enabled > "$W/fwd_enabled"; is "SUSE boot, firewalld enabled" "$(boot true)" 0; is "SUSE boot, firewalld enabled: loader" "$(loader)" nftban-boot-content.service
+# There the helper loads the boot projection itself, not the emergency rules that close the public services.
+printf '#!/bin/bash\nif [[ "$1" == -f ]]; then cat >> "%s/loaded"; else cat "%s/tables"; fi\n' "$W" "$W" > "$W/bin/nft"
+printf '#!/bin/bash\n[[ -s "%s/loaded" ]] || exit 10\n' "$W" > "$W/validate"; printf '#!/bin/bash\nexit 0\n' > "$W/core"; chmod +x "$W/validate" "$W/core"
+mkdir -p "$W/wr" "$W/data"; echo "# projection" > "$W/proj.nft"; echo "# emergency" > "$W/emerg.nft"; rm -f "$W/loaded"
+( PATH="$W/bin:$PATH"; echo 'NFTBAN_ENABLED="true"' > "$W/services.conf"; NFTBAN_SERVICES_CONF="$W/services.conf" NFTBAN_BOOT_STATE_DIR="$W/st" NFTBAN_BOOT_PROJECTION="$W/proj.nft" NFTBAN_BOOT_EMERGENCY="$W/emerg.nft" \
+    NFTBAN_VALIDATE="$W/validate" NFTBAN_CORE="$W/core" NFTBAN_WRITERS_DIR="$W/wr" NFTBAN_DATA_DIR="$W/data" bash "$ROOT/install/helpers/nftban-boot-early.sh" content ) >/dev/null 2>&1
+is "SUSE boot, firewalld enabled: the normal rules are loaded" "$(grep -c '^# projection' "$W/loaded") $(grep -c '^# emergency' "$W/loaded") $(grep -c '^outcome=content-loaded' "$W/st/boot-content.state")" "1 0 1"
+printf '#!/bin/bash\ncat "%s/tables"\n' "$W" > "$W/bin/nft"
 echo "shutdown.target" > "$W/conflicts"; is "EL and Debian boot: the unit is not touched" "$(boot true)" 0
 echo "RESULT: $P passed, $F failed"
-[[ $F -eq 0 && $P -ge 34 ]]
+[[ $F -eq 0 && $P -ge 35 ]]
