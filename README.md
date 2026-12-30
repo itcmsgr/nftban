@@ -201,6 +201,24 @@ wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el10-x86_
 sudo dnf install -y ./nftban-el10-x86_64.rpm
 ```
 
+#### openSUSE Leap 16 and SUSE Linux Enterprise Server (SLES) 16 — from v1.243
+
+Releases before v1.243 have no package for SUSE. Tested in the lab on openSUSE Leap 16.1 with SELinux Enforcing.
+SLES 16.1 is planned for v1.243 and is not tested yet.
+<!-- TODO-SLES: change the status after the SLES 16.1 test -->
+
+```bash
+wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-suse16-x86_64.rpm
+wget -O SHA256SUMS https://github.com/itcmsgr/nftban/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+# only when the line of the package says OK:
+sudo zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm
+```
+
+The RPM has no signature yet, so `zypper` needs `--allow-unsigned-rpm`; the checksum is the check of the file.
+While firewalld runs, NFTBan is installed but not active: see
+[openSUSE and SLES](docs/operator/CSF_REMOVAL_AND_TAKEOVER.md#opensuse-and-sles-from-v1243).
+
 ### Tier 2 — Older Supported LTS Platforms
 
 #### Ubuntu 22.04 LTS (Jammy)
@@ -218,6 +236,9 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
   or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
   the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
   hand with `copytruncate` is **not** a verified workaround.
+- **openSUSE and SLES (from v1.243).** There is no control panel (cPanel, DirectAdmin, Plesk) on SUSE.
+  Suricata is not in the main repository of openSUSE Leap 16.1, only in `server:monitoring`. NFTBan does not
+  need it: its Suricata integration is dormant on every distribution. <!-- TODO-SLES: check the Suricata repository on SLES 16.1 -->
 
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
@@ -240,6 +261,15 @@ Linux 9 and 10, not on RHEL. This is a test by the NFTBan project, not a certifi
 It was not repeated for v1.242.
 
 Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, Inc.
+
+### RPM Package (SUSE Family, from v1.243)
+
+| Tier | Distribution | Version | Package | Test |
+|------|--------------|---------|---------|------|
+| 1 | openSUSE Leap | 16 | `nftban-suse16-x86_64.rpm` | Leap 16.1, lab, SELinux Enforcing |
+| 1 | SUSE Linux Enterprise Server (SLES) | 16 | `nftban-suse16-x86_64.rpm` (the same file) | planned for v1.243; SLES 16.1 not tested yet <!-- TODO-SLES: enter the test result --> |
+
+x86_64 only. This is a test by the NFTBan project, not a certification by SUSE.
 
 ### DEB Packages (Ubuntu + Debian)
 
@@ -439,7 +469,8 @@ All packages under `internal/` are implementation details.
 
 ## Requirements
 
-- **Linux**: Rocky / Alma / RHEL 9–10, Ubuntu 22.04 / 24.04 / 26.04 LTS (Resolute Raccoon), Debian 12 / 13
+- **Linux**: Rocky / Alma / RHEL 9–10, Ubuntu 22.04 / 24.04 / 26.04 LTS (Resolute Raccoon), Debian 12 / 13;
+  from v1.243 openSUSE Leap 16, and SLES 16 as planned (not tested yet) <!-- TODO-SLES: remove the words "as planned (not tested yet)" after the test -->
 - **nftables**: 1.0+
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)

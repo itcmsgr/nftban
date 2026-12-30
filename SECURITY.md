@@ -50,6 +50,9 @@ Security fixes are prioritized for Tier 0 platforms first.
 | **Tier 1** | Ubuntu 26.04 LTS, Debian 13, EL10 (Rocky / AlmaLinux / RHEL 10) | Newer supported — released and packaged |
 | **Tier 2** | Ubuntu 22.04 LTS | Older supported / best-effort (released package) |
 
+From v1.243, Tier 1 also has openSUSE Leap 16. SLES 16 is planned for v1.243 and is not tested yet.
+<!-- TODO-SLES: change the status after the SLES 16.1 test -->
+
 EL8 (Rocky / AlmaLinux / RHEL 8) and Debian 11 are **historical** — not current release-package targets.
 
 ---
@@ -335,6 +338,7 @@ filesystem/socket DAC, not an absolute block.
 |---------------|------------|
 | Debian/Ubuntu | `/usr/share/polkit-1/rules.d` |
 | RHEL/Rocky | `/etc/polkit-1/rules.d` |
+| openSUSE/SLES (from v1.243) | `/etc/polkit-1/rules.d` <!-- TODO-SLES: confirm the path on SLES 16.1 --> |
 
 Rules are:
 - Scoped to specific units/actions (not blanket service control)

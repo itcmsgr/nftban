@@ -171,6 +171,8 @@ A change is correct only if it builds, installs, and passes receipt-based audit 
 **Tier 1 — Future Planning (Limited CI)**
 - Rocky Linux 10.x
 - Debian 13
+- openSUSE Leap 16 (from v1.243; the package is built in CI, the installation is tested in the lab)
+- SLES 16 (planned for v1.243, not tested yet) <!-- TODO-SLES: change the status after the SLES 16.1 test -->
 
 Rules: Architecture must accommodate. No hardcoded assumptions. Failures do not block Tier 0 releases.
 
@@ -188,6 +190,7 @@ Rules: Must not break catastrophically. No new features or design decisions for 
 | Package | Build Host | Result |
 |---------|------------|--------|
 | RPM | Rocky Linux 9 | Ensures binaries run on Rocky 10+ |
+| RPM (SUSE, from v1.243) | openSUSE Leap 16.1 | One package for openSUSE Leap 16 and SLES 16 <!-- TODO-SLES: confirm that this package runs on SLES 16.1 --> |
 | DEB | Debian 12 or Ubuntu 22.04 | Ensures binaries run on Ubuntu 26.04+ |
 
 Violating this rule risks GLIBC incompatibility and is not allowed.

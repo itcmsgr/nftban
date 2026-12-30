@@ -6,7 +6,7 @@ nftban is a modern, modular Linux firewall framework built around nftables. We u
 
 ## 💬 What You Can Do Here
 
-- **Ask questions** about installation, configuration, and tuning on Debian, Ubuntu, RHEL, Rocky, Alma, or CentOS Stream
+- **Ask questions** about installation, configuration, and tuning on Debian, Ubuntu, RHEL, Rocky, Alma, or CentOS Stream, and from v1.243 on openSUSE Leap 16
 - **Share ideas** or feature proposals that improve security, automation, or usability
 - **Post results** from beta testing, performance benchmarking, or module experiments
 - **Engage with others** — exchange best practices and security insights
