@@ -86,7 +86,7 @@ Step-by-step instructions:
 #### 4. Logs
 ```bash
 # Get recent logs
-sudo journalctl -u nftban-main.service -n 100 --no-pager
+sudo journalctl -u nftband.service -n 100 --no-pager
 
 # Or specific error logs
 sudo tail -100 /var/log/nftban/nftban.log
@@ -109,7 +109,7 @@ Use this template when creating an issue:
 
 - **OS:** (Rocky 9 / Ubuntu 24.04 / etc)
 - **NFTBan Version:** (run `nftban --version`)
-- **Architecture:** (x86_64 / aarch64)
+- **Architecture:** (x86_64)
 - **Installation Method:** (RPM / DEB / from source)
 
 ## Bug Description
@@ -162,8 +162,8 @@ Paste config here (redact secrets!)
 **DO NOT** create a public issue!
 
 Instead:
-1. Email: contact@nftban.com
-2. Subject: "SECURITY: NFTBan Vulnerability Report"
+1. Email: security@nftban.com, or use a private GitHub security advisory
+2. Subject starts with `[SECURITY]`
 3. Include:
    - Vulnerability description
    - Impact assessment
@@ -205,7 +205,7 @@ When creating an issue, select the appropriate template:
 
 ### Issue: "Permission denied"
 ```bash
-# Add yourself to nftban group (v1.0 uses unified group for CLI + Web GUI)
+# Members of the nftban group can read the status; changes need root
 sudo usermod -aG nftban $USER
 
 # Re-login for changes to take effect
@@ -224,22 +224,19 @@ systemctl list-unit-files | grep nftban
 
 ### Issue: "nftables ruleset not found"
 ```bash
-# Run initial setup
-nftban setup
+# From a root shell: see whether the NFTBan tables exist
+nft list tables
 
-# Verify nftables
-sudo nft list ruleset
+# Load the NFTBan ruleset again
+nftban firewall rebuild
 ```
 
 ### Issue: "Go binary not found"
 ```bash
 # Check binary location
-ls -la /usr/lib/nftban/bin/.real/
-
-# Check wrapper scripts
 ls -la /usr/lib/nftban/bin/
 
-# Verify architecture
+# Verify architecture (packages are x86_64 only)
 uname -m
 ```
 
@@ -270,6 +267,5 @@ Every bug report helps make NFTBan better for everyone!
 
 ---
 
-**Last Updated:** November 5, 2025
-**NFTBan Version:** v0.32.6
+**NFTBan Version:** v1.242.1
 **License:** MPL-2.0
