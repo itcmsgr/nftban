@@ -262,8 +262,8 @@ func FailedNames(results []AssertionResult) []string {
 
 func assertNftablesActive(exec executor.Executor, log *logging.Logger) AssertionResult {
 	active := exec.ServiceActive("nftables")
-	r := AssertionResult{Name: "nftables_active", Passed: active}
-	if !active {
+	r := AssertionResult{Name: "nftables_active", Passed: active || switchop.NftablesUnitOptional(exec)}
+	if !r.Passed {
 		r.Detail = "nftables.service not active"
 		if held := switchop.NftablesHeldBy(exec); held != "" {
 			r.Detail += ": starting it would stop " + held + ", which NFTBan never changes"

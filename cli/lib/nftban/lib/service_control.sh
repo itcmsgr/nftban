@@ -974,6 +974,10 @@ nftban_enable_all() {
     # 'nftban firewall reload' loads the NFTBan rules: the rebuild below was then refused (lock), or it
     # recorded those rules as the state before, so its rollback did not return to the inactive state.
     # Step 7 starts this timer, when the rollback is armed. Health and watchdog do not change the firewall.
+    # SUSE: nftables.service names firewalld in Conflicts=, so NFTBan does not enable it and nftband.service
+    # does not want it there (nftban_nftables_leave_alone). Its start clears the ruleset: only here, before
+    # the rebuild, and only while no table is loaded.
+    if [[ -n "$(nftban_nftables_conflict_units)" ]]; then nftban_nftables_start || true; fi
     for _pre_u in "${!_pre_en[@]}"; do
         [[ -n "${_pre_act[$_pre_u]:-}" || "$_pre_u" == "${NFTBAN_TIMER_MAINTENANCE:-nftban-maintenance.timer}" ]] && continue
         _nftban_restore_unit "$_pre_u" core
@@ -1069,12 +1073,6 @@ nftban_enable_all() {
     # v1.235 row 486 (D4): nftables.service and suricata.service belong to other
     # managers. enable never enables, starts or unmasks them; it reports what that means.
     local svc_daemon="${NFTBAN_SERVICE_DAEMON:-nftband.service}"
-    # SUSE: nftables.service names firewalld in Conflicts=, so nftband.service does not want it there
-    # and it is never enabled (an enabled one keeps firewalld from starting at boot, also after NFTBan
-    # is removed). It is started here, and at boot by nftban-boot-content.service.
-    if [[ -n "$(nftban_nftables_conflict_units)" ]] && ! systemctl is-active --quiet nftables.service 2>/dev/null; then
-        nftban_nftables_start || true
-    fi
     # Daemon + socket: core units, restored per the unit record (D5).
     _nftban_restore_unit "nftband.socket" core
     _nftban_restore_unit "$svc_daemon" core
@@ -1603,24 +1601,35 @@ nftban_nftables_conflict_units() {
     for u in "${units[@]}"; do [[ "$u" != *.service ]] || echo "$u"; done
 }
 
-# nftban_nftables_held_by: prints the running unit that systemd would stop if nftables.service
-# started; rc 1 = none. NFTBan never stops another firewall, also not through systemd.
-nftban_nftables_held_by() {
-    local u
-    for u in $(nftban_nftables_conflict_units); do
-        if systemctl is-active --quiet "$u" 2>/dev/null; then echo "$u"; return 0; fi
-    done
-    return 1
+# nftban_nftables_leave_alone: may NFTBan start nftables.service now? Prints why not.
+#   rc 0  yes: start it (always on Enterprise Linux and Debian)
+#   rc 1  no: systemd would stop another running firewall, which NFTBan never changes
+#   rc 2  no: SUSE's unit runs "flush ruleset" first, and rules are loaded (NFTBan's own, Docker's, ...).
+#         The NFTBan rules do not need the unit now; nftban-boot-content.service starts it at boot.
+nftban_nftables_leave_alone() {
+    local u tables units
+    units=$(nftban_nftables_conflict_units)
+    [[ -n "$units" ]] || return 0
+    ! systemctl is-active --quiet nftables.service 2>/dev/null || { echo "it runs already"; return 2; }
+    while IFS= read -r u; do
+        systemctl is-active --quiet "$u" 2>/dev/null || continue
+        echo "systemd would stop $u, which NFTBan never changes. See: nftban health conflicts"; return 1
+    done <<< "$units"
+    if ! tables=$(nft list tables 2>/dev/null) || [[ -n "$tables" ]]; then
+        echo "on this system it clears all loaded rules when it starts, also those of other programs. It starts at the next boot"; return 2
+    fi
+    return 0
 }
 
-# Start nftables.service, unless that would stop another firewall.
+# Start nftables.service where that does no harm (above). rc 1 = not started, with the reason.
 nftban_nftables_start() {
-    local held
-    if held=$(nftban_nftables_held_by); then
-        echo "ERROR: nftables.service was not started: systemd would stop $held, which NFTBan never changes. See: nftban health conflicts" >&2
-        return 1
-    fi
-    systemctl start nftables.service
+    local why rc=0
+    why=$(nftban_nftables_leave_alone) || rc=$?
+    case $rc in
+        0) systemctl start nftables.service ;;
+        2) echo "  nftables.service was not started: $why." ;;
+        *) echo "ERROR: nftables.service was not started: $why" >&2; return 1 ;;
+    esac
 }
 
 # Start a specific service if enabled
@@ -1804,7 +1813,7 @@ export -f nftban_daemon_restart
 export -f nftban_daemon_start
 export -f nftban_service_start
 export -f nftban_nftables_start
-export -f nftban_nftables_held_by
+export -f nftban_nftables_leave_alone
 export -f nftban_nftables_conflict_units
 export -f nftban_services_status
 

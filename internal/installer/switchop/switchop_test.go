@@ -44,13 +44,16 @@ func TestEnableNftables_NeverStopsAnotherFirewall(t *testing.T) {
 	for _, c := range []struct {
 		name, conflicts string
 		firewalld, want, enable bool
+		tables                  string
 	}{
-		{"SUSE, firewalld runs", "shutdown.target firewalld.service", true, false, false},
-		{"SUSE, firewalld stopped", "shutdown.target firewalld.service", false, true, false},
-		{"Debian and EL, firewalld runs", "shutdown.target", true, true, true},
+		{"SUSE, firewalld runs", "shutdown.target firewalld.service", true, false, false, ""},
+		{"SUSE, firewalld stopped", "shutdown.target firewalld.service", false, true, false, "table inet nftban_install_emergency\n"},
+		{"SUSE, Docker rules loaded: a start would clear them", "shutdown.target firewalld.service", false, false, false, "table ip nat\ntable ip nftban\n"},
+		{"Debian and EL, firewalld runs", "shutdown.target", true, true, true, "table ip nat\n"},
 	} {
 		mock := executor.NewMockExecutor()
 		mock.RunResults[key] = executor.Result{Stdout: c.conflicts + "\n"}
+		mock.RunResults["nft:list:tables"] = executor.Result{Stdout: c.tables}
 		mock.Services["firewalld.service"] = c.firewalld
 		if err := EnableNftables(mock, nil, newTestLogger()); err != nil {
 			t.Fatalf("%s: %v", c.name, err)

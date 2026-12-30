@@ -59,17 +59,11 @@ func EnableNftables(exec executor.Executor, distro *detect.DistroInfo, log *logg
 		cleanXtCompat(exec, distro, log)
 	}
 
-	if held := NftablesHeldBy(exec); held != "" {
-		log.Warn("nftables.service is neither enabled nor started: systemd would stop %s, which NFTBan never changes", held)
-		return nil
+	if len(nftablesConflictUnits(exec)) > 0 {
+		return startNftablesSUSE(exec, log)
 	}
 
-	// An enabled nftables.service with Conflicts=firewalld.service (SUSE) keeps firewalld from starting
-	// at boot, also after NFTBan is disabled or removed. There nftban-boot-content.service starts it.
-	enabled := "enabled and "
-	if len(nftablesConflictUnits(exec)) > 0 {
-		enabled = "started at boot by nftban-boot-content.service, "
-	} else if err := exec.ServiceEnable("nftables"); err != nil {
+	if err := exec.ServiceEnable("nftables"); err != nil {
 		log.Warn("enable nftables: %v", err)
 	}
 	if err := exec.ServiceStart("nftables"); err != nil {
@@ -78,8 +72,45 @@ func EnableNftables(exec executor.Executor, distro *detect.DistroInfo, log *logg
 	if !exec.ServiceActive("nftables") {
 		return fmt.Errorf("nftables service not active after start")
 	}
-	log.Info("nftables service %sactive", enabled)
+	log.Info("nftables service enabled and active")
 	return nil
+}
+
+// startNftablesSUSE starts nftables.service only where that does no harm. It is never enabled: with
+// Conflicts=firewalld.service an enabled one keeps firewalld from starting at boot, also after NFTBan
+// is disabled or removed. nftban-boot-content.service starts it at boot while NFTBan is on.
+// Its start runs "flush ruleset", so it is left alone while a table of any program is loaded; the
+// rebuild loads the NFTBan rules without it. The emergency SSH table is only of this run: the unit
+// loads the boot projection, which admits the SSH ports.
+func startNftablesSUSE(exec executor.Executor, log *logging.Logger) error {
+	if held := NftablesHeldBy(exec); held != "" {
+		log.Warn("nftables.service is not started: systemd would stop %s, which NFTBan never changes", held)
+		return nil
+	}
+	if exec.ServiceActive("nftables") {
+		log.Info("nftables service active; started at boot by nftban-boot-content.service")
+		return nil
+	}
+	r := exec.Run("nft", "list", "tables")
+	loaded := strings.TrimSpace(strings.ReplaceAll(r.Stdout, "table inet "+emergencyTable, ""))
+	if r.ExitCode != 0 || loaded != "" {
+		log.Info("nftables.service is not started now: it would clear all loaded rules; it starts at the next boot")
+		return nil
+	}
+	if err := exec.ServiceStart("nftables"); err != nil {
+		return fmt.Errorf("start nftables: %w", err)
+	}
+	if !exec.ServiceActive("nftables") {
+		return fmt.Errorf("nftables service not active after start")
+	}
+	log.Info("nftables service active; started at boot by nftban-boot-content.service")
+	return nil
+}
+
+// NftablesUnitOptional: SUSE, no conflicting firewall running. The unit may be inactive until the next
+// boot (startNftablesSUSE); that is no fault.
+func NftablesUnitOptional(exec executor.Executor) bool {
+	return len(nftablesConflictUnits(exec)) > 0 && NftablesHeldBy(exec) == ""
 }
 
 // cleanXtCompat detects and removes stale xt target / xtables compat rules

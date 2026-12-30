@@ -356,6 +356,10 @@ start_nftables_unit() {
             log "nftables.service not started: systemd would stop $u, which NFTBan never changes"; return 0
         fi
     done
+    # Its start runs "flush ruleset": nothing may be loaded yet.
+    if ! list="$(nft list tables 2>/dev/null)" || [[ -n "$list" ]]; then
+        log "nftables.service not started: rules are loaded already and its start would clear them"; return 0
+    fi
     systemctl start nftables.service || log "WARNING: nftables.service did not start (see: systemctl status nftables.service)"
 }
 

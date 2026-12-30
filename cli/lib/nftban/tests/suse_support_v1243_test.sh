@@ -80,24 +80,28 @@ is "EL10: reinstall as before" "$(run 1)" "dnf reinstall -y nftban-el10-x86_64.r
 printf '#!/bin/bash\necho "$*" >> "%s/sc"\ncase "$*" in show*) cat "%s/conflicts" ;; is-active*firewalld*) [[ -e "%s/firewalld" ]] ;; is-active*) exit 3 ;; is-enabled*firewalld*) cat "%s/fwd_enabled" ;; is-enabled*nftables*) echo disabled ;; is-enabled*) echo enabled ;; esac\n' "$W" "$W" "$W" "$W" > "$W/bin/systemctl"; chmod +x "$W/bin/systemctl"
 start() { : > "$W/sc"; ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; # the IFS of the CLI
      source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_nftables_start ) >/dev/null 2>&1; echo "$? $(grep -c '^start nftables.service' "$W/sc")"; }
-echo "shutdown.target firewalld.service" > "$W/conflicts"; : > "$W/firewalld"
+echo "shutdown.target firewalld.service" > "$W/conflicts"; : > "$W/firewalld"; : > "$W/tables"
 is "SUSE, firewalld runs: nftables.service is not started" "$(start)" "1 0"
 cn() { : > "$W/sc"; ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; export NFTBAN_LIB_DIR="$ROOT/cli/lib/nftban" NFTABLES_SERVICE=nftables.service; source "$ROOT/cli/lib/nftban/cli/cmd_nftables.sh"; _nftban_nftables_converge() { return 0; }; "$1" ) >/dev/null 2>&1; echo "$? $(grep -cE '^(start|enable) nftables' "$W/sc")"; }
+printf '#!/bin/bash\ncat "%s/tables"\n' "$W" > "$W/bin/nft"; chmod +x "$W/bin/nft"; : > "$W/tables"
 is "nftban nftables start is refused" "$(cn _nftban_nftables_cmd_start)" "1 0"
 is "nftban nftables enable is refused" "$(cn _nftban_nftables_cmd_enable)" "1 0"
 is "nftban nftables reload converges without the unit" "$(cn _nftban_nftables_cmd_reload)" "0 0"
-rm "$W/firewalld"; is "nftban nftables start, firewalld stopped" "$(cn _nftban_nftables_cmd_start)" "0 1"
+rm "$W/firewalld"; echo "table ip nat" > "$W/tables"
+is "rules of Docker are loaded: converge, but do not start the unit that clears them" "$(cn _nftban_nftables_cmd_start)" "0 0"; is "the same for the start function" "$(start)" "0 0"
+: > "$W/tables"; is "nftban nftables start, firewalld stopped" "$(cn _nftban_nftables_cmd_start)" "0 1"
 is "SUSE, firewalld stopped: it is started" "$(start)" "0 1"
 echo "shutdown.target" > "$W/conflicts"; : > "$W/firewalld"; is "EL and Debian: as before" "$(start)" "0 1"
 # At boot nftban-boot-content.service starts nftables.service on SUSE, only while NFTBan is on and no
 # other firewall is enabled (an enabled nftables.service keeps firewalld from starting at boot).
-boot() { : > "$W/sc"; echo "NFTBAN_ENABLED=\"$1\"" > "$W/services.conf"; ( PATH="$W/bin:$PATH"; printf '#!/bin/bash\n' > "$W/bin/nft"; chmod +x "$W/bin/nft"
+boot() { : > "$W/sc"; echo "NFTBAN_ENABLED=\"$1\"" > "$W/services.conf"; ( PATH="$W/bin:$PATH"; 
     NFTBAN_SERVICES_CONF="$W/services.conf" NFTBAN_BOOT_STATE_DIR="$W/st" NFTBAN_BOOT_PROJECTION="$W/none" NFTBAN_VALIDATE="$W/none" bash "$ROOT/install/helpers/nftban-boot-early.sh" content ) >/dev/null 2>&1; grep -c '^start nftables.service' "$W/sc"; }
 loader() { ( IFS=$'\n\t'; PATH="$W/bin:$PATH"; source "$ROOT/cli/lib/nftban/lib/service_control.sh"; nftban_rules_boot_loader ) 2>/dev/null; }
 rm -f "$W/firewalld"; echo "shutdown.target firewalld.service" > "$W/conflicts"; echo disabled > "$W/fwd_enabled"
 is "SUSE boot, NFTBan on" "$(boot true)" 1; is "SUSE boot: who loads the rules" "$(loader)" nftban-boot-content.service
 is "SUSE boot, NFTBan off: firewalld is left free" "$(boot false)" 0
+echo "table ip nat" > "$W/tables"; is "SUSE, the boot helper runs later, rules are loaded" "$(boot true)" 0; : > "$W/tables"
 echo enabled > "$W/fwd_enabled"; is "SUSE boot, firewalld enabled" "$(boot true)" 0; is "SUSE boot, firewalld enabled: loader" "$(loader)" none
 echo "shutdown.target" > "$W/conflicts"; is "EL and Debian boot: the unit is not touched" "$(boot true)" 0
 echo "RESULT: $P passed, $F failed"
-[[ $F -eq 0 && $P -ge 31 ]]
+[[ $F -eq 0 && $P -ge 34 ]]

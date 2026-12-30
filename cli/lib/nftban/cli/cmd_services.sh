@@ -189,8 +189,12 @@ nftban_services_fix() {
             # shellcheck source=/dev/null
             declare -F nftban_nftables_start >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh"
             if nftban_nftables_start; then
-                echo "  ✅ nftables started successfully"
-                fixed=$((fixed + 1))
+                if [[ -n "$(nftban_nftables_conflict_units)" ]] && ! systemctl is-active --quiet nftables.service 2>/dev/null; then
+                    : # SUSE with loaded rules: said why, nothing to repair
+                else
+                    echo "  ✅ nftables started successfully"
+                    fixed=$((fixed + 1))
+                fi
             else
                 echo "  ❌ Failed to start nftables"
                 failed=$((failed + 1))
