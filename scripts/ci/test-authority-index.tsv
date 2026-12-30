@@ -506,6 +506,7 @@ panel_group_retirement_v137_test	cli/lib/nftban/tests/panel_group_retirement_v13
 parser_tier1_unknown_truth_v1228_9_test	cli/lib/nftban/tests/parser_tier1_unknown_truth_v1228_9_test.sh	health	test	nft-parser-contract	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 permissions_audit_rotated_siblings_v1229_3_test	cli/lib/nftban/tests/permissions_audit_rotated_siblings_v1229_3_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 permissions_check_dormant_owner_v1241_test	cli/lib/nftban/tests/permissions_check_dormant_owner_v1241_test.sh	packaging	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+permissions_dir_scan_v12421_test	cli/lib/nftban/tests/permissions_dir_scan_v12421_test.sh	core	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 perms_enforce_counts_sweep_failures_v1241_test	cli/lib/nftban/tests/perms_enforce_counts_sweep_failures_v1241_test.sh	health	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 perms_sweep_nofollow_v1241_test	cli/lib/nftban/tests/perms_sweep_nofollow_v1241_test.sh	security	test	permissions	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 perset_predicate_v1229_13_test	cli/lib/nftban/tests/perset_predicate_v1229_13_test.sh	cross-cutting	test	shell-predicates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

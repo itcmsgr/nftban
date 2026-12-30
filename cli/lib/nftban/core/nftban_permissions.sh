@@ -251,6 +251,37 @@ _perms_fix_dir() (
     exit 10
 )
 
+declare -gA _PERMS_DIR_SEEN=()
+
+# _perms_dirs_scan PATH...: reads type, owner and mode of all PATHs and of every directory above them with
+# one stat (lstat, no link is followed at the last component). Fills _PERMS_DIR_SEEN[path]="TYPE|OWNER:GROUP MODE".
+# It only answers "nothing to do": a directory that is missing, different or behind a link goes to _perms_fix_dir.
+_perms_dirs_scan() {
+    declare -gA _PERMS_DIR_SEEN=()
+    local -A all=()
+    local p line
+    for p in "$@"; do
+        [[ "$p" == /* && "$p/" != *//* && "$p/" != */./* && "$p/" != */../* ]] || continue
+        while [[ -n "$p" ]]; do all["$p"]=1; p="${p%/*}"; done
+    done
+    [[ ${#all[@]} -gt 0 ]] || return 0
+    while IFS= read -r -d '' line; do
+        _PERMS_DIR_SEEN["${line#*|*|}"]="${line%"|${line#*|*|}"}"
+    done < <(LC_ALL=C stat --printf '%F|%U:%G %a|%n\0' -- "${!all[@]}" 2>/dev/null || true)   # a missing one is not an error
+    return 0
+}
+
+# _perms_dir_right PATH OWNER:GROUP MODE: true when the last scan saw PATH with this owner and mode, and PATH
+# and everything above it are real directories. No process is started.
+_perms_dir_right() {
+    local p="$1"
+    [[ -n "$p" && "${_PERMS_DIR_SEEN["$p"]:-}" == "directory|$2 ${3#0}" ]] || return 1
+    while p="${p%/*}"; [[ -n "$p" ]]; do
+        [[ "${_PERMS_DIR_SEEN["$p"]:-}" == "directory|"* ]] || return 1
+    done
+    return 0
+}
+
 # perms_fix_dir PATH OWNER:GROUP MODE: one spec directory. A refusal or failure is named and counted
 # in the perms_run counter. Status: 0 nothing to do, 10 changed, 1 not applied.
 perms_fix_dir() {
@@ -674,6 +705,7 @@ perms_enforce_from_fhs_spec() {
 
     local errors=0
     local fixed=0
+    _perms_dirs_scan "${!NFTBAN_FHS_DIRECTORIES[@]}"
 
     # Iterate through ALL paths defined in FHS spec
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
@@ -696,6 +728,9 @@ perms_enforce_from_fhs_spec() {
         if [[ "$exp_owner" != "root" ]] && ! id -u "$exp_owner" >/dev/null 2>&1; then
             _eff_owner="root"
         fi
+
+        # v1.242.1: a directory that the scan found right starts no process
+        _perms_dir_right "$path" "$_eff_owner:$exp_group" "$exp_mode" && continue
 
         # v1.241 FS-NOFOLLOW: created or corrected through the entered directory, never by name
         local _drc=0

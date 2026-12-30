@@ -92,6 +92,8 @@ _ah_umask="$(umask)"
 source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_permissions.sh" || true
 umask "$_ah_umask"
 if declare -F _perms_fix_dir >/dev/null 2>&1; then
+    # v1.242.1: one stat for all directories; only a missing, different or linked one is walked
+    _perms_dirs_scan "${!NFTBAN_FHS_DIRECTORIES[@]}"
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
         # Parse spec: mode|owner|group|description
         IFS='|' read -r exp_mode exp_owner exp_group _description <<< "${NFTBAN_FHS_DIRECTORIES[$path]}"
@@ -112,6 +114,7 @@ if declare -F _perms_fix_dir >/dev/null 2>&1; then
             log_warn "$_ah_who does not exist, skipping ownership fix for $path"
             IFS=: read -r exp_owner exp_group <<< "$(stat -c '%U:%G' "$path" 2>/dev/null)"
         fi
+        _perms_dir_right "$path" "$exp_owner:$exp_group" "$exp_mode" && continue
         _ah_rc=0
         _ah_out="$(PERMS_DROP_ACL=1 _perms_fix_dir "$path" "$exp_owner:$exp_group" "$exp_mode")" || _ah_rc=$?
         case "$_ah_rc" in
