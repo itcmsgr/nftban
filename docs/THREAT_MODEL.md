@@ -1,8 +1,8 @@
 # NFTBan Threat Model
 
-**Version:** 1.1
-**Last Updated:** 2026-12-21
-**Scope:** As of the v1.241 development tree. Sections not listed in the document history were written against v1.15.x and are under review.
+**Version:** 1.2
+**Last Updated:** 2026-12-30
+**Scope:** As of v1.242.1.
 **Authors:** NFTBan Security Team
 
 ---
@@ -28,7 +28,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 | Asset | Location | Sensitivity |
 |-------|----------|-------------|
 | nftables ruleset | Kernel memory | **CRITICAL** - Controls all network access |
-| Rule templates | `/var/lib/nftban/*.nft` | HIGH - Define firewall behavior |
+| Rule template | `/usr/lib/nftban/templates/nftables.conf.tpl` | HIGH - Define firewall behavior |
 | Port configurations | `/etc/nftban/ports.d/` | HIGH - Define allowed services |
 
 **Impact if compromised:** Attacker could allow/block arbitrary traffic, bypass all firewall protections, or cause denial of service.
@@ -38,7 +38,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 | Asset | Location | Sensitivity |
 |-------|----------|-------------|
 | Main config | `/etc/nftban/nftban.conf` | HIGH - Defines all paths and behaviors |
-| Module configs | `/etc/nftban/conf.d/*/` | MEDIUM - Per-module settings |
+| Module configs | `/etc/nftban/conf.d/` | MEDIUM - Per-module settings |
 | Whitelist entries | `/etc/nftban/whitelist.d/` | HIGH - IPs that bypass all blocking |
 | Blacklist entries | `/etc/nftban/blacklist.d/` | MEDIUM - Persistent bans |
 
@@ -200,9 +200,9 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 ```
 
 **Controls:**
-- Only `nftband` daemon has `CAP_NET_ADMIN` for nftables operations
+- `nftband` is the nftables writer in normal operation. `CAP_NET_ADMIN` is also held by `nftban-core` (file capability, `nftban` group only) and by the health, exporter and firewall-validate units, which read the ruleset
 - Netlink protocol enforces kernel-side validation
-- All nft operations serialized through single daemon
+- Bans and set changes are serialized through the daemon; the rebuild, restore, boot and repair paths write as root (see `ARCHITECTURE-NFT-POLICY.md`)
 
 ### 4.3 CLI to Daemon Boundary (IPC)
 
@@ -237,7 +237,8 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 - Socket permissions: `0660 root:nftban`
 - `SO_PEERCRED` validates caller UID/GID
 - Only root or `nftban` group members can connect
-- JSON schema validation on all requests
+- Each role may call only its own list of methods: root all; the operator (`nftban` group) the methods of the CLI, but no removal of whitelist entries; the `nftban` service account read methods and `sync`; the `suricata` account none (`cmd/nftband/daemon_ipc_authz.go`)
+- Requests are limited to 1 MB; parameters are checked by each method
 - Rate limiting: max 100 concurrent connections
 
 ### 4.4 External Logs to Parser Boundary
@@ -262,16 +263,16 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
                                           │  ← Trust Boundary
                          ┌────────────────▼────────────────┐
                          │        Log Parser Module        │
-                         │   - Regex-based IP extraction   │
-                         │   - net.ParseIP validation      │
+                         │   - Format-based IP extraction  │
+                         │   - netip.ParseAddr validation  │
                          │   - Whitelist pre-check         │
                          └─────────────────────────────────┘
 ```
 
 **Controls:**
-- IP addresses validated via Go's `net.ParseIP()` before any action
+- IP addresses validated via Go's `netip.ParseAddr()` or `net.ParseIP()` before any action
 - Usernames are not passed to shell commands
-- Regex patterns extract only IP portions, ignoring other log content
+- The detectors match fixed message forms and take the address from its fixed position; each detector reads only its own log source
 - Whitelist checked before banning
 
 ---
@@ -282,20 +283,20 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 
 **Surface:** Log monitor parses sshd, mail server, FTP server, and web server logs.
 
-**Code location:** `cli/lib/nftban/core/nftban_login_classic.sh`, `internal/loginmon/`
+**Code location:** `internal/loginmon/`
 
 **Potential attacks:**
 - Inject shell metacharacters in SSH usernames
 - Craft log entries to match ban patterns with legitimate IPs
-- Cause regex catastrophic backtracking (ReDoS)
+- Cause high CPU use with long or crafted lines
 
 **Mitigations in place:**
-1. **IP validation:** All IPs parsed via `net.ParseIP()` or validated regex before use
+1. **IP validation:** All IPs parsed via `netip.ParseAddr()` or `net.ParseIP()` before use
 2. **No shell interpolation:** Ban commands use parameterized execution, not string concatenation
-3. **Regex design:** Patterns extract IPs first, usernames are informational only
+3. **Fixed message forms:** A line must start with a known sshd or service message; over-long sshd messages are ignored
 4. **Whitelist protection:** Whitelisted IPs cannot be banned regardless of log content
 
-**Residual risk:** LOW - Parsers extract IPs via strict regex, validate with standard library.
+**Residual risk:** LOW - Parsers take the IP from a known position and validate it with the standard library.
 
 ### 5.2 Config File Parsing
 
@@ -308,7 +309,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 - Path traversal in config-specified paths
 
 **Mitigations in place:**
-1. **File permissions:** Config files owned by `root:root` with `0644`/`0755`
+1. **File permissions:** `/etc/nftban` and its directories are `root:nftban` `0750`, the files `0640` (`build/fhs-spec.yaml`)
 2. **ProtectSystem=strict:** Daemon cannot modify `/etc/nftban/` except `blacklist.d/` and `rules.d/`
 3. **Config validation:** Schema validation for critical settings
 4. **No user input in paths:** Paths hardcoded or from trusted config
@@ -319,7 +320,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 
 **Surface:** Unix socket accepts JSON commands for firewall operations.
 
-**Code location:** `cmd/nftband/main.go` (socket handling), `pkg/ipc/client.go`
+**Code location:** `cmd/nftband/daemon_socket.go`, `cmd/nftband/daemon_ipc_authz.go`, `pkg/ipc/client.go`
 
 **Potential attacks:**
 - Join `nftban` group to send malicious commands
@@ -328,7 +329,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 - Command injection via parameters
 
 **Mitigations in place:**
-1. **Group membership:** Only `root` and `nftban` group members can connect
+1. **Group membership:** Only `root` and `nftban` group members can connect, and each role has its own list of methods
 2. **SO_PEERCRED:** Peer credentials verified via kernel mechanism (not spoofable)
 3. **IP validation:** All IP parameters validated via `net.ParseIP()`
 4. **Method whitelist:** Only known methods accepted (unknown rejected)
@@ -353,7 +354,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 2. **Netlink API:** Uses typed Go library, not string concatenation
 3. **Atomic transactions:** Rules applied atomically via nftables transactions
 4. **Fail-secure:** Invalid operations leave existing rules in place
-5. **Single writer:** All operations serialized through daemon mutex
+5. **Single writer:** Bans and set changes are serialized through the daemon
 
 **Residual risk:** LOW - Go library handles escaping; validation prevents malformed rules.
 
@@ -371,8 +372,9 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 **Mitigations in place:**
 1. **Separate sets:** Feeds go to `blacklist_ipv4/ipv6`, not whitelist
 2. **IP validation:** Each entry parsed via `net.ParseIP()`/`net.ParseCIDR()`
-3. **Memory limits:** Daemon has GOMEMLIMIT and systemd MemoryMax
-4. **Feed review:** Administrators choose which feeds to enable
+3. **Range filter:** IPv4 ranges larger than /9 and private or reserved IPv4 ranges are dropped (`FilterProblematicCIDRs` in `internal/setsync/cidr.go`)
+4. **Memory limits:** CIDR limit per server size, GOMEMLIMIT and systemd MemoryMax
+5. **Feed review:** Administrators choose which feeds to enable
 
 **Residual risk:** MEDIUM - Malicious feed could cause over-blocking (DoS) but not under-blocking.
 
@@ -387,16 +389,16 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 **Attack:**
 1. Attacker connects to target SSH server
 2. Uses username: `Failed password for admin from 8.8.8.8 port 22`
-3. Login monitor regex incorrectly extracts `8.8.8.8` as attacker IP
+3. Login monitor incorrectly extracts `8.8.8.8` as attacker IP
 
 **Impact:** Legitimate IP (Google DNS) banned.
 
 **Mitigations:**
 - Login monitor extracts IP from message structure, not content
-- Regex patterns match specific sshd log formats
-- Whitelist includes common infrastructure IPs
+- The message must start with a known sshd phrase; a username that repeats such a phrase does not change the position from which the address is read
+- Whitelisted addresses are never banned
 
-**Status:** MITIGATED - Current regex: `Failed\ password\ for\ ([^[:space:]]+)\ from\ ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)` extracts IP from correct position.
+**Status:** MITIGATED - see `internal/loginmon/detector/ssh.go`.
 
 ### AC-2: Local User Firewall Manipulation
 
@@ -431,11 +433,10 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 - Feeds loaded into blacklist sets, subject to whitelist override
 - System IPs auto-whitelisted during install
 - Administrator review of enabled feeds
-- Memory limits prevent loading absurdly large feeds
+- IPv4 ranges larger than /9 and private or reserved IPv4 ranges are dropped before the load
+- CIDR limits per server size prevent loading absurdly large feeds
 
-**Status:** PARTIALLY MITIGATED - `0.0.0.0/0` would be blocked by memory limits but smaller malicious ranges could cause partial DoS.
-
-**Recommendation:** Add feed entry validation to reject RFC1918 ranges and overly broad CIDRs.
+**Status:** PARTIALLY MITIGATED - `0.0.0.0/0` is dropped by the range filter, but smaller malicious ranges could cause partial DoS. The range filter covers IPv4 only.
 
 ### AC-4: Race Condition in Ban/Unban
 
@@ -449,11 +450,10 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 **Impact:** Inconsistent state allowing bypass.
 
 **Mitigations:**
-- Single daemon with mutex serializes all operations
-- Persistence and nftables update in same atomic operation
-- State reconciliation on daemon restart
+- The daemon serializes the kernel operations
+- State reconciliation: `sync` and the daemon start bring the kernel sets in line with the files
 
-**Status:** MITIGATED - Single-writer architecture prevents race conditions.
+**Status:** MITIGATED - The kernel update and the file update are two steps; a difference between them is corrected by the next sync.
 
 ### AC-5: Suricata EVE Log Injection
 
@@ -468,7 +468,7 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 
 **Mitigations:**
 - Suricata generates EVE JSON, not raw packet content
-- NFTBan uses `jq` for JSON parsing with strict mode
+- NFTBan parses the lines as JSON (Go `encoding/json`, `jq` in the shell code)
 - Only specific fields (`src_ip`, `dest_ip`) extracted
 - IP fields validated via `net.ParseIP()`
 
@@ -566,22 +566,23 @@ NFTBan does **NOT** protect against:
 | Socket permissions | `0660 root:nftban` via systemd socket unit |
 | Peer credential validation | `SO_PEERCRED` syscall verifies UID/GID |
 | Group-based access | Only `nftban` group members can operate |
-| No network listeners | Daemon only listens on Unix socket |
+| Role-based methods | Each role may call only its own list of IPC methods |
+| Loopback HTTP only | Metrics and API listener on `127.0.0.1:9580`, without authentication; a non-loopback address is refused unless `NFTBAN_API_ALLOW_INSECURE_BIND=YES` is set |
 
 ### 9.2 Input Validation
 
 | Control | Implementation |
 |---------|----------------|
 | IP address validation | `net.ParseIP()` / `net.ParseCIDR()` |
-| JSON schema validation | Unknown fields rejected |
+| Request size | Limited to 1 MB; parameters checked by each method |
 | Method whitelist | Only known IPC methods accepted |
-| Timeout enforcement | 300s socket timeout, 90s request timeout |
+| Timeout enforcement | 300s socket timeout in the daemon, 90s default timeout in the client |
 
 ### 9.3 Privilege Separation
 
 | Control | Implementation |
 |---------|----------------|
-| Root services | `nftband` runs as root. Other units also run as root (boot, commit-confirm, rebuild recovery, maintenance, feeds, GeoIP, update apply and others); as of v1.241 10 of the 31 shipped service units in `install/systemd/` run as the unprivileged `nftban` user |
+| Root services | `nftband` runs as root. Other units also run as root (boot, commit-confirm, rebuild recovery, maintenance, feeds, GeoIP, update apply and others); as of v1.242.1 11 of the 32 shipped service units in `install/systemd/` run as the unprivileged `nftban` user |
 | Capability bounding | `nftband`: `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE` (`install/systemd/nftband.service`) |
 | Filesystem restrictions | `ProtectSystem=strict`, explicit `ReadWritePaths` |
 | No privilege escalation | `NoNewPrivileges=true` |
@@ -599,7 +600,7 @@ NFTBan does **NOT** protect against:
 
 | Control | Implementation |
 |---------|----------------|
-| Structured logging | JSON logs to journald |
+| Logging | Daemon log in journald; every change by an operator of the `nftban` group is logged with its user (`[OPERATOR]`) |
 | Ban audit trail | `/var/log/nftban/bans.log` |
 | IPC metrics | Prometheus metrics for request latency, errors |
 | Health checks | `nftban-health` validates system state |
@@ -619,19 +620,19 @@ NFTBan does **NOT** protect against:
 
 ```
 /etc/nftban/
-├── nftban.conf              # Main config (root:root 0644)
-├── whitelist.d/             # Whitelisted IPs (root:root 0755)
+├── nftban.conf              # Main config (root:nftban 0640)
+├── whitelist.d/             # Whitelisted IPs (root:nftban 0750)
 ├── blacklist.d/             # Persistent bans (root:nftban 0750)
-├── conf.d/                  # Module configs (root:root 0755)
+├── conf.d/                  # Module configs (root:nftban 0750)
 │   ├── portscan/
 │   ├── ddos/
 │   └── login/
-└── ports.d/                 # Port configs (root:root 0755)
+└── ports.d/                 # Port configs (root:nftban 0750)
 
 /var/lib/nftban/
 ├── state/install_state      # Result of the last installation or repair
 ├── source_index.jsonl       # Element source tracking
-└── *.nft                    # Rule templates
+└── backup/                  # Firewall backups (root:nftban 0750)
 
 /run/nftban/
 └── nftband.sock             # IPC socket (root:nftban 0660)
@@ -648,8 +649,8 @@ NFTBan does **NOT** protect against:
 
 ## Appendix B: References
 
-- [SECURITY.md](/SECURITY.md) - Vulnerability reporting and security policy
-- [ARCHITECTURE-NFT-POLICY.md](/ARCHITECTURE-NFT-POLICY.md) - Single-writer architecture
+- [SECURITY.md](../SECURITY.md) - Vulnerability reporting and security policy
+- [ARCHITECTURE-NFT-POLICY.md](ARCHITECTURE-NFT-POLICY.md) - Single-writer architecture
 - [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/systemd.exec.html) - Service hardening
 - [nftables wiki](https://wiki.nftables.org/) - nftables internals
 - [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html) - Unix socket credentials
@@ -662,3 +663,4 @@ NFTBan does **NOT** protect against:
 |---------|------|---------|
 | 1.0 | 2026-02-16 | Initial threat model based on v1.15.x codebase |
 | 1.1 | 2026-12-21 | Scope line added. Section 1: connection caps are per source, not host-wide; ban operations, not all nftables operations, go through `nftband`. Section 9.3: root services and capability bounding stated per unit. |
+| 1.2 | 2026-12-30 | All sections checked against v1.242.1: file permissions, IPC roles, HTTP listener, feed range filter, login detectors, holders of `CAP_NET_ADMIN`. |

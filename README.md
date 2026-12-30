@@ -205,6 +205,7 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
   or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
   the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
   hand with `copytruncate` is **not** a verified workaround.
+
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
 
@@ -308,8 +309,13 @@ Whitelist both IPv4 and IPv6 management addresses where applicable.
 |---|---|---|
 | **PROTECTED** | All axes pass, system capable of enforcement | 0 |
 | **IDLE** | All axes pass, no relevant traffic | 0 |
+| **CONVERGING** | A module mode change is still being applied; the state settles by itself | 0 |
 | **DEGRADED** | One or more axes fail | 1 |
+| **EMERGENCY** | The boot emergency ruleset is loaded instead of the full ruleset | 1 |
 | **DOWN** | Critical failure | 2 |
+| **UNKNOWN** | The kernel state could not be inspected | 2 |
+
+The exit codes are those of `/usr/lib/nftban/bin/nftban-validate`.
 
 ```bash
 nftban health           # 4-axis truth table
@@ -327,9 +333,9 @@ bounded daemon or journal observations where defined by the module contract.
 
 Current scope boundaries:
 
-- **Portscan:** detection runs as a Go daemon module; kernel-attributable enforcement evidence is limited, so validator visibility is bounded by the module contract.
+- **Portscan:** the validator reads the kernel counters of the detection rules (`portscan_syn_eligible`, `portscan_syn_logged`). They show that traffic is observed, not that a source was banned.
 - **Login Monitoring:** combines kernel, daemon, source-visibility, and bounded journal evidence. Quiet traffic and unavailable input sources are distinguished according to the current health contract.
-- **Blacklist:** shared counters — per-source attribution is not possible from the kernel alone.
+- **Blacklist:** manual and detector bans have one drop counter (`input_blacklist_manual_drop`), feeds and GeoBan another (`input_blacklist_drop`). Which module or feed caused a drop is not visible from the kernel alone.
 
 The validator reports observable truth, not complete system behavior.
 

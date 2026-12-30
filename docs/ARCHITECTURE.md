@@ -27,9 +27,10 @@ Linux Intrusion Prevention System (IPS) and firewall manager built on nftables.
 +==============================================================================+
 
 Key Principle: Single Writer Architecture
-  - Only nftband daemon writes to nftables (CAP_NET_ADMIN)
-  - CLI and all other components communicate via Unix socket IPC
-  - Ensures atomic rule updates and prevents race conditions
+  - In normal operation the nftband daemon is the nftables writer
+  - The CLI sends bans and set changes to it over the Unix socket
+  - Exceptions run as root: firewall rebuild/restore, boot, repair
+    (docs/ARCHITECTURE-NFT-POLICY.md lists them)
 ```
 
 ---
@@ -70,7 +71,7 @@ Key Principle: Single Writer Architecture
 |  |  /usr/lib/nftban/core/        - Detection modules (login, ddos, scan)   | |
 |  |  /usr/lib/nftban/helpers/     - Utility scripts (audit, trace, queue)   | |
 |  |  /usr/lib/nftban/exporters/   - Metrics exporters (unified, prometheus) | |
-|  |  /usr/lib/nftban/setup/       - Installation helpers                    | |
+|  |  /usr/lib/nftban/setup/       - Setup of external monitoring tools      | |
 |  +-------------------------------------------------------------------------+ |
 |                                                                              |
 |  GO CODE                                                                      |
@@ -79,7 +80,7 @@ Key Principle: Single Writer Architecture
 |  |             ipc/      - IPC client (external Go integrators)            | |
 |  |             version/  - version information                             | |
 |  |                                                                          | |
-|  |  internal/  ~55 packages, deliberately NOT importable. Includes:        | |
+|  |  internal/  ~60 packages, deliberately NOT importable. Includes:        | |
 |  |             nftbackend/ - the ONLY authorized nftables WRITE location    | |
 |  |             validator/  - zero-side-effect kernel truth validator        | |
 |  |             installer/  - install/update/restore lifecycle               | |
@@ -116,8 +117,8 @@ Key Principle: Single Writer Architecture
        |                          |                         |                    |
        |                          |                         |  nft add element   |
        |                          |                         |  ip nftban         |
-       |                          |                         |  blacklist_ipv4    |
-       |                          |                         |  { 192.0.2.10 }    |
+       |                          |                         |  blacklist_manual  |
+       |                          |                         |  _ipv4 {192.0.2.10}|
        |                          |                         |------------------->|
        |                          |                         |                    |
        |                          |                         |<--- OK ------------|
@@ -143,14 +144,14 @@ Key Principle: Single Writer Architecture
        |  from 198.51.100.8   |                      |                   |
        |--------------------->|                      |                   |
        |                      |                      |                   |
-       |                      |  Threshold exceeded  |                   |
-       |                      |  (5 failures/5min)   |                   |
+       |                      |  Score threshold     |                   |
+       |                      |  reached (45)        |                   |
        |                      |--------------------->|                   |
        |                      |                      |                   |
        |                      |                      |  BanEvent{        |
        |                      |                      | IP: 198.51.100.8  |
        |                      |                      |    Reason: login  |
-       |                      |                      |    Duration: 1h   |
+       |                      |                      |    Duration: 15m  |
        |                      |                      |  }                |
        |                      |                      |------------------>|
        |                      |                      |                   |
@@ -165,9 +166,10 @@ Key Principle: Single Writer Architecture
 Detection Modules:
   - Login Monitor    : Tracks SSH/auth failures from journal/logs
   - Port Scan        : Detects port scanning (classic or Suricata)
-  - DDoS             : Detects flood attacks (classic or Suricata)
-  - Bot Scan         : Detects automated bot behavior patterns
-  - Suricata         : IDS/IPS integration for advanced detection
+  - DDoS             : Kernel rate limits and penalty scan (classic or Suricata)
+  - Bot Guard        : Classifies HTTP connection behavior (nftables HTTP sets)
+  - Bot Scan         : Detects exploit probes and bad bots in web access logs
+  - Suricata         : Reads alerts of an external Suricata IDS
 ```
 
 ### 3.3 Metrics Collection Flow
@@ -191,9 +193,10 @@ Detection Modules:
      +-------------+  +-------------+  +---------------+
 
 Exporters (cli/lib/nftban/exporters/):
-  - nftban_unified_exporter.sh      - Main collector/exporter (Prometheus + textfile)
+  - nftban_unified_exporter.sh      - Main collector/exporter (Prometheus + textfile);
+                                      its parts: _collect.sh, _export.sh, _helpers.sh
   - nftban_exporter_json_compat.sh  - Legacy JSON compatibility layer (dynamic/inventory/combined.json)
-  - nftban_*_exporter.sh            - Module-specific exporters
+  - nftban_export_profile_pro.sh    - Export profile for NFTBan Pro
 ```
 
 ---
@@ -214,8 +217,8 @@ Exporters (cli/lib/nftban/exporters/):
  |   +------------------+                                                     |
  |           ^                                                                |
  +-----------|-----------------------------------------------------------------+
-             | CAP_NET_ADMIN (only nftband has this)
-             |
+             | CAP_NET_ADMIN (nftband writes; see 4.1 for
+             | the other holders)
  +-----------|-----------------------------------------------------------------+
  |           |              USER SPACE - ROOT BOUNDARY                        |
  |           |                                                                |
@@ -236,8 +239,9 @@ Exporters (cli/lib/nftban/exporters/):
  |   | (bash scripts) |    |  (Go binary)   |    |                  |         |
  |   +----------------+    +----------------+    +------------------+         |
  |                                                                            |
- |   Capabilities: CAP_NET_ADMIN (ambient)                                    |
- |   User: nftban (system user)                                               |
+ |   nftban CLI: rights of the user who runs it (root or nftban group)        |
+ |   nftban-core: file capability CAP_NET_ADMIN, group nftban only            |
+ |   nftban-health: system user nftban, ambient CAP_NET_ADMIN                 |
  |   Group membership required for socket access                              |
  |                                                                            |
  +---------------------------------------------------------------------------+
@@ -250,8 +254,9 @@ Exporters (cli/lib/nftban/exporters/):
  |   |    (group)     |    |                |                                 |
  |   +----------------+    +----------------+                                 |
  |                                                                            |
- |   Read-only access to logs and status only                                 |
- |   Cannot modify firewall rules                                             |
+ |   nftban-auditor: systemctl status/show of the NFTBan units (polkit) and   |
+ |   /var/lib/nftban/reports/auditors; it cannot run the nftban CLI           |
+ |   Regular users: no access to the CLI, the socket or the configuration     |
  |                                                                            |
  +---------------------------------------------------------------------------+
 
@@ -259,7 +264,8 @@ Socket Access Control:
   - Path:        /run/nftban/nftband.sock
   - Permissions: 0660 (owner + group read/write)
   - Ownership:   root:nftban
-  - Validation:  SO_PEERCRED checks client UID/GID
+  - Validation:  SO_PEERCRED checks client UID/GID; each role may call only
+                 its own list of methods (cmd/nftband/daemon_ipc_authz.go)
 ```
 
 ### 4.1 Privilege Model
@@ -269,6 +275,7 @@ Socket Access Control:
 | `nftband` | root | CAP_NET_ADMIN, CAP_DAC_OVERRIDE | nftables rule management |
 | `nftban-health` | nftban | CAP_NET_ADMIN | Health monitoring |
 | `nftban-unified-exporter` | nftban | CAP_NET_ADMIN | Metrics collection |
+| `nftban-firewall-validate` | root | CAP_NET_ADMIN | Validation on demand for the `nftban` group |
 | `nftban CLI` | varies | via IPC | User commands |
 
 ---
@@ -288,11 +295,14 @@ CONFIGURATION (/etc/nftban/)
 |  +-- conf.d/                  # Module configurations                        |
 |  |   +-- banner.conf          # CLI banner settings                          |
 |  |   +-- connectors.conf      # External connector settings                  |
+|  |   +-- feeds.conf           # Threat feed definitions and settings         |
 |  |   +-- mail.conf            # Email notification settings                  |
 |  |   +-- stats.conf           # Statistics settings                          |
 |  |   +-- trust.conf           # Trust/whitelist settings                     |
 |  |   +-- update.conf          # Auto-update settings                         |
+|  |   +-- watchdog.conf        # Resource watchdog settings                   |
 |  |   +-- zabbix.conf          # Zabbix monitoring settings                   |
+|  |   +-- botguard/            # HTTP bot guard configs                       |
 |  |   +-- botscan/             # Bot scan module configs                      |
 |  |   +-- ddos/                # DDoS detection configs                       |
 |  |   +-- geoban/              # Country blocking configs                     |
@@ -302,16 +312,20 @@ CONFIGURATION (/etc/nftban/)
 |  |   +-- portscan/            # Port scan detection configs                  |
 |  |   +-- rbl/                 # RBL (blocklist) settings                     |
 |  |   +-- suricata/            # Suricata IDS settings                        |
+|  |   +-- tunnel/              # DNS tunnel detection settings                |
 |  +-- blacklist.d/             # Blacklisted IPs (daemon-writable)            |
 |  +-- whitelist.d/             # Whitelisted IPs (admin-managed)              |
-|  +-- feeds.d/                 # Threat feed definitions                      |
-|  +-- ports.d/                 # Port allow/deny rules                        |
+|  +-- geoban.d/                # Banned countries                             |
+|  +-- ports.d/                 # Port allow rules                             |
+|  +-- access.d/                # Per-IP port access rules                     |
+|  +-- forward.d/               # Forwarding allows                            |
+|  +-- rules.d/                 # Custom nftables rules                        |
 |  +-- patterns.d/              # Operator pattern files (BotScan: override.   |
 |  |                            #  local + own *.patterns; shipped rules are   |
 |  |                            #  /usr/lib/nftban/data/botscan_* as of 1.234) |
 |  +-- connectors/              # External connector configs                   |
 |  +-- distros/                 # Distribution-specific configs                |
-|  +-- suricata/                # Suricata rule files                          |
+|  +-- suricata/                # Suricata profiles and rule files             |
 +-----------------------------------------------------------------------------+
 
 RUNTIME DATA (/var/lib/nftban/)
@@ -319,62 +333,69 @@ RUNTIME DATA (/var/lib/nftban/)
 |  /var/lib/nftban/                                                            |
 |  +-- state/                   # Persistent state (bans, counters)            |
 |      +-- install_state        # Result of the last installation or repair    |
-|  +-- snapshots/               # Firewall snapshots for rollback              |
+|  +-- backup/                  # Firewall backups (used by firewall restore)  |
+|  +-- snapshots/               # Configuration and statistics snapshots       |
 |  +-- feeds/                   # Downloaded threat feed data                  |
 |  +-- geoip/                   # GeoIP database files                         |
-|  +-- rulesets/                # Generated .nft rulesets                      |
+|  +-- stats/                   # Daemon statistics and history                |
+|  +-- queue/                   # Task queue                                   |
+|  +-- reports/                 # Generated reports                            |
+|  +-- generated/               # Generated policy files                       |
 +-----------------------------------------------------------------------------+
 
 RUNTIME (/run/nftban/)
 +-----------------------------------------------------------------------------+
 |  /run/nftban/                                                                |
 |  +-- nftband.sock             # IPC Unix socket (0660 root:nftban)           |
-|  +-- metrics/                 # Runtime metrics                              |
-|  /run/nftban-writers/          # root:nftban 2710                            |
+|  +-- set_counts.json          # Cached set sizes                             |
+|  /run/nftban-writers/         # root:nftban 2710                             |
 |  +-- nftband.pid              # Daemon PID file                              |
+|  +-- nft_writers.lock         # Lock shared by the nftables writers          |
 +-----------------------------------------------------------------------------+
 
 LOGS (/var/log/nftban/)
 +-----------------------------------------------------------------------------+
 |  /var/log/nftban/                                                            |
 |  +-- nftban.log               # Main application log                         |
-|  +-- ban.log                  # Ban/unban actions                            |
-|  +-- health.log               # Health check results                         |
+|  +-- bans.log                 # Ban/unban history                            |
+|  +-- feeds.log, botscan.log   # and other module logs                        |
+|  +-- suricata/                # EVE JSON written by an external Suricata     |
 +-----------------------------------------------------------------------------+
 
 LIBRARIES (/usr/lib/nftban/)
 +-----------------------------------------------------------------------------+
 |  /usr/lib/nftban/                                                            |
-|  +-- bin/                     # Go binaries (nftban-core, nftban-feeds)      |
+|  +-- bin/                     # Go binaries (nftband, nftban-core, ...)      |
+|  +-- sbin/                    # Helper programs run by the systemd units     |
 |  +-- cli/                     # CLI command modules (cmd_*.sh)               |
 |  +-- lib/                     # Shared Bash libraries                        |
 |  +-- core/                    # Core detection modules                       |
 |  +-- exporters/               # Metrics exporters                            |
 |  +-- helpers/                 # Utility scripts                              |
-|  +-- setup/                   # Installation helpers                         |
-|  +-- cron/                    # Cron job scripts                             |
+|  +-- setup/                   # Setup of external monitoring tools           |
+|  +-- cron/                    # maintenance.sh (run by a systemd timer)      |
 |  +-- data/                    # Static data files                            |
 |  +-- health/                  # Health check scripts                         |
 |  +-- tests/                   # Test suites                                  |
 +-----------------------------------------------------------------------------+
 
-SYSTEMD UNITS (/etc/systemd/system/ or /lib/systemd/system/)
+SYSTEMD UNITS (/usr/lib/systemd/system/; full list: docs/systemd/UNITS.md)
 +-----------------------------------------------------------------------------+
 |  Core Services:                                                              |
 |  +-- nftband.service          # Main daemon                                  |
 |  +-- nftband.socket           # Socket activation unit                       |
 |  +-- nftban-firewall-init     # Firewall initialization                      |
 |                                                                              |
-|  Detection Services:                                                         |
-|  +-- nftban-login-monitor     # Login failure detection                      |
-|  +-- nftban-suricata          # Suricata integration                         |
+|  Detection (the other detectors run inside nftband):                         |
+|  +-- nftban-botscan-collector # Reads new web access log lines               |
+|  +-- nftban-botscan           # Analyses them                                |
 |                                                                              |
 |  Maintenance Timers:                                                         |
 |  +-- nftban-health.timer      # Periodic health checks                       |
 |  +-- nftban-maintenance.timer # Cleanup and maintenance                      |
 |  +-- nftban-core-feeds.timer  # Threat feed updates                          |
 |  +-- nftban-core-geoip.timer  # GeoIP database updates                       |
-|  +-- nftban-snapshot.timer    # Periodic snapshots                           |
+|  +-- nftban-snapshot.timer    # Config and stats snapshots (off by default)  |
 |  +-- nftban-unified-exporter  # Metrics export                               |
 |  +-- nftban-watchdog.timer    # Self-monitoring                              |
 +-----------------------------------------------------------------------------+
@@ -384,7 +405,8 @@ SYSTEMD UNITS (/etc/systemd/system/ or /lib/systemd/system/)
 
 ## 6. IPC Protocol
 
-The daemon communicates via a JSON-based protocol over Unix socket:
+The daemon communicates via a JSON-based protocol over Unix socket. `timeout` is in seconds;
+0 or no value means a permanent element:
 
 ### Request Format
 ```json
@@ -392,7 +414,7 @@ The daemon communicates via a JSON-based protocol over Unix socket:
   "method": "ban",
   "params": {
     "ip": "192.0.2.10",
-    "duration": "1h",
+    "timeout": 3600,
     "reason": "port scan"
   }
 }
@@ -404,8 +426,10 @@ The daemon communicates via a JSON-based protocol over Unix socket:
   "success": true,
   "data": {
     "ip": "192.0.2.10",
-    "banned_at": "2025-02-16T12:00:00Z",
-    "expires_at": "2025-02-16T13:00:00Z"
+    "set": "blacklist_manual_ipv4",
+    "status": "banned",
+    "permanent": false,
+    "protected": false
   }
 }
 ```
@@ -418,9 +442,15 @@ The daemon communicates via a JSON-based protocol over Unix socket:
 | `unban` | Remove a ban |
 | `status` | Get current status |
 | `stats` | Get statistics |
-| `list` | List banned IPs |
-| `flush` | Flush all bans |
-| `sync` | Sync state from cluster |
+| `check`, `explain_ip` | Tell where an address is listed |
+| `add_element`, `delete_element`, `flush_set`, `replace_set` | Change a set |
+| `add_port_element`, `delete_port_element` | Change the open ports |
+| `access_allow`, `access_revoke` | Per-IP port access |
+| `apply_ruleset` | Load an `.nft` file (root) |
+| `sync`, `reconcile` | Bring the kernel sets in line with the files |
+| `reload` | Reload the configuration |
+
+The full list is in `cmd/nftband/daemon_dispatch.go`.
 
 ---
 
@@ -445,7 +475,8 @@ The daemon communicates via a JSON-based protocol over Unix socket:
 
   Socket Failure                 CLI operations fail gracefully
       |                          Firewall rules unaffected
-      +------>  Fallback         Emergency mode available (manual nft)
+      +------>  Fallback         Recovery as root: docs/operator/
+                                 EMERGENCY_RECOVERY_AND_ROLLBACK.md
 
   Rule Update Fail               nftables transaction rolls back
       |                          Previous ruleset remains active
@@ -486,9 +517,10 @@ Modules:
   | Module         | Source                                 | Detection Type   |
   +----------------+----------------------------------------+------------------+
   | login          | journal/auth.log                       | Failed logins    |
-  | portscan       | kernel logs / Suricata                 | Port scanning    |
-  | ddos           | conntrack / Suricata                   | Flood attacks    |
-  | botscan        | web logs                               | Bot behavior     |
+  | portscan       | kernel log (journal) / Suricata        | Port scanning    |
+  | ddos           | nftables meters / Suricata             | Flood attacks    |
+  | botguard       | nftables HTTP sets                     | HTTP abuse       |
+  | botscan        | web access logs                        | Exploit probes   |
   | suricata       | EVE JSON logs                          | IDS alerts       |
   +----------------+----------------------------------------+------------------+
 ```
@@ -498,7 +530,8 @@ Modules:
 ```
   +----------------+     +------------------+     +------------------+
   |   Suricata     | --> |  EVE JSON Logs   | --> |   NFTBan Parse   |
-  |     IDS        |     | /var/log/suricata|     |   (Go/Bash)      |
+  |  IDS (external)|     | /var/log/nftban/ |     |   (Go/Bash)      |
+  |                |     | suricata/        |     |                  |
   +----------------+     +------------------+     +------------------+
                                                           |
                                                           v
@@ -521,7 +554,7 @@ Detection Tiers:
 ```
 nftban/
 +-- cmd/                    # Go binaries (7)
-|   +-- nftband/                  # Daemon - sole nftables writer in normal operation
+|   +-- nftband/                  # Daemon - nftables writer in normal operation
 |   +-- nftban-core/              # Fast CLI operations
 |   +-- nftban-installer/         # Install/update/restore lifecycle
 |   +-- nftban-validate/          # Kernel truth validator (zero-side-effect)
@@ -529,18 +562,19 @@ nftban/
 |   +-- nftban-detect-ssh-ports/  # Shared SSH port detector (read-only)
 |   +-- validate-test/            # Validator test harness
 +-- pkg/                    # PUBLIC Go boundary: ipc/ and version/ ONLY
-+-- internal/               # ~55 packages, not externally importable
++-- internal/               # ~60 packages, not externally importable
 +-- cli/                    # Bash CLI components
 |   +-- sbin/               # Main nftban script
 |   +-- lib/nftban/         # Install-mirror layout (see README.md)
-|   +-- etc/nftban/         # Config templates
 +-- etc/nftban/             # Default configs
 +-- install/                # Installation resources
 |   +-- systemd/            # Unit files
-|   +-- polkit/             # Polkit rules
+|   +-- nftables/           # Firewall template
+|   +-- config/             # nftban.conf, feeds.conf, logrotate files
+|   +-- apparmor/, selinux/ # Security profiles
 |   +-- bash-completion/    # Shell completion
-+-- packaging/              # DEB/RPM packaging
-+-- build/                  # Build artifacts
++-- packaging/              # DEB/RPM packaging, polkit rules
++-- build/                  # Path specification and build generators
 +-- docs/                   # Documentation
 ```
 
@@ -553,7 +587,8 @@ nftban/
 | `cli/sbin/nftban` | `/usr/sbin/nftban` |
 | `cli/lib/nftban/` | `/usr/lib/nftban/` |
 | `etc/nftban/` | `/etc/nftban/` |
-| `install/systemd/` | `/etc/systemd/system/` |
+| `install/systemd/` | `/usr/lib/systemd/system/` |
+| `install/nftables/` | `/usr/lib/nftban/templates/` |
 
 ---
 
@@ -561,7 +596,7 @@ nftban/
 
 - **Current Version**: See `/VERSION` file
 - **Config Schema**: Module configs in `/etc/nftban/conf.d/`
-- **API Version**: v1 (HTTP API and IPC)
+- **API Version**: v1 (HTTP API)
 
 ---
 
@@ -570,3 +605,4 @@ nftban/
 | Date | Version | Author | Changes |
 |------|---------|--------|---------|
 | 2025-02-16 | 1.0.0 | Generated | Initial architecture document |
+| 2026-12-30 | 1.242.1 | Antonios Voulvoulis | Paths, units, IPC methods and privilege model checked against the source |

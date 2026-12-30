@@ -62,7 +62,7 @@ It is **diagnostic only**.
 | match | Evidence agrees with validator |
 | mismatch | Evidence contradicts validator |
 | warning | Suspicious but explainable |
-| expected_limitation | Not provable (portscan) |
+| expected_limitation | Not provable by this layer (always returned for portscan) |
 | unknown | Insufficient evidence |
 
 ### Rules
