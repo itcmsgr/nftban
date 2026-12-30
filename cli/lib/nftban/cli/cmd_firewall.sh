@@ -720,7 +720,7 @@ _firewall_set_elements() {
     if ! command -v perl >/dev/null 2>&1; then
         echo "ERROR: required runtime dependency 'perl' is unavailable — service-port" >&2
         echo "  element rendering cannot be completed. Existing firewall preserved." >&2
-        echo "  Install it (EL: dnf install perl-interpreter) then retry: nftban firewall rebuild" >&2
+        echo "  Install it (EL: dnf install perl-interpreter, SUSE: zypper install perl) then retry: nftban firewall rebuild" >&2
         return 1
     fi
     csv="${csv#"${csv%%[![:space:]]*}"}"; csv="${csv%"${csv##*[![:space:]]}"}"  # trim
@@ -4696,7 +4696,7 @@ _firewall_rebuild_core() {
             if command -v perl >/dev/null 2>&1; then
                 echo "  Fix: ensure ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core is present and SSH port is detectable, then retry: nftban firewall rebuild" >&2
             else
-                echo "  Fix: install the missing 'perl' interpreter (EL: dnf install perl-interpreter), then retry: nftban firewall rebuild" >&2
+                echo "  Fix: install the missing 'perl' interpreter (EL: dnf install perl-interpreter, SUSE: zypper install perl), then retry: nftban firewall rebuild" >&2
             fi
             # PREVALIDATION_FAILED-class: no kernel mutation, no recovery marker.
             rm -f "$tmp_conf"
@@ -6135,7 +6135,7 @@ firewall_record() {
 
     # Ensure jq is available (required for JSON generation)
     if ! command -v jq &>/dev/null; then
-        echo "ERROR: jq is required for schema recording. Install with: apt install jq" >&2
+        echo "ERROR: jq is required for schema recording. Install the package jq (apt, dnf or zypper install jq)" >&2
         return 1
     fi
 
@@ -6468,7 +6468,7 @@ _firewall_record_diff() {
     fi
 
     if ! command -v jq &>/dev/null; then
-        echo "ERROR: jq is required for schema diff. Install with: apt install jq" >&2
+        echo "ERROR: jq is required for schema diff. Install the package jq (apt, dnf or zypper install jq)" >&2
         return 1
     fi
 

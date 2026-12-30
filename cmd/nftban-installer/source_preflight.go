@@ -88,7 +88,7 @@ func checkSourceTools(exec executor.Executor) error {
 		return nil
 	}
 	return fmt.Errorf("perl is missing and the firewall rebuild needs it. Install it and repeat: " +
-		"'dnf install perl-interpreter' (EL) or 'apt install perl' (Debian, Ubuntu)")
+		"'dnf install perl-interpreter' (EL) or 'apt install perl' (Debian, Ubuntu) or 'zypper install perl' (SUSE)")
 }
 
 // loadSourceSELinuxModule builds and loads the policy module of the source tree, as the RPM
@@ -114,7 +114,7 @@ func loadSourceSELinuxModule(exec executor.Executor, srcDir string, log *logging
 
 func buildAndLoadSELinuxModule(exec executor.Executor, tree string) error {
 	if !exec.FileExists(selinuxDevelMakefile) {
-		return fmt.Errorf("the policy tools are missing, run 'dnf install selinux-policy-devel make' and repeat")
+		return fmt.Errorf("the policy tools are missing, run 'dnf install selinux-policy-devel make' (SUSE: zypper install) and repeat")
 	}
 	// Built in a temporary directory, never in the source tree.
 	dir := strings.TrimSpace(exec.Run("mktemp", "-d", "/var/tmp/nftban-selinux.XXXXXX").Stdout)

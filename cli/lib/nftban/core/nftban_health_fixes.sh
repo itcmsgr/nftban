@@ -149,7 +149,7 @@ nftban_health_fix_auditor_acls() {
     # Check if setfacl is available
     if ! command -v setfacl &>/dev/null; then
         echo "  ⚠ setfacl not available - skipping auditor ACL setup"
-        echo "    Install acl package: apt install acl / dnf install acl"
+        echo "    Install acl package: apt install acl / dnf install acl / zypper install acl"
         return 0
     fi
 

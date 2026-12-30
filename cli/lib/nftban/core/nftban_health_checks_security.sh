@@ -538,6 +538,7 @@ nftban_health_check_polkit() {
         polkit_issues+=("Polkit not installed - privilege separation unavailable")
         polkit_issues+=("FIX (Debian/Ubuntu): apt install polkitd  (or policykit-1 on older releases)")
         polkit_issues+=("FIX (RHEL/Rocky/Fedora): dnf install polkit")
+        polkit_issues+=("FIX (openSUSE/SLES): zypper install polkit")
         # Downgrade to WARNING if running as root (polkit optional for root)
         if [[ $EUID -eq 0 ]]; then
             polkit_issues+=("INFO: Running as root - polkit is optional unless enabling group access")

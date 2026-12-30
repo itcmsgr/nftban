@@ -112,20 +112,22 @@ nftban_system_enable() {
             ;;
         suricata)
             echo "Enabling Suricata IDS..."
+            # v1.243: checked first. The setting was written as "true" and the exit code was 0 without Suricata.
+            if ! command -v suricata &>/dev/null; then
+                echo "ERROR: Suricata is not installed; nothing was changed." >&2
+                echo "  Install the package suricata, then run: nftban enable suricata" >&2
+                echo "  openSUSE Leap 16.1: it is not in the main repository, only in server:monitoring." >&2
+                return 1
+            fi
             if declare -f _nftban_set_config &>/dev/null; then
                 _nftban_set_config "SURICATA_ENABLED" "true"
             fi
-            if command -v suricata &>/dev/null; then
-                systemctl enable suricata.service 2>/dev/null || true
-                if ! systemctl start suricata.service 2>/dev/null; then
-                    echo "ERROR: suricata.service was not started. See: systemctl status suricata.service" >&2
-                    return 1
-                fi
-                echo "  Suricata management enabled"
-            else
-                echo "  WARNING: Suricata not installed"
-                echo "  Install the suricata package from your distribution, then run: nftban enable suricata"
+            systemctl enable suricata.service 2>/dev/null || true
+            if ! systemctl start suricata.service 2>/dev/null; then
+                echo "ERROR: suricata.service was not started. See: systemctl status suricata.service" >&2
+                return 1
             fi
+            echo "  Suricata management enabled"
             ;;
         login)
             echo "Enabling login monitoring..."

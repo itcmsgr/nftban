@@ -568,7 +568,7 @@ nftban_tunnel_scan() {
             [[ -n "$resolvers" ]] && echo "  Current resolvers: ${resolvers}"
             echo ""
             echo "  To use tunnel scanning, install a local resolver:"
-            echo "    apt install unbound   # or: yum install unbound"
+            echo "    apt install unbound   # or: yum install unbound, zypper install unbound"
             echo "  Then: nftban tunnel enable"
         fi
         return 1

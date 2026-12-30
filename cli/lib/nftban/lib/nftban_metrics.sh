@@ -325,6 +325,17 @@ nftban_metrics_install_deps() {
             nftban_metrics_install_from_binaries "$verbose"
             return $?
             ;;
+        opensuse-leap|sles)
+            # The names and the install command come from the distribution profile.
+            # shellcheck source=/dev/null
+            if ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_distro_config.sh" && nftban_distro_install_packages "$(nftban_distro_get_package prometheus)" "$(nftban_distro_get_package node_exporter)" ) &>/dev/null; then
+                [[ "$verbose" == "true" ]] && echo "  ✓ Dependencies installed from the zypper repositories"
+                return 0
+            fi
+            [[ "$verbose" == "true" ]] && echo "  ⚠️  zypper install failed, trying binary installation..."
+            nftban_metrics_install_from_binaries "$verbose"
+            return $?
+            ;;
         fedora)
             # Fedora has Prometheus in repos
             if dnf install -y prometheus golang-github-prometheus-node-exporter &>/dev/null; then

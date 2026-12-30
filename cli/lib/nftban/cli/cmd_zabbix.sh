@@ -335,6 +335,10 @@ _cmd_zabbix_setup() {
         case "$distro_id" in
             debian|ubuntu) apt-get install -y ncat &>/dev/null && echo "  [OK] ncat installed" || prereq_warnings+="  [WARN] apt install ncat failed\n" ;;
             centos|rhel|rocky|almalinux|fedora) dnf install -y nmap-ncat &>/dev/null && echo "  [OK] ncat installed" || prereq_warnings+="  [WARN] dnf install nmap-ncat failed\n" ;;
+            opensuse-leap|sles)
+                # shellcheck source=/dev/null
+                if ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_distro_config.sh" && nftban_distro_install_packages "$(nftban_distro_get_package ncat)" ) &>/dev/null; then echo "  [OK] nc installed"
+                else prereq_warnings+="  [WARN] zypper install netcat-openbsd failed\n"; fi ;;
             *) prereq_warnings+="  [WARN] Install ncat for Zabbix: apt/dnf install ncat\n" ;;
         esac
     fi
@@ -632,7 +636,7 @@ EOF
         echo "  zabbix_sender: ✅ $sender_version"
     else
         echo "  zabbix_sender: ⚠️  Not installed (using native protocol)"
-        echo "                 Install: apt install zabbix-sender  # or yum/dnf"
+        echo "                 Install: apt install zabbix-sender  # or yum/dnf; SUSE: its repository has zabbix-agent only"
     fi
     echo ""
 

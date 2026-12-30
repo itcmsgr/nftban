@@ -273,6 +273,7 @@ In CLI-only mode (bash scripts only), this feature is unavailable.
 The nftban-core package ships it. To restore it, reinstall the package from a root shell:
   RHEL family:    dnf reinstall nftban-core
   Debian, Ubuntu: apt install --reinstall nftban-core
+  openSUSE, SLES: zypper install --force <the nftban .rpm file>
 EOF
         fi
         return 1

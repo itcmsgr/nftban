@@ -185,6 +185,7 @@ main_menu() {
         echo "For better experience, install whiptail:"
         echo "  → dnf install newt        # RHEL/Rocky/Alma/Fedora"
         echo "  → apt install whiptail    # Debian/Ubuntu"
+        echo "  → zypper install newt     # openSUSE/SLES"
         echo ""
         read -r -p "Press Enter to continue with basic menu..." _
         echo ""
@@ -607,7 +608,7 @@ nftban_cmd_menu_help() {
     echo "and utilities."
     echo ""
     echo "Dependencies:"
-    echo "  whiptail   Preferred TUI backend (install: dnf install newt / apt install whiptail)"
+    echo "  whiptail   Preferred TUI backend (install: dnf or zypper install newt / apt install whiptail)"
     echo "  dialog     Alternative TUI backend"
     echo "  (none)     Falls back to basic text selection menu"
     echo ""

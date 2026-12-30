@@ -425,7 +425,7 @@ nftban_health_check_bash_completion() {
        [[ ! -f /etc/bash_completion ]]; then
         completion_issues+=("bash-completion package not installed")
         completion_issues+=("Tab completion for nftban command will not work")
-        completion_issues+=("FIX: Install bash-completion package (dnf/apt/yum install bash-completion)")
+        completion_issues+=("FIX: Install bash-completion package (dnf/apt/yum/zypper install bash-completion)")
         status=$HEALTH_WARNING
     else
         # Check if NFTBAN completion file is installed

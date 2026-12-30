@@ -595,6 +595,7 @@ nftban_report_cmd_email_setup() {
             echo "Install sendmail or postfix:"
             echo "  Fedora/RHEL: dnf install postfix"
             echo "  Debian/Ubuntu: apt install postfix"
+            echo "  openSUSE/SLES: zypper install postfix"
             echo ""
         fi
     fi

@@ -34,6 +34,7 @@ check_grafana_installed() {
         print_info "Install Grafana first:"
         print_info "  Fedora/RHEL: dnf install grafana"
         print_info "  Debian/Ubuntu: apt install grafana"
+        print_info "  openSUSE/SLES: zypper install grafana"
         print_info "  Or visit: https://grafana.com/grafana/download"
         exit 1
     fi
