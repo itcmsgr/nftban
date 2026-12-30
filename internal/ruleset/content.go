@@ -35,7 +35,10 @@
 //   - blacklist_*: union of feed files, geoban.d and blacklist.d CIDRs (as the daemon's
 //     full sync builds it) + kernel elements with a timeout. While one of these sources cannot
 //     be read, also the kernel's permanent elements: what it holds is unknown, not removed.
-//   - http_bot_*, port_allow_*: every kernel element, remaining TTL.
+//   - http_bot_*: every kernel element, remaining TTL.
+//   - port_allow_*: the stored grants of "nftban port allow" (access.d/port_allow.conf), with
+//     their remaining lifetime + every other kernel element (v1.243: they were missing from a
+//     boot or reload until the next maintenance run, up to 15 minutes).
 //   - never-ban: every element bound for a drop set passes the same authority Ban() uses.
 //   - port sets, ssh_ports, forwarding sets: rendered by the schema itself, not here.
 //   - meters / connlimit sets: dynamic, reset (stated).
@@ -54,6 +57,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +127,10 @@ type Result struct {
 	// CampaignRefused are campaign_prefix_ipv4 elements not carried: untimed (a campaign ban is
 	// never permanent), a range key, or a prefix the never-ban authority does not admit whole.
 	CampaignRefused int
+	// GrantsInvalid are lines of access.d/port_allow.conf that are not a usable grant; GrantsUnread is
+	// set when that file exists and cannot be read. Such a grant is not loaded: the port stays closed.
+	GrantsInvalid int
+	GrantsUnread  error
 	// Keys are the rendered element keys per "family/set" (the same slices the script was
 	// written from; durable keys are plain, carried timed keys carry their " timeout" suffix).
 	// v1.237: the validator renders the durable content with an empty kernel reader and checks
@@ -178,6 +186,7 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	res.Unread = errors.Join(state.BlacklistReadError(), unread)
 	trust := trustPrefixes(filepath.Join(opts.DataDir, "trust"))
 	now := time.Now()
+	grants := portGrants(opts, now, res)
 
 	type plan struct {
 		fam  family
@@ -316,7 +325,11 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 				return nil, fmt.Errorf("read %s %s: %w", f.name, set, err)
 			}
 			keyed = map[string]string{}
+			maps.Copy(keyed, grants[set]) // port_allow_*: the stored grants first (at boot the kernel has none)
 			for _, e := range kernel {
+				if _, stored := keyed[e.Key]; stored {
+					continue
+				}
 				if dropSets[set] {
 					if ok, _ := ex.IsExempt(e.Key); ok {
 						res.Exempt++
@@ -398,6 +411,67 @@ func Render(opts Options, read SetReader, ex Exemption) (*Result, error) {
 	}
 	res.Script = script.String()
 	return res, nil
+}
+
+// portGrants reads the stored grants of "nftban port allow add" (access.d/port_allow.conf, one line
+// port|ip|proto|timeout_seconds|comment|added_at) as elements per set name. The rules are those of
+// nftban_port_allow_replay (lib/nftban_port_allow.sh): 0 seconds = permanent, an expired grant is
+// left out, and a lifetime that cannot be read never becomes a permanent grant. Only a plain address
+// is accepted, so that one bad line can never make nft refuse the whole ruleset.
+func portGrants(opts Options, now time.Time, res *Result) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	data, err := os.ReadFile(filepath.Join(opts.ConfigDir, "access.d", "port_allow.conf")) // #nosec G304 -- fixed name in the config directory
+	if err != nil {
+		if !os.IsNotExist(err) {
+			res.GrantsUnread = err
+		}
+		return out
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "|")
+		if len(f) < 4 {
+			res.GrantsInvalid++
+			continue
+		}
+		port, perr := strconv.ParseUint(f[0], 10, 16)
+		ip, ierr := netip.ParseAddr(f[1])
+		proto := strings.ToLower(f[2])
+		seconds, serr := strconv.ParseUint(f[3], 10, 31)
+		if perr != nil || port == 0 || ierr != nil || ip.Zone() != "" || ip.Is4In6() || serr != nil || (proto != "tcp" && proto != "udp") {
+			res.GrantsInvalid++
+			continue
+		}
+		key := fmt.Sprintf("%s . %d", ip, port)
+		elem := key
+		if seconds > 0 {
+			life := time.Duration(seconds) * time.Second
+			added, terr := time.Parse(time.RFC3339, f[len(f)-1])
+			if terr != nil {
+				res.GrantsInvalid++
+				continue
+			}
+			// min: a clock that is behind at boot does not make the grant longer than it was given.
+			left := min(added.Add(life).Sub(now), life) - opts.CommitMargin
+			if left < time.Second {
+				res.Expired++
+				continue
+			}
+			elem = withTimeout(key, left)
+		}
+		set := "port_allow_" + proto + "_ipv4"
+		if ip.Is6() {
+			set = "port_allow_" + proto + "_ipv6"
+		}
+		if out[set] == nil {
+			out[set] = map[string]string{}
+		}
+		out[set][key] = elem
+	}
+	return out
 }
 
 // StoredBanRanges are the ranges of one family that the stored bans, the enforced feeds and the
