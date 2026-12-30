@@ -157,7 +157,15 @@ type Module struct {
 	webGlobs    []string // tests only: replaces webAccessLogGlobs
 	webWatchers map[string]context.CancelFunc
 	webMissing  map[string]bool
-	scanLogged  map[string]string
+	// v1.243: logs found per panel, and what the last scan found installed and running
+	// (coverage.go). Guarded by mu.
+	panelLogs  map[string][]string
+	ftpLogs    map[string][]string
+	units      map[string]unitState
+	unitsAt    int64
+	selfTest   map[string][]string // formats that failed the self-test, per service
+	selfTested bool
+	scanLogged map[string]string
 	// v1.243: Roundcube errors.log is read, so a failure in userlogins.log is the same event.
 	roundcubeErrorsRead atomic.Bool
 	// v1.243: when each source gave its last line and its last login event.
@@ -667,6 +675,8 @@ type LoginMonStatusExtra struct {
 	SourceActivity map[string]SourceActivity `json:"source_activity,omitempty"`
 	// v1.243: Unix time of the last login event per service since the start of nftband.
 	ServiceLastEvent map[string]int64 `json:"service_last_event,omitempty"`
+	// v1.243: is each login service of this server watched? (coverage.go)
+	Coverage *CoverageReport `json:"coverage,omitempty"`
 }
 
 // MailSource values, decided by startFileWatchers from facts the daemon holds.
@@ -756,6 +766,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.ServiceLastEvent) > 0 {
 		out["service_last_event"] = e.ServiceLastEvent
 	}
+	if e.Coverage != nil {
+		out["coverage"] = e.Coverage
+	}
 	return out
 }
 
@@ -832,6 +845,7 @@ func (m *Module) Status() module.Status {
 	}
 	extra.SourceActivity = m.activity.snapshot()
 	extra.ServiceLastEvent = m.activity.services()
+	extra.Coverage = m.coverageReportLocked()
 	status.Extra = extra.ToExtraInfo()
 
 	return status
@@ -1656,10 +1670,7 @@ func queryPostfixMaillogPath() (string, error) {
 func (m *Module) startFileWatchers(ctx context.Context) {
 	// v1.239: every watcher carries the SOURCE of its file; only the detectors of that
 	// source parse its lines (detector.Registry.DetectFrom). v1.240: the dedup set is
-	// module-level (m.watchedPaths) so the periodic mail re-scan shares it.
-	startWatcher := func(service string, src detector.Source, path string) {
-		m.startWatcherOnce(ctx, service, src, path)
-	}
+	// module-level (m.watchedPaths) so the periodic scans share it.
 
 	// === exim / postfix / dovecot / sendmail (v1.240 mailsources.go) ===
 	// Running state and the source read per service; exim's own mainlog, postfix's own
@@ -1668,39 +1679,7 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 	// runCleanup, so a mail service started after nftband is picked up without a restart.
 	m.scanMailSources(ctx)
 
-	// === BUG-2: directadmin (login.log + security.log, both via distroconf) ===
-	if m.detectedServices["directadmin"] {
-		if p, na := m.resolveDirectAdminLoginLogPath(); !na {
-			startWatcher("directadmin", detector.SourceDirectAdmin, p)
-		}
-		if p, na := m.resolveDirectAdminSecurityLogPath(); !na {
-			startWatcher("directadmin", detector.SourceDirectAdmin, p)
-		}
-	}
-
-	// === Other panel services (cPanel, Plesk) — still on legacy hard-coded list ===
-	// These have no distroconf keys yet; they remain on the legacy resolution
-	// path until added to the BUG-14 schema in a follow-up PR.
-	for service, paths := range panelLogPaths {
-		if service == "directadmin" {
-			continue // handled above via layered resolver
-		}
-		if !m.detectedServices[service] {
-			continue
-		}
-		src := detector.SourcePleskPanel
-		if service == "cpanel" {
-			src = detector.SourceCPanelAccess
-		}
-		for _, logPath := range paths {
-			if _, err := os.Stat(logPath); err != nil {
-				continue
-			}
-			startWatcher(service, src, logPath)
-		}
-	}
-
-	// === web access logs, Roundcube, FTP files (v1.243 sourcescan.go) ===
+	// === panels, web access logs, Roundcube, FTP files (v1.243 sourcescan.go) ===
 	// Looked for again every sourceRescanInterval from runCleanup.
 	m.scanFileSources(ctx)
 }
@@ -2259,6 +2238,7 @@ func (m *Module) runCleanup(ctx context.Context) {
 			m.quietResolve = true
 			m.scanMailSources(ctx)
 		case <-sourceTicker.C:
+			m.quietResolve = true
 			m.scanFileSources(ctx)
 		}
 	}

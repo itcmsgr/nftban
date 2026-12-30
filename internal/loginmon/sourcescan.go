@@ -40,9 +40,11 @@ import (
 // Overridable in tests.
 var sourceRescanInterval = 5 * time.Minute
 
-// scanFileSources finds the log files of the web servers, of Roundcube and of the FTP
+// scanFileSources finds the log files of the panels, the web servers, Roundcube and the FTP
 // daemons, starts a watcher for each new one and records the state of each source.
 func (m *Module) scanFileSources(ctx context.Context) {
+	m.scanUnits()
+	m.scanPanelSources(ctx)
 	m.scanWebSources(ctx)
 	m.scanRoundcubeSources(ctx)
 	m.scanFTPSources(ctx)
@@ -64,6 +66,39 @@ func (m *Module) recordScan(source, state, reason, line string) {
 	}
 	m.scanLogged[source] = line
 	log.Print("[LOGINMON] " + line)
+}
+
+// scanPanelSources: login logs of DirectAdmin (login.log and security.log, through distroconf),
+// cPanel (401 on POST /login/) and Plesk (panel.log).
+func (m *Module) scanPanelSources(ctx context.Context) {
+	found := make(map[string][]string)
+	if m.detectedServices["directadmin"] {
+		if p, na := m.resolveDirectAdminLoginLogPath(); !na && p != "" {
+			found["directadmin"] = append(found["directadmin"], p)
+		}
+		if p, na := m.resolveDirectAdminSecurityLogPath(); !na && p != "" {
+			found["directadmin"] = append(found["directadmin"], p)
+		}
+	}
+	for _, svc := range []string{"cpanel", "plesk"} {
+		if !m.detectedServices[svc] {
+			continue
+		}
+		for _, p := range panelLogPaths[svc] {
+			if _, err := os.Stat(p); err == nil {
+				found[svc] = append(found[svc], p)
+			}
+		}
+	}
+	src := map[string]detector.Source{"directadmin": detector.SourceDirectAdmin, "cpanel": detector.SourceCPanelAccess, "plesk": detector.SourcePleskPanel}
+	for svc, paths := range found {
+		for _, p := range paths {
+			m.startWatcherOnce(ctx, svc, src[svc], p)
+		}
+	}
+	m.mu.Lock()
+	m.panelLogs = found
+	m.mu.Unlock()
 }
 
 // scanWebSources: web access logs (auth_failure: HTTP basic-auth 401 with a user and WordPress
@@ -174,15 +209,20 @@ func (m *Module) scanRoundcubeSources(ctx context.Context) {
 // vsftpd and proftpd have their own files. v1.239: one source per daemon, so the client text of
 // one never reaches the parser of the other.
 func (m *Module) scanFTPSources(ctx context.Context) {
-	files := m.discoverFTPLogs()
+	vs := discoverFromGlobs(m.ftpDaemonLogGlobs("vsftpd"))
+	pro := discoverFromGlobs(m.ftpDaemonLogGlobs("proftpd"))
+	m.mu.Lock()
+	m.ftpLogs = map[string][]string{"vsftpd": vs, "proftpd": pro}
+	m.mu.Unlock()
+	files := len(vs) + len(pro)
 	journalCovered := m.ftpJournalDaemonDetected()
 	switch {
-	case len(files) > 0 || journalCovered:
-		m.recordScan("ftpauth", inputStateOK, "", fmt.Sprintf("ftpauth: state=OK resolved_by=journal+files files=%d journal_ftp=%t", len(files), journalCovered))
-		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("vsftpd")) {
+	case files > 0 || journalCovered:
+		m.recordScan("ftpauth", inputStateOK, "", fmt.Sprintf("ftpauth: state=OK resolved_by=journal+files files=%d journal_ftp=%t", files, journalCovered))
+		for _, p := range vs {
 			m.startWatcherOnce(ctx, "ftp", detector.SourceVsftpdFile, p)
 		}
-		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("proftpd")) {
+		for _, p := range pro {
 			m.startWatcherOnce(ctx, "ftp", detector.SourceProftpdFile, p)
 		}
 	case m.ftpFileDaemonDetected():
