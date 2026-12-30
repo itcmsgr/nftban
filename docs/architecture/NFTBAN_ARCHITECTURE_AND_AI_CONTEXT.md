@@ -137,7 +137,7 @@ shipped. `CURRENT`, verified in the repository:
 
 **Login monitoring has detectors in the Go daemon** (`internal/loginmon/detector/`) for SSH,
 Dovecot, Postfix, Exim, ProFTPD, Pure-FTPd, vsftpd, cPanel, DirectAdmin, Plesk, Roundcube
-(DirectAdmin only), WordPress logins and HTTP basic authentication. The file
+(alert only), WordPress logins and HTTP basic authentication. The file
 `etc/nftban/conf.d/login/services.conf` names more services (Joomla, Drupal, ModSecurity), but
 `nftband` does not read that file and has no detector for them.
 
@@ -153,7 +153,7 @@ remain present in the tree. Verify the consumer, not only the setting.
 | Question | What the implementation establishes |
 |---|---|
 | Which panel sign-ins have detectors? | DirectAdmin, cPanel and Plesk. Managing another panel's ports does not establish login coverage. |
-| Does that include webmail? | In v1.242.1, [Roundcube discovery](../../internal/loginmon/roundcubediscovery.go) looks for DirectAdmin's `userlogins.log`. This path is alert-only. |
+| Does that include webmail? | [Roundcube discovery](../../internal/loginmon/roundcubediscovery.go) reads the `errors` and `userlogins` logs on DirectAdmin, Plesk and standalone installations. This path is alert-only. |
 | Are all site logs monitored? | [Web log discovery](../../internal/loginmon/webdiscovery.go) has a 64-file limit. Establish coverage from the selected sources on the host. |
 
 For a specific installation, record the version, source availability, observed events and

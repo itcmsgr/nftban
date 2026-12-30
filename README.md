@@ -114,13 +114,14 @@ Interpretation rules:
 
 ### What is monitored on a hosting server?
 
-In v1.242.1, managing panel ports and monitoring sign-ins are separate capabilities.
+Managing panel ports and monitoring sign-ins are separate capabilities.
 LoginMon has panel login detectors for DirectAdmin, cPanel and Plesk. Each needs a
 readable log in a supported format. Panel detection alone cannot confirm coverage.
 
-- **Roundcube** on DirectAdmin uses `/var/log/roundcube/userlogins.log` for alerts only.
-  If that file is missing, failures recorded only in `errors.log` go unmonitored.
-  This release does not monitor Roundcube on Plesk or cPanel.
+- **Roundcube** is monitored for alerts only, never for automatic bans. NFTBan reads its
+  `errors` and `userlogins` logs on DirectAdmin, Plesk and standalone installations.
+  On cPanel only the installation is recognised. `nftban login status` names the log and
+  says what to do when none is found.
 - **Website logins** use up to 64 access logs per host. On a server with more sites,
   check which logs are actually included. A healthy firewall can coexist with gaps in login monitoring.
 
@@ -297,13 +298,13 @@ nftban support                                 # collect a diagnostic bundle
 `nftban port status` compares local sockets with firewall rules. It does not test
 whether a remote client can connect. A rule can permit a port with no listener
 at the time of the check. For example, the DirectAdmin profile reserves TCP
-35000–35999 for passive FTP transfers. The report can list these ports individually
-as `UNUSED` between transfers. Check the FTP configuration before changing the range.
+35000–35999 for passive FTP transfers. The report shows such a range in one line;
+no listener between transfers is normal.
 
-In v1.242.1, a service bound to multiple addresses can be shown as local only.
-Check all listening addresses with `ss -tunlp` before relying on that label.
-If the banner says `not confirmed`, read the current verdict and findings in
-`nftban health`. The banner may lack a recent validator result.
+A terminal of 120 columns also shows where a permission comes from. `UNKNOWN` means that
+no NFTBan file lists the port. `nftban port status --full` shows every port and address,
+and `--json` gives the same data to programs. If the report says that the FTP server uses
+a range that is `NOT ALLOWED`, passive transfers can fail; NFTBan does not open it by itself.
 
 ### How long a whitelist entry lasts
 
