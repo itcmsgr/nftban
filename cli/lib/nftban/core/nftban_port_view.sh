@@ -389,7 +389,7 @@ _pv_row() { # port proto service process firewall bind status origin by where
     [[ -t 1 && -z "${NO_COLOR:-}" ]] && case "$s" in UNKNOWN) c="${C_YELLOW:-}" ;; LISTENING|PUBLISHED) c="${C_GREEN:-}" ;; esac
     [[ -z "$c" ]] || z="${C_RESET:-}"
     if [[ "$NFTBAN_PORT_WIDE" == 1 ]]; then
-        printf '%-7s%-6s%-15s%-16s%-8s%-11s%b%-12s%b%-14s%-13s%s\n' "$1" "$2" "${3:0:14}" "${4:0:15}" "$5" "$6" "$c" "$s" "$z" "$8" "$9" "${10}"
+        printf '%-7s%-6s%-14s%-16s%-9s%-11s%b%-12s%b%-14s%-13s%s\n' "$1" "$2" "${3:0:13}" "${4:0:15}" "$5" "$6" "$c" "$s" "$z" "$8" "$9" "${10}"
     else
         printf '%-7s%-6s%-16s%-17s%-10s%-11s%b%s%b\n' "$1" "$2" "${3:0:15}" "${4:0:16}" "$5" "$6" "$c" "$s" "$z"
     fi
@@ -417,7 +417,7 @@ _pv_screen_init() {
 # The overview, the inbound table, the ranges and the ports without a listener.
 nftban_port_render_section_exposure() {
     local k p r o x t shown=0 full="$NFTBAN_PORT_FULL"
-    local -A notes=()
+    local -A row_notes=()
     _pv_screen_init; _pv_load_origins; _pv_load_ftp_ranges; _pv_classify
     _pv_overview
     _pv_sec "INBOUND SERVICES"
@@ -437,13 +437,13 @@ nftban_port_render_section_exposure() {
             t="${_PV_ADDRS# }"; [[ "${t% }" != *" "* ]] || printf '%13saddresses: %s\n' "" "${t// /, }"
             [[ "${_PV_ORIGIN[$k]:-}" != *" "* || "$o" == - ]] || printf '%13sorigins: %s\n' "" "${_PV_ORIGIN[$k]// /, }"
         fi
-        [[ "$_PV_FW" != PER-IP ]] || notes["open only for the addresses under PER-IP ACCESS RULES"]+="${notes["open only for the addresses under PER-IP ACCESS RULES"]:+, }$p/$r"
+        [[ "$_PV_FW" != PER-IP ]] || row_notes["open only for the addresses under PER-IP ACCESS RULES"]+="${row_notes["open only for the addresses under PER-IP ACCESS RULES"]:+, }$p/$r"
         if [[ "$_PV_GRP" == @(unknown|published) || -n "${NFTBAN_PORT_DNAT[$k]:-}" || "$_PE_EXP" == MISCONFIG ]]; then
-            notes["$_PE_DET"]="${notes["$_PE_DET"]:+${notes["$_PE_DET"]}, }$p/$r"
+            row_notes["$_PE_DET"]="${row_notes["$_PE_DET"]:+${row_notes["$_PE_DET"]}, }$p/$r"
         fi
     done
     [[ $shown -gt 0 ]] || echo "No port to show."
-    for x in "${!notes[@]}"; do printf '%s: %s\n' "${notes[$x]}" "$x"; done | fold -s -w "$_PV_W"
+    for x in "${!row_notes[@]}"; do printf '%s: %s\n' "${row_notes[$x]}" "$x"; done | fold -s -w "$_PV_W"
     # UX-13d (v1.241): a rebuild re-applies only ports that are already configured; it never opens
     # a port nobody configured, so it is not the fix for a filtered listener.
     if (( _PV_CNT[filtered] > 0 )); then
@@ -571,7 +571,7 @@ local|NO RULE|no allow rule; not needed for loopback
 always|MIXED|listens on network addresses and on loopback
 always|(name)|taken from the port number only, not from the process
 EOF
-    [[ "$NFTBAN_PORT_WIDE" != 1 ]] || printf '%-12s%s\n' "ORIGIN" "SYSTEM: NFTBan itself. ADMIN: nftban port add. A panel name: its port list. UNKNOWN: in no file"
+    [[ "$NFTBAN_PORT_WIDE" != 1 ]] || printf '%-12s%s\n' "ORIGIN" "SYSTEM: NFTBan itself. ADMIN: nftban port add. A panel: its port list. UNKNOWN: in no file. +1: see --full"
     echo ""
     echo "Sources: nft (running firewall), ss (sockets)"
     [[ "$NFTBAN_PORT_FULL" == 1 ]] || echo "Every entry and address: nftban port status --full"

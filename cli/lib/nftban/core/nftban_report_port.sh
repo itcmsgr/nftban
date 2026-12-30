@@ -110,6 +110,7 @@ else
     # shellcheck disable=SC2034  # Symbols for UI rendering
     NFTBAN_PORT_SYM_QUEST="−"
     C_RESET="\e[0m"
+    # shellcheck disable=SC2034  # also for callers
     C_RED="\e[31m"
     C_GREEN="\e[32m"
     C_YELLOW="\e[33m"
@@ -1119,7 +1120,7 @@ nftban_port_render_json() {
 # =============================================================================
 # PORT STATUS DISPLAY (v1.50.1 — Exposure View)
 # =============================================================================
-# Section 1: SERVICE EXPOSURE — correlated kernel (nft) + runtime (ss) state
+# Inbound part — correlated kernel (nft) + runtime (ss) state
 #            Computes: EXPOSED, BLOCKED, INTERNAL, MISCONFIG, UNUSED-RULE
 # Section 2: OUTBOUND FIREWALL POLICY — egress dependencies
 # Section 3: PER-IP ACCESS RULES — per-IP port grants
@@ -1751,65 +1752,60 @@ nftban_port_generate_html_report() {
     local local_ports=0
     local table_rows=""
 
-    local entry
+    local entry _w
+    local -A _sym=()
+    for _w in Allowed Blocked No-rule Unknown; do _sym[$_w]="$(nftban_port_status_symbol "$_w")"; done
     for entry in "${_sorted_keys[@]}"; do
         local port="${entry%%_*}" proto="${entry##*_}"
 
-        local svcinfo
-        svcinfo="$(nftban_port_detect_service "$port" "$proto")"
-        local service running process bind scope
-        service="$(cut -d'|' -f1 <<< "$svcinfo")"
-        running="$(cut -d'|' -f2 <<< "$svcinfo")"
-        process="$(cut -d'|' -f3 <<< "$svcinfo")"
-        bind="$(cut -d'|' -f4 <<< "$svcinfo")"
-        scope="$(cut -d'|' -f5 <<< "$svcinfo")"
+        # v1.243: no program and no subshell per port (152 s with 1000 ports before).
+        local service running=no process bind p4 p6
+        p4="${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]:-}"; p6="${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]:-}"
+        process="${p4}${p4:+${p6:+ / }}${p6}"
+        _pv_binds "$port" "$proto"
+        bind="${_PV_ADDRS# }"; bind="${bind% }"; bind="${bind// /, }"
+        [[ "$_PV_BIND" == @(NONE|UNVERIFIED) ]] || running=yes
+        service="${NFTBAN_PORT_SERVICE_NAME[$entry]:-${NFTBAN_HOSTING_SERVICES[$entry]:-}}"
+        if [[ -z "$service" ]]; then _pv_etc_name "$port" "$proto"; service="${_PV_REPLY:-UNKNOWN}"; fi
 
         [[ "$running" == "yes" ]] && running_services=$((running_services + 1)) || true
-        case "$scope" in
-            public) public_ports=$((public_ports + 1)) ;;
-            local)  local_ports=$((local_ports + 1)) ;;
-            *)      : ;;
+        # v1.243: these two compared words that nothing returns; both counters were always 0.
+        local bind_badge="-"
+        case "$_PV_BIND" in
+            NETWORK|MIXED) public_ports=$((public_ports + 1)); bind_badge="<span class=\"badge badge-public\">$_PV_BIND</span>" ;;
+            LOCAL)         local_ports=$((local_ports + 1));   bind_badge="<span class=\"badge badge-local\">LOCAL</span>" ;;
+            *)             : ;;
         esac
 
-        local status_line
-        status_line="$(nftban_port_determine_status "$port" "$proto")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$(cut -d'|' -f1 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$(cut -d'|' -f2 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$(cut -d'|' -f3 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$(cut -d'|' -f4 <<< "$status_line")"
-
         local ipv4_in ipv4_out ipv6_in ipv6_out
-        ipv4_in="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]:-?}"
-        ipv4_out="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]:-?}"
-        ipv6_in="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]:-?}"
-        ipv6_out="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]:-?}"
+        _nftban_port_json_action "$port" "$proto" input ipv4;  ipv4_in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv4; ipv4_out="$_PJ"
+        _nftban_port_json_action "$port" "$proto" input ipv6;  ipv6_in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv6; ipv6_out="$_PJ"
+        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$ipv4_in"
+        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$ipv4_out"
+        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$ipv6_in"
+        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$ipv6_out"
 
         local status_badge="<span class=\"badge badge-stopped\">Stopped</span>"
         [[ "$running" == "yes" ]] && status_badge="<span class=\"badge badge-running\">Running</span>"
 
-        local bind_badge="-"
-        case "$scope" in
-            public) bind_badge="<span class=\"badge badge-public\">PUBLIC</span>" ;;
-            local)  bind_badge="<span class=\"badge badge-local\">LOCAL</span>" ;;
-            *)      : ;;
-        esac
-
         local ipv4_in_html ipv4_out_html ipv6_in_html ipv6_out_html
-        ipv4_in_html="<span class=\"status-${ipv4_in}\">$(nftban_port_status_symbol "$ipv4_in")</span>"
-        ipv4_out_html="<span class=\"status-${ipv4_out}\">$(nftban_port_status_symbol "$ipv4_out")</span>"
-        ipv6_in_html="<span class=\"status-${ipv6_in}\">$(nftban_port_status_symbol "$ipv6_in")</span>"
-        ipv6_out_html="<span class=\"status-${ipv6_out}\">$(nftban_port_status_symbol "$ipv6_out")</span>"
+        ipv4_in_html="<span class=\"status-${ipv4_in,,}\">${_sym[$ipv4_in]}</span>"
+        ipv4_out_html="<span class=\"status-${ipv4_out,,}\">${_sym[$ipv4_out]}</span>"
+        ipv6_in_html="<span class=\"status-${ipv6_in,,}\">${_sym[$ipv6_in]}</span>"
+        ipv6_out_html="<span class=\"status-${ipv6_out,,}\">${_sym[$ipv6_out]}</span>"
 
         # Externally influenced: service name comes from /etc/services, process
         # name and bind address from ss/netstat/lsof. A process can choose its own
         # name, so these are attacker-influenceable on a compromised host and are
         # interpolated into HTML with no escaping engine anywhere in the path.
-        local e_service e_process e_bind e_port e_proto
-        e_service="$(_nftban_report_esc "$service")"
-        e_process="$(_nftban_report_esc "$process")"
-        e_bind="$(_nftban_report_esc "$bind")"
-        e_port="$(_nftban_report_esc "$port")"
-        e_proto="$(_nftban_report_esc "$proto")"
+        # Port and protocol are digits and tcp or udp by now.
+        local e_service e_process="" e_bind="" e_port="$port" e_proto="$proto"
+        e_service="$service"
+        [[ "$service" == *[!A-Za-z0-9_-]* ]] && e_service="$(_nftban_report_esc "$service")"
+        [[ -z "$process" ]] || e_process="$(_nftban_report_esc "$process")"
+        [[ -z "$bind" ]] || e_bind="$(_nftban_report_esc "$bind")"
 
         table_rows+="                <tr>
                     <td>${e_service}</td>
@@ -1887,8 +1883,8 @@ nftban_port_generate_html_report() {
 }
 
 nftban_port_status_symbol() {
-    # Convert status to symbol for HTML
-    case "$1" in
+    # Convert status to symbol for HTML. v1.243: "Allowed" and "allowed" are the same word.
+    case "${1,,}" in
         allowed) echo "✔ Allowed" ;;
         blocked) echo "✖ Blocked" ;;
         no-rule) echo "? No-Rule" ;;

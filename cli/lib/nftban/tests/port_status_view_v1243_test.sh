@@ -115,6 +115,7 @@ eq "V14 an app gets the name of its process, not of the port" "$(r 7443)" "7443 
 eq "V15 80 columns" "$(LC_ALL=C.UTF-8 awk 'length($0) > 80 {n++} END{print n+0}' <<<"$o")" 0
 echo "[5] origin"
 o="$(run one 'NFTBAN_PORT_WIDTH=120')"
+[[ "$o" == *"FIREWALL BIND"* && -z "$(LC_ALL=C.UTF-8 awk 'length($0) > 120' <<<"$o")" ]] && ok "V15b 120 columns, headings apart" || no "V15b"
 f(){ grep -m1 -E "^$1 " <<<"$o" | grep -oE '(LISTENING|FILTERED|LOCAL ONLY) +[A-Z+0-9-]+' | awk '{print $NF}'; }
 eq "V16 two origins" "$(f 22)" "SYSTEM+1"
 eq "V17 the panel" "$(f 21)" DIRECTADMIN
@@ -143,5 +144,11 @@ eq "V27 every port keeps the earlier fields" "$(jq '[.ports[]|select((["port","p
 eq "V28 the reused part belongs to the port" "$(jq -r '.ports[]|select(.port==35001 or .port==7000 or .port==35500)|"\(.port) \(.listening) \(.exposure) \(.group) \(.origin|join("+"))"' <<<"$j" | tr '\n' ';')" "7000 false UNUSED-RULE idle UNKNOWN;35001 false UNUSED-RULE range DIRECTADMIN;35500 true EXPOSED service DIRECTADMIN;"
 mk few "21, 22"; run few 'NFTBAN_PORT_OUTPUT_FORMAT=json' >/dev/null; b="$(wc -l < "$SB/few/calls")"
 eq "V29 as many programs for 1000 ports as for 2" "$a" "$b"
+echo "[8] HTML report"
+mkdir -p "$SB/rep"
+h="$(run one 'export NFTBAN_TEMPLATE_DIR="'"$ROOT"'/install/share/nftban/templates" NFTBAN_REPORT_DIR="'"$SB"'/rep"; nftban_port_gather_listeners; nftban_port_gather_nft_rules; nftban_port_generate_html_report; exit 0' | tail -1)"
+n(){ grep -B1 ">$1<" "$h" | grep -oE '>[0-9]+<' | tr -d '<>'; }
+eq "V30 listeners on the network and local ones are counted" "$(n 'Network Listeners') $(n 'Local-Only Ports')" "5 1"
+[[ -z "$(grep 'Unknown' "$h" || true)" && "$(grep -c 'status-allowed.*Allowed' "$h")" -gt 1000 ]] && ok "V31 the firewall state is written, not 'Unknown'" || no "V31"
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]
