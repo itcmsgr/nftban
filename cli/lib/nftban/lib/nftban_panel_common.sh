@@ -343,6 +343,39 @@ _get_panel_info() {
 }
 
 # =============================================================================
+# CUSTOM PORT SETTINGS THAT ARE NOT APPLIED
+# =============================================================================
+
+# v1.243 (owner decision 2026-12-30): the firewall load (nftband, nftban sync) has never read the NFTBAN_<PANEL>_CUSTOM_* port
+# settings. They stay without effect, because applying them now could open ports on an upgrade.
+# The administrator who filled one in is told. Read as text: nothing is sourced or changed.
+# Prints "NAME=value (file)" for each filled setting, nothing otherwise.
+nftban_panel_custom_ports_ignored() {
+    local d="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f line
+    for f in "$d"/conf.d/panels/*/main.conf "$d"/conf.d/panels/*/main.conf.local "$d"/nftban.conf.local; do
+        [[ -r "$f" ]] || continue
+        while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
+            if [[ "$line" =~ ^(NFTBAN_[A-Z]+_CUSTOM_(TCP|UDP)6?_(IN|OUT))=[\"\']?([0-9][0-9,:\ -]*) ]]; then
+                printf '%s=%s (%s)\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[4]% }" "${f#"$d"/}"
+            fi
+        done < "$f"
+    done
+    return 0
+}
+
+# The same as lines for the panel status. Usage: _nftban_panel_custom_ports_lines
+_nftban_panel_custom_ports_lines() {
+    local out; out="$(nftban_panel_custom_ports_ignored)"
+    [[ -n "$out" ]] || return 0
+    echo "WARNING: these port settings are NOT applied by the firewall:"
+    while IFS= read -r out; do echo "  $out"; done <<<"$out"
+    echo "  Open a port with: nftban port add <port> tcp in"
+    echo "  Then empty the setting, so that this warning ends."
+    echo ""
+}
+
+# =============================================================================
 # SIMPLE PANEL HELP
 # =============================================================================
 
@@ -624,6 +657,7 @@ _nftban_panel_simple_status() {
         echo "  Config: NOT FOUND"
     fi
     echo ""
+    _nftban_panel_custom_ports_lines
 }
 
 # =============================================================================
@@ -751,6 +785,7 @@ export -f _nftban_panel_check_port_direction
 export -f _nftban_panel_check_port_proto
 export -f _nftban_panel_check_cloudflare
 export -f _get_panel_info
+export -f nftban_panel_custom_ports_ignored _nftban_panel_custom_ports_lines
 export -f nftban_panel_simple_help
 export -f _nftban_panel_simple_enable
 export -f _nftban_panel_simple_disable

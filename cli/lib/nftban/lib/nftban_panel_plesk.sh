@@ -442,6 +442,7 @@ nftban_panel_plesk_status() {
         echo "  Config: ✗ NOT FOUND"
     fi
     echo ""
+    _nftban_panel_custom_ports_lines
 }
 
 # =============================================================================

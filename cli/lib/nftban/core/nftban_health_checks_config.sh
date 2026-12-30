@@ -196,6 +196,17 @@ nftban_health_check_config() {
         fi
     fi
 
+    # v1.243 (owner 2026-12-30): port settings that the firewall does not apply
+    # The library is loaded only inside the process substitution: it changes nothing in this shell.
+    local _cpi _cpl="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_panel_common.sh"
+    if [[ -r "$_cpl" ]]; then
+        while IFS= read -r _cpi; do
+            [[ -n "$_cpi" ]] || continue
+            config_issues+=("Port setting NOT applied by the firewall: ${_cpi}. Use: nftban port add <port> tcp in, then empty the setting")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        done < <(set +eEu; trap - ERR EXIT; source "$_cpl" >/dev/null 2>&1; nftban_panel_custom_ports_ignored 2>/dev/null)
+    fi
+
     # v1.240 (owner 2026-12-07): firewall backups whose provenance is unverified
     declare -F nftban_backup_unverified_report >/dev/null 2>&1 \
         || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_backup_provenance.sh" 2>/dev/null || true

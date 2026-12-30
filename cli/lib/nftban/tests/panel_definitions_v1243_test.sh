@@ -117,5 +117,18 @@ o=$(run "" nftban_panel_vesta_status); has "$o" "Installation: DETECTED" && has 
 rm -rf "$W/local"; mkdir -p "$W/local/vesta"
 o=$(run "" nftban_panel_vesta_status); has "$o" "Installation: DETECTED" && has "$o" "local/vesta" && ok "E2 status finds VestaCP" || bad "E2 $(head -8 <<<"$o")"
 
+echo "=== F: custom port settings that are not applied ==="
+S="$W/etc"; mkdir -p "$S/conf.d"; cp -r "$P" "$S/conf.d/"
+ign() { NFTBAN_CONFIG_DIR="$S" bash -c 'source "$1"; nftban_panel_custom_ports_ignored' _ "$LIB/lib/nftban_panel_common.sh" 2>&1; }
+[[ -z "$(ign)" ]] && ok "F1 shipped files: silent" || bad "F1 $(ign)"
+before=$(cat "$S"/conf.d/panels/*/main.conf | cksum)
+printf '%s\n' '#NFTBAN_PLESK_CUSTOM_TCP_IN="1"' '  export NFTBAN_PLESK_CUSTOM_TCP_IN="3306,5432"' "NFTBAN_PLESK_CUSTOM_UDP6_OUT='53'" 'NFTBAN_PLESK_CUSTOM_TCP_OUT="$(touch '"$W"'/ran)"' > "$S/nftban.conf.local"
+o=$(ign); has "$o" "NFTBAN_PLESK_CUSTOM_TCP_IN=3306,5432 (nftban.conf.local)" && has "$o" "NFTBAN_PLESK_CUSTOM_UDP6_OUT=53 (nftban.conf.local)" && [[ $(wc -l <<<"$o") -eq 2 ]] \
+    && ok "F2 each filled setting is named with its file, a comment is not" || bad "F2 $o"
+[[ ! -e "$W/ran" && "$before" == "$(cat "$S"/conf.d/panels/*/main.conf | cksum)" ]] && ok "F3 read as text: nothing runs, nothing changes" || bad "F3 the file was executed or changed"
+o=$(NFTBAN_CONFIG_DIR="$S" bash -c 'source "$1"; _nftban_panel_custom_ports_lines' _ "$LIB/lib/nftban_panel_common.sh" 2>&1)
+has "$o" "NOT applied by the firewall" && has "$o" "nftban port add <port> tcp in" && ok "F4 the status says it, with the command" || bad "F4 $o"
+grep -qF 'nftban_panel_custom_ports_ignored' "$LIB/core/nftban_health_checks_config.sh" && ok "F5 the health check uses it" || bad "F5 health"
+
 echo "RESULT: PASS=$PASS FAIL=$FAIL"
 [[ $FAIL -eq 0 ]]
