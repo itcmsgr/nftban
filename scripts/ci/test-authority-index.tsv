@@ -524,6 +524,7 @@ port_report_multi_address_v1243_test	cli/lib/nftban/tests/port_report_multi_addr
 port_report_published_forward_v1235_test	cli/lib/nftban/tests/port_report_published_forward_v1235_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_report_ux_l1_v1241_test	cli/lib/nftban/tests/port_report_ux_l1_v1241_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_result_truth_v1242_test	cli/lib/nftban/tests/port_result_truth_v1242_test.sh	firewall	test	ports	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
+port_status_view_v1243_test	cli/lib/nftban/tests/port_status_view_v1243_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_aggregate_acted_evidence_v1238_2_test	cli/lib/nftban/tests/portscan_aggregate_acted_evidence_v1238_2_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_aggregate_batch_parity_v1240_test	cli/lib/nftban/tests/portscan_aggregate_batch_parity_v1240_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_autoban_truth_v1239_test	cli/lib/nftban/tests/portscan_autoban_truth_v1239_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			

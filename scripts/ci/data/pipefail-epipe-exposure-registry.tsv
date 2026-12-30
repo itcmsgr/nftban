@@ -479,7 +479,6 @@ product	cli/lib/nftban/lib/nftban_panel_directadmin.sh	7be499c0be2edcaa	2	head	B
 product	cli/lib/nftban/lib/nftban_panel_plesk.sh	25c00922af3a06f4	4	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_panel_plesk.sh	32270d1f861586e9	2	grep-q	A	n/a	UNVERIFIED	fn=nftban_panel_plesk_status; security_or_count_surface=condition; INFERRED ~65024
 product	cli/lib/nftban/lib/nftban_panel_plesk.sh	9ba67e733ccd97ec	2	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nftban_panel_plesk.sh	b9094ef22b56cbcc	2	grep-q	A	n/a	UNVERIFIED	fn=nftban_panel_plesk_status; security_or_count_surface=condition; INFERRED ~65024
 product	cli/lib/nftban/lib/nftban_pipeline_validation.sh	495482a777082c28	1	grep-q	A	n/a	UNVERIFIED	fn=nftban_check_perf_deps_available; security_or_count_surface=condition; INFERRED ~65024; depends on endpoint payload
 product	cli/lib/nftban/lib/nftban_pipeline_validation.sh	49d0a8d6eac0c413	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_pipeline_validation.sh	50a3c3e3cc1c6eec	1	grep-q	B	n/a	UNVERIFIED	-

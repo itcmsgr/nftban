@@ -120,12 +120,14 @@ nftban_cmd_port_help() {
     echo "      --proto tcp|udp              Protocol (default: tcp)"
     echo "    allow list [--json]             List all per-IP port rules"
     echo "    allow flush                     Remove all per-IP port rules"
-    echo "  status [options] [ports]          Show port exposure status"
+    echo "  status [options] [ports]          Show which ports are open, listening, blocked"
     echo "    Options:"
-    echo "      --exposure                    Show service exposure (default)"
+    echo "      --full                        Every entry, address and origin (120 columns)"
+    echo "      --exposure                    Show only the inbound part"
     echo "      --outbound                    Show only outbound firewall policy"
     echo "      --active                      Hide ports without active services"
     echo "      --json                        Output as JSON"
+    echo "      A terminal of 120 columns or more also shows who opened the port"
     echo "  detailed [ports]                  Show detailed status with BIND and PROCESS"
     echo "  add <port> <protocol> <direction> Add port to whitelist (ALL args required)"
     echo "  remove <port>                     Remove port from whitelist"
@@ -461,6 +463,10 @@ nftban_cmd_port() {
                         show_active_only=1
                         shift
                         ;;
+                    --full)
+                        export NFTBAN_PORT_FULL=1
+                        shift
+                        ;;
                     --listening|--inbound|--exposure)
                         section="exposure"
                         shift
@@ -497,7 +503,7 @@ nftban_cmd_port() {
             nftban_banner
 
             export NFTBAN_PORT_FILTER_PORTS="${1:-}"
-            export NFTBAN_PORT_DETAILED=1
+            export NFTBAN_PORT_DETAILED=1 NFTBAN_PORT_FULL=1
             export NFTBAN_PORT_OUTPUT_FORMAT="table"
             nftban_port_report_status
             return $?

@@ -12,7 +12,7 @@ cli/lib/nftban/cli/cmd_status.sh	raw=$(nft -a list table ${NFTBAN_TABLE_IPV4} 2>
 cli/lib/nftban/cli/cmd_list.sh	js=$(timeout 10s nft -j list set "$table" "$set" 2>/dev/null) || return 0	OPERATOR_STATUS	-
 cli/lib/nftban/cli/cmd_search.sh	elem=$(timeout 10s nft -j list set "$family" nftban "$set" 2>/dev/null | jq -r --arg ip "$ip" '	OPERATOR_STATUS	-
 cli/lib/nftban/cli/cmd_search.sh	if err=$(timeout 10 nft -t list set "${table_family}" nftban "$set" 2>&1 >/dev/null); then	SECURITY_VERDICT	-
-cli/lib/nftban/core/nftban_report_port.sh	if command -v jq >/dev/null 2>&1 && rs_json="$(nft -j list ruleset 2>/dev/null)" \	OPERATOR_STATUS	-
+cli/lib/nftban/core/nftban_report_port.sh	if command -v jq >/dev/null 2>&1 && rs_json="$(set -o pipefail; nft -j list ruleset 2>/dev/null | jq -ce '	OPERATOR_STATUS	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	if _raw=$(nft list set "$family" nftban "$set_name" 2>/dev/null) && nftban_has_non_whitespace "$_raw"; then	HEALTH_VERDICT	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	_err=$(nft -j list set "$family" nftban "ddos_syn_offenders${sfx}" 2>&1 >/dev/null) || _rc=$?	HEALTH_VERDICT	-
 cli/lib/nftban/core/nftban_health_checks_security.sh	_n=$(nft -j list set "${_s%% *}" nftban "${_s##* }" 2>/dev/null \	HEALTH_VERDICT	-

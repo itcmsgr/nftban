@@ -93,7 +93,7 @@ for id in directadmin cpanel plesk; do
 done
 
 echo "=== C: Plesk TCP 8447 is optional ==="
-for v in TCP_IN TCP_OUT TCP6_IN TCP6_OUT; do ports "$(conf plesk NFTBAN_PLESK_$v)" | grep -qx 8447 && bad "C1 8447 in $v" || ok "C1 8447 not in $v"; done
+for v in TCP_IN TCP_OUT TCP6_IN TCP6_OUT; do ports "$(conf plesk NFTBAN_PLESK_$v)" | grep -x 8447 >/dev/null && bad "C1 8447 in $v" || ok "C1 8447 not in $v"; done
 mkdir -p "$W/local/psa"; all="8443 8880 80 443 25 587 465"
 for a in status report repair test; do
     o=$(OPEN="$all" run plesk "nftban_panel_plesk_$a")
@@ -103,7 +103,7 @@ for a in status report repair test; do
     has "$o" "Port 8447: OPTIONAL, OPEN. NFTBan keeps it as it is." && ok "C3 $a, open: kept" || bad "C3 $a: $(grep -n 8447 <<<"$o")"
 done
 o=$(OPEN="$all" run plesk nftban_panel_plesk_repair); has "$o" "No repairs needed" && ok "C4 closed 8447 needs no repair" || bad "C4 $(tail -5 <<<"$o")"
-grep -A1 'panel_port_file=.*01-panel.conf' "$LIB/lib/service_control.sh" | grep -qF 'if [[ ! -f "$panel_port_file" ]]' && ok "C5 nftban enable keeps an existing 01-panel.conf" || bad "C5 existing port file is not kept"
+grep -A1 'panel_port_file=.*01-panel.conf' "$LIB/lib/service_control.sh" | grep -F 'if [[ ! -f "$panel_port_file" ]]' >/dev/null && ok "C5 nftban enable keeps an existing 01-panel.conf" || bad "C5 existing port file is not kept"
 
 echo "=== D: license servers ==="
 for id in plesk cpanel; do

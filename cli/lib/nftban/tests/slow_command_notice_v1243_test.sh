@@ -67,7 +67,7 @@ o=$(r 'source "$NFTBAN_LIB_DIR/core/nftban_health.sh" >/dev/null 2>&1; set +eE; 
     nftban_health_check_all 0 >/dev/null 2>&1; echo "rc=$?"')
 is "B1 all health checks: result unchanged" "$o" "rc=0"
 has "B1 all health checks: the user is told, also with the output switched off" "$(cat "$T")" "Working: health checks"
-grep -A3 'out="" level=WARNING' "$LIB/cli/cmd_status.sh" | grep -q 'nftban_progress_start "upkeep checks"' && ok "B2 status: upkeep checks" || no "B2 status"
+grep -A3 'out="" level=WARNING' "$LIB/cli/cmd_status.sh" | grep 'nftban_progress_start "upkeep checks"' >/dev/null && ok "B2 status: upkeep checks" || no "B2 status"
 
 echo "=== C the CLI error log ==="
 mkdir -p "$W/log"; L="$W/log/cli-errors.log"
