@@ -83,7 +83,7 @@ var loginServices = []loginService{
 	{ID: "plesk", Name: "Plesk", Units: []string{"psa"}, Paths: []string{"/usr/local/psa"}},
 	{ID: "http-auth", Name: "Web logins (HTTP 401)", Units: []string{"apache2", "httpd", "nginx", "lsws", "lshttpd"}, Paths: []string{"/usr/local/lsws"}},
 	{ID: "wordpress", Name: "WordPress", Undetectable: true},
-	{ID: "roundcube", Name: "Roundcube", Paths: []string{"/var/log/roundcube", "/var/www/html/roundcube", "/usr/share/roundcubemail", "/var/lib/roundcube"}, AlertOnly: true},
+	{ID: "roundcube", Name: "Roundcube", Paths: roundcubeInstallPaths, AlertOnly: true}, // the state comes from scanRoundcubeSources
 	{ID: "phpmyadmin", Name: "phpMyAdmin", Paths: []string{"/var/www/html/phpMyAdmin", "/usr/share/phpmyadmin", "/usr/share/phpMyAdmin"}, Unsupported: true},
 	{ID: "mysql", Name: "MySQL/MariaDB", Units: []string{"mariadb", "mysqld", "mysql"}, Unsupported: true},
 	{ID: "cyberpanel", Name: "CyberPanel", Paths: []string{"/usr/local/CyberCP"}, Unsupported: true},
@@ -296,6 +296,16 @@ func (m *Module) serviceCoverageLocked(s loginService, last int64) ServiceCovera
 			u = unitState{covYes, runningWord(ms.Running)}
 		}
 	}
+	if s.ID == "roundcube" && m.roundcube != nil { // one answer in both places
+		switch st := m.roundcubeStatusLocked(); {
+		case st.Installed:
+			u = unitState{covYes, covUnverified}
+		case st.State == RoundcubeNotInstalled:
+			u = unitState{covNo, covNo}
+		default:
+			u = unitState{covUnverified, covUnverified}
+		}
+	}
 	c := ServiceCoverage{ID: s.ID, Name: s.Name, Installed: u.installed, Running: u.running, LastEvent: last,
 		Supported: covYes, SourceAvailable: covUnverified, SourceReadable: covUnverified, ParserVerified: covYes,
 		Operational: covUnverified, AlertOnly: covNo, Enforcement: covYes}
@@ -390,15 +400,24 @@ func (m *Module) sourceCoverageLocked(id string, c *ServiceCoverage) {
 			c.Result = CoverageUnverified // no web log, and it is not known whether WordPress is here
 		}
 	case "roundcube":
-		switch st := m.inputSources["roundcube"]; st {
-		case inputStateOK:
-			set(CoverageMonitored, covYes, covYes, "")
-		case "":
+		st := m.roundcubeStatusLocked()
+		if st == nil {
 			set(CoverageUnverified, covUnverified, covUnverified, "not_scanned")
-		case inputStateNoLogs:
-			set(CoverageNotMonitored, covUnverified, covNo, "read_on_directadmin_only")
+			return
+		}
+		switch st.State {
+		case RoundcubeActive, RoundcubeSourceEmpty:
+			set(CoverageMonitored, covYes, covYes, "")
+		case RoundcubeUnsupportedFormat:
+			set(CoverageNotMonitored, covYes, covYes, st.State)
+		case RoundcubeSourceMissing:
+			set(CoverageNotMonitored, covNo, covNo, "no_log_found")
 		default:
-			set(CoverageNotMonitored, covNo, covNo, strings.ToLower(st)+reasonTail(m.inputReasons["roundcube"]))
+			if !st.Installed {
+				set(CoverageUnverified, covUnverified, covNo, "roundcube_not_checked")
+				return
+			}
+			set(CoverageNotMonitored, covYes, covNo, "log_unreadable")
 		}
 	}
 }

@@ -251,12 +251,12 @@ func TestAttribution_Panels(t *testing.T) {
 	runAttr(t, cs)
 }
 
-// Roundcube: the token before the LAST " in session " after " from ".
+// Roundcube: the only " from ADDRESS" before the last " in session " (v1.243: a second one is refused).
 func TestAttribution_Roundcube(t *testing.T) {
 	var cs []attrCase
 	for _, cv := range clientValues {
 		cs = append(cs, attrCase{"user-in-session/" + cv.class, SourceRoundcube,
-			"[02-Dec-2026 12:00:00 +0000]: <0a1b2c3d> Failed login for a from " + cv.val + " in session z from " + attrP + " in session 0a1b2c3d4e5f6789 (error: 0)", attrP, 0, ReasonRoundcubeAuthFail})
+			"[02-Dec-2026 12:00:00 +0000]: <0a1b2c3d> Failed login for a from " + cv.val + " in session z from " + attrP + " in session 0a1b2c3d4e5f6789 (error: 0)", "", RejectAmbiguousPeer, 0})
 	}
 	cs = append(cs,
 		attrCase{"no-session-first-from-fallback-removed", SourceRoundcube, "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for a from " + attrS, "", RejectAmbiguousPeer, 0},

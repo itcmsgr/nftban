@@ -53,7 +53,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/constants"
@@ -166,8 +165,9 @@ type Module struct {
 	selfTest   map[string][]string // formats that failed the self-test, per service
 	selfTested bool
 	scanLogged map[string]string
-	// v1.243: Roundcube errors.log is read, so a failure in userlogins.log is the same event.
-	roundcubeErrorsRead atomic.Bool
+	// v1.243: what the last scan found of Roundcube (guarded by mu), and its failures.
+	roundcube       *roundcubeScan
+	roundcubeEvents roundcubeEvents
 	// v1.243: when each source gave its last line and its last login event.
 	activity sourceActivityTable
 	// v1.242: file watchers that do not run, per input source and path. Guarded by mu.
@@ -216,6 +216,7 @@ func New() *Module {
 		mode:             ModeAuto,
 		detectedServices: make(map[string]bool),
 		inputSources:     make(map[string]string),
+		roundcubeEvents:  roundcubeEvents{since: time.Now().Unix()},
 		// v1.176 watcher-respawn defaults (production): 1s → 60s, reset after 30s healthy.
 		watcherBackoffMin:   1 * time.Second,
 		watcherBackoffMax:   60 * time.Second,
@@ -677,6 +678,8 @@ type LoginMonStatusExtra struct {
 	ServiceLastEvent map[string]int64 `json:"service_last_event,omitempty"`
 	// v1.243: is each login service of this server watched? (coverage.go)
 	Coverage *CoverageReport `json:"coverage,omitempty"`
+	// v1.243: is Roundcube here, is it watched, what is to do. nil before the first scan.
+	Roundcube *RoundcubeStatus `json:"roundcube,omitempty"`
 }
 
 // MailSource values, decided by startFileWatchers from facts the daemon holds.
@@ -769,6 +772,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if e.Coverage != nil {
 		out["coverage"] = e.Coverage
 	}
+	if e.Roundcube != nil {
+		out["roundcube"] = e.Roundcube
+	}
 	return out
 }
 
@@ -846,6 +852,7 @@ func (m *Module) Status() module.Status {
 	extra.SourceActivity = m.activity.snapshot()
 	extra.ServiceLastEvent = m.activity.services()
 	extra.Coverage = m.coverageReportLocked()
+	extra.Roundcube = m.roundcubeStatusLocked()
 	status.Extra = extra.ToExtraInfo()
 
 	return status
@@ -1946,6 +1953,8 @@ const (
 	errProvenanceUnconfirmed = "provenance_unconfirmed"
 	// errLineTooLong: a log line above maxLogLine, skipped without parsing (v1.242).
 	errLineTooLong = "line_too_long"
+	// errUnsupportedForm: a line that begins like a failed login in a form that is not known (v1.243).
+	errUnsupportedForm = "unsupported_form"
 )
 
 // processJournalEntry handles one `journalctl -o json` record: the program name selects the
@@ -1980,10 +1989,17 @@ func (m *Module) processLine(src detector.Source, line []byte) {
 	start := time.Now()
 	res := m.registry.DetectFrom(src, line)
 	m.activity.record(src, res, start)
-	// v1.243: Roundcube writes one failed login to errors.log and, with log_logins on, to
-	// userlogins.log too. When both are read, errors.log is the source of failures.
-	if src == detector.SourceRoundcube && res.Matched && !res.Verdict.Success && m.roundcubeErrorsRead.Load() {
-		return
+	switch src {
+	case detector.SourceRoundcube, detector.SourceRoundcubeErrors: // v1.243
+		if src == detector.SourceRoundcubeErrors {
+			m.roundcubeEvents.noteForm(res)
+		}
+		if res.Matched && !res.Verdict.Success {
+			if m.roundcubeEvents.isCopy(src, line, res.Verdict, start) {
+				return
+			}
+			m.roundcubeEvents.count(res.Verdict.User, start)
+		}
 	}
 	m.handleResult(res, start)
 }
@@ -1997,6 +2013,9 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 		return
 	case detector.RejectUntagged:
 		metrics.RecordError(ModuleName, errUntaggedAuthLine)
+		return
+	case detector.RejectUnsupportedForm:
+		metrics.RecordError(ModuleName, errUnsupportedForm)
 		return
 	}
 	if !res.Matched {

@@ -158,23 +158,23 @@ func (d *RoundcubeDetector) detect(line []byte) Result {
 		return Result{}
 	}
 
-	addr, ok := d.roundcubeExtractIP(line)
+	// The session is written after everything the client can choose.
+	body := phrase[len(d.sigFailed):]
+	si := bytes.LastIndex(body, d.sigInSession)
+	if si < 0 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	addr, user, _, ok := rcPeer(body[:si])
 	if !ok {
-		return rejected(RejectAmbiguousPeer) // recognised failure, no server-written peer
+		return rejected(RejectAmbiguousPeer) // recognised failure, no single server-written peer
+	}
+	if !rcWrongPassword(body[si:]) {
+		return Result{} // the mail server was not reached
 	}
 
 	// MANDATORY public-IP-only guard (a proxied panel logs 127.0.0.1: safe no-op).
 	if !isPublicLoginIP(addr) {
 		return Result{}
-	}
-
-	// Username (best-effort): between "Failed login for " and " from ".
-	user := ""
-	if ui := bytes.Index(line, d.sigFailed); ui >= 0 {
-		useg := line[ui+len(d.sigFailed):]
-		if uf := bytes.LastIndex(useg, d.sigFrom); uf > 0 {
-			user = string(useg[:uf])
-		}
 	}
 
 	// v1.241 (owner GO 2026-12-23): webmail userlogins.log attribution is not trustworthy — an
@@ -184,8 +184,60 @@ func (d *RoundcubeDetector) detect(line []byte) Result {
 		IP:         addr,
 		Reason:     ReasonRoundcubeAuthFail,
 		ScoreDelta: scoreRoundcubeAuthFail,
-		User:       user,
+		User:       string(user),
 		Service:    "roundcube",
 		AlertOnly:  true,
 	})
+}
+
+// rcPeer finds the address that Roundcube wrote after " from ". The user name before it and the
+// X-Forwarded-For text after it come from the client, so a second place " from ADDRESS" makes
+// the line ambiguous (v1.243). user is the text before the address, rest the text after it.
+func rcPeer(body []byte) (addr netip.Addr, user, rest []byte, ok bool) {
+	at := -1
+	for off := 0; ; {
+		i := bytes.Index(body[off:], rcErrFrom)
+		if i < 0 {
+			break
+		}
+		p := off + i
+		if rcMaybeAddress(body[p+len(rcErrFrom):]) {
+			if at >= 0 {
+				return netip.Addr{}, nil, nil, false
+			}
+			at = p
+		}
+		off = p + 1 // the space after one address can begin the next place
+	}
+	if at < 0 || bytes.Contains(body[:at], rcErrForward) {
+		return netip.Addr{}, nil, nil, false // none, or only in the text of the client
+	}
+	tok := body[at+len(rcErrFrom):]
+	if sp := bytes.IndexByte(tok, ' '); sp >= 0 {
+		tok, rest = tok[:sp], tok[sp:]
+	}
+	addr, ok = parsePeer(bytes.TrimSuffix(tok, []byte(".")))
+	return addr, body[:at], rest, ok
+}
+
+// rcMaybeAddress: the next word is an address, also with marks around it. A place counted too
+// much refuses the line; a place that is missed could give a wrong address.
+func rcMaybeAddress(tok []byte) bool {
+	if sp := bytes.IndexAny(tok, " \t"); sp >= 0 {
+		tok = tok[:sp]
+	}
+	_, ok := parsePeer(bytes.TrimRight(bytes.TrimLeft(tok, "([<\"'"), ".,;)]>\"'"))
+	return ok
+}
+
+// rcWrongPassword reads the "(error: N)" at the end of a userlogins line. Measured with 1.6.22
+// and 1.7.7: -1 is a refused login, -2 a mail server that was not reached. 0 is kept from the
+// first captured form, and a line without the part counts as before.
+func rcWrongPassword(end []byte) bool {
+	i := bytes.LastIndex(end, []byte("(error: "))
+	if i < 0 {
+		return true
+	}
+	code := bytes.TrimSpace(end[i+len("(error: "):])
+	return bytes.Equal(code, []byte("-1)")) || bytes.Equal(code, []byte("0)"))
 }

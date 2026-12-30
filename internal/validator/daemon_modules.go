@@ -51,6 +51,11 @@ type daemonModule struct {
 	Extra   struct {
 		InputSources map[string]string `json:"input_sources"`
 		InputReasons map[string]string `json:"input_reasons"` // absent before v1.242
+		// absent before v1.243 (internal/loginmon RoundcubeStatus)
+		Roundcube *struct {
+			State  string `json:"state"`
+			Action string `json:"action"`
+		} `json:"roundcube"`
 		// PortScan (internal/portscan runHealth), absent before v1.242
 		RunState    string `json:"run_state"`
 		RunsFailed  int    `json:"runs_failed"`

@@ -12,7 +12,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="Before v1.243 these logs were looked for once: a new site was not watched until nftband restarted, and the limit of webAuthMaxFiles was not visible. scanFileSources runs at the start and every sourceRescanInterval in the cleanup goroutine. The number of web logs over the limit is reported. A watcher whose file is gone for two scans is ended, so its place is free. Roundcube errors.log is read (alert-only)."
+// meta:description="Before v1.243 these logs were looked for once: a new site was not watched until nftband restarted, and the limit of webAuthMaxFiles was not visible. scanFileSources runs at the start and every sourceRescanInterval in the cleanup goroutine. The number of web logs over the limit is reported. A watcher whose file is gone for two scans is ended, so its place is free. Roundcube: roundcubediscovery.go."
 //
 // meta:inventory.files="sourcescan.go"
 // meta:inventory.binaries=""
@@ -178,33 +178,6 @@ func (m *Module) endMissingWebWatchers(readable []string) {
 	m.webMissing = missing
 }
 
-// scanRoundcubeSources: failed webmail logins (v1.186, alert-only since v1.241). DirectAdmin
-// only. v1.243: errors.log is read too. Roundcube writes it by default; userlogins.log exists
-// only when the administrator sets log_logins. NFTBan changes nothing in Roundcube.
-func (m *Module) scanRoundcubeSources(ctx context.Context) {
-	logins := m.discoverRoundcubeLogs()
-	errLogs := m.discoverRoundcubeErrorLogs()
-	for _, p := range logins {
-		m.startWatcherOnce(ctx, "roundcube", detector.SourceRoundcube, p)
-	}
-	errorsRead := false
-	for _, p := range errLogs {
-		m.startWatcherOnce(ctx, "roundcube", detector.SourceRoundcubeErrors, p)
-		m.mu.RLock()
-		errorsRead = errorsRead || m.downWatchers["roundcube"][p] == ""
-		m.mu.RUnlock()
-	}
-	m.roundcubeErrorsRead.Store(errorsRead)
-	switch {
-	case len(logins)+len(errLogs) > 0:
-		m.recordScan("roundcube", inputStateOK, "", fmt.Sprintf("roundcube: state=OK resolved_by=discovery userlogins=%d errors=%d enforcement=alert_only", len(logins), len(errLogs)))
-	case m.roundcubeDetected():
-		m.recordScan("roundcube", inputStateWarnNoLogs, "roundcube_present_no_log", "roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_no_log")
-	default:
-		m.recordScan("roundcube", inputStateNoLogs, "no_roundcube", "roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube")
-	}
-}
-
 // scanFTPSources: FTP daemon logs (v1.180). pure-ftpd writes to the journal (facility ftp);
 // vsftpd and proftpd have their own files. v1.239: one source per daemon, so the client text of
 // one never reaches the parser of the other.
@@ -239,19 +212,4 @@ func joinNotRead(nr []WebLogNotRead) string {
 		b.WriteString(n.Path + "|" + n.Reason + "\n")
 	}
 	return b.String()
-}
-
-// roundcubeErrorLog is the log Roundcube writes failed logins to by default (DirectAdmin path,
-// the same folder as userlogins.log).
-var roundcubeErrorLog = "/var/log/roundcube/errors.log"
-
-// discoverRoundcubeErrorLogs returns the Roundcube errors.log, or nil. DirectAdmin only.
-func (m *Module) discoverRoundcubeErrorLogs() []string {
-	if !m.detectedServices["directadmin"] {
-		return nil
-	}
-	if fi, err := os.Stat(roundcubeErrorLog); err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
-	return []string{roundcubeErrorLog}
 }

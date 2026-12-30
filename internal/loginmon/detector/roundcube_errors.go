@@ -12,7 +12,7 @@
 // meta:package="detector"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="One line form, captured from Roundcube 1.7 on DirectAdmin: [date]: <session> IMAP Error: Login failed for USER against HOST from IP[ (X-Forwarded-For: ...)]. AUTHENTICATE PLAIN: Authentication failed. in FILE ... The user name and the X-Forwarded-For text are chosen by the client. The address is the token after the only  against HOST from ; a line with a second  against  is rejected. X-Forwarded-For is never used. Only the reason Authentication failed counts."
+// meta:description="Two line forms. Since Roundcube 1.4 (captured from 1.6.22 on Plesk and 1.7.7 on DirectAdmin): [date]: [<session> ]IMAP Error: Login failed for USER against HOST from IP[ (X-Forwarded-For: ...)]. REASON in FILE ... Up to 1.3 (from its source): the same without  against HOST. The user name and the X-Forwarded-For text are chosen by the client, so a line with more than one  from ADDRESS  is rejected, never guessed. X-Forwarded-For is never used. Only a wrong password counts; connection limits and other known errors of the mail server are no login failures; an unknown form is reported as unsupported."
 //
 // meta:inventory.files="roundcube_errors.go"
 // meta:inventory.binaries=""
@@ -25,63 +25,84 @@
 
 package detector
 
-import "bytes"
+import (
+	"bytes"
+	"time"
+)
 
 var (
+	rcErrPrefix  = []byte("IMAP Error: ")
 	rcErrFailed  = []byte("IMAP Error: Login failed for ")
 	rcErrAgainst = []byte(" against ")
 	rcErrFrom    = []byte(" from ")
-	rcErrReason  = []byte("Authentication failed.")
+	rcErrForward = []byte("(X-")
+	rcErrFile    = []byte(" in /")
+	rcErrParen   = []byte("). ")
 	rcErrHeadEnd = []byte("]: ")
+	rcErrWrong   = []byte("authentication failed")
 )
 
-// detectErrors parses one line of errors.log.
+// rcErrLike: how a line of a failed login can begin, in lower case.
+var rcErrLike = [][]byte{[]byte("login failed"), []byte("failed login"), []byte("authentication failed")}
+
+// rcErrOperational: answers of the mail server that say nothing about the password.
+var rcErrOperational = [][]byte{
+	[]byte("maximum number of connections"), []byte("too many"), []byte("limit"),
+	[]byte("could not connect"), []byte("connection refused"), []byte("connection closed"), []byte("connection reset"),
+	[]byte("timed out"), []byte("timeout"), []byte("greeting"), []byte("starttls"),
+	[]byte("temporary"), []byte("unavailable"), []byte("internal error"),
+}
+
+// detectErrors parses one line of the errors log.
 //
-// What Roundcube writes: the header, the phrase, " against HOST from IP" and the reason of the
-// IMAP server. What a client can influence: the user name (before " against ") and the
-// X-Forwarded-For text (after the address). A user name with a line break could still write a
-// whole false line, so a failure from this file never bans (AlertOnly).
+// What a client can influence: the user name (before the address) and the X-Forwarded-For text
+// (after it). A user name with a line break could still write a whole false line, so a failure
+// from this file never bans (AlertOnly).
 func (d *RoundcubeDetector) detectErrors(line []byte) Result {
-	if len(line) == 0 || line[0] != '[' {
-		return Result{}
-	}
-	h := bytes.Index(line, rcErrHeadEnd)
-	if h < 0 {
-		return Result{}
-	}
-	msg := line[h+len(rcErrHeadEnd):]
-	if len(msg) > 0 && msg[0] == '<' { // session token
-		sp := bytes.IndexByte(msg, ' ')
-		if sp < 0 {
-			return Result{}
+	_, _, msg, ok := rcHeader(line)
+	if !ok {
+		if bytes.Contains(line, rcErrFailed) {
+			return rejected(RejectUnsupportedForm) // the login text without the known header
 		}
-		msg = msg[sp+1:]
+		return Result{}
 	}
 	if !bytes.HasPrefix(msg, rcErrFailed) {
+		if rcErrLooksLikeFailure(msg) {
+			return rejected(RejectUnsupportedForm)
+		}
 		return Result{} // another error of Roundcube
 	}
 	body := msg[len(rcErrFailed):]
-	if bytes.Count(body, rcErrAgainst) != 1 {
-		return rejected(RejectAmbiguousPeer)
+	if !bytes.Contains(body, rcErrFrom) {
+		return rejected(RejectUnsupportedForm)
 	}
-	a := bytes.Index(body, rcErrAgainst)
-	user, after := body[:a], body[a+len(rcErrAgainst):]
-	f := bytes.Index(after, rcErrFrom)
-	if f <= 0 || bytes.IndexByte(after[:f], ' ') >= 0 {
-		return rejected(RejectAmbiguousPeer) // the host is one word
-	}
-	peer := after[f+len(rcErrFrom):]
-	sp := bytes.IndexByte(peer, ' ')
-	if sp < 0 {
-		return rejected(RejectAmbiguousPeer)
-	}
-	tok, reason := peer[:sp], peer[sp:]
-	if !bytes.Contains(reason, rcErrReason) {
-		return Result{} // connection limit, server not reachable: no wrong password
-	}
-	addr, ok := parsePeer(bytes.TrimSuffix(tok, []byte(".")))
+	addr, user, rest, ok := rcPeer(body)
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
+	}
+	switch bytes.Count(body, rcErrAgainst) {
+	case 0: // Roundcube up to 1.3
+	case 1:
+		a := bytes.Index(user, rcErrAgainst)
+		if a < 0 {
+			return rejected(RejectAmbiguousPeer)
+		}
+		host := user[a+len(rcErrAgainst):]
+		if len(host) == 0 || bytes.IndexByte(host, ' ') >= 0 {
+			return rejected(RejectAmbiguousPeer) // the host is one word
+		}
+		user = user[:a]
+	default:
+		return rejected(RejectAmbiguousPeer)
+	}
+	reason := rcErrReason(rest)
+	for _, w := range rcErrOperational {
+		if bytes.Contains(reason, w) {
+			return Result{} // no wrong password
+		}
+	}
+	if !bytes.Contains(reason, rcErrWrong) {
+		return rejected(RejectUnsupportedForm)
 	}
 	if !isPublicLoginIP(addr) {
 		return Result{} // a proxy in front of the panel
@@ -94,4 +115,62 @@ func (d *RoundcubeDetector) detectErrors(line []byte) Result {
 		Service:    "roundcube",
 		AlertOnly:  true,
 	})
+}
+
+// rcHeader splits "[date]: <session> message". The session part is optional (Plesk has none).
+func rcHeader(line []byte) (date, session, msg []byte, ok bool) {
+	if len(line) == 0 || line[0] != '[' {
+		return nil, nil, nil, false
+	}
+	h := bytes.Index(line, rcErrHeadEnd)
+	if h < 0 {
+		return nil, nil, nil, false
+	}
+	date, msg = line[1:h], line[h+len(rcErrHeadEnd):]
+	if len(msg) > 0 && msg[0] == '<' {
+		sp := bytes.IndexByte(msg, ' ')
+		if sp < 0 {
+			return nil, nil, nil, false
+		}
+		session, msg = msg[:sp], msg[sp+1:]
+	}
+	return date, session, msg, true
+}
+
+// RoundcubeEventKey returns the session token ("" when the line has none) and the time that
+// Roundcube wrote (zero when it cannot be read). Both logs have the same values for one login.
+func RoundcubeEventKey(line []byte) (session string, at time.Time) {
+	date, tok, _, ok := rcHeader(line)
+	if !ok {
+		return "", time.Time{}
+	}
+	at, _ = time.Parse("02-Jan-2006 15:04:05 -0700", string(date)) // zero time on error
+	return string(tok), at
+}
+
+// rcErrLooksLikeFailure: the message begins like a failed login of a form that is not known.
+func rcErrLooksLikeFailure(msg []byte) bool {
+	msg = bytes.TrimPrefix(msg, rcErrPrefix)
+	if len(msg) > 32 {
+		msg = msg[:32]
+	}
+	msg = bytes.ToLower(msg)
+	for _, p := range rcErrLike {
+		if bytes.HasPrefix(msg, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// rcErrReason returns, in lower case, what the mail server answered: the text after the address
+// and its "(X-Forwarded-For: ...)" part, up to the PHP file.
+func rcErrReason(rest []byte) []byte {
+	if i := bytes.LastIndex(rest, rcErrFile); i >= 0 {
+		rest = rest[:i]
+	}
+	if i := bytes.LastIndex(rest, rcErrParen); i >= 0 {
+		rest = rest[i+len(rcErrParen):]
+	}
+	return bytes.ToLower(rest)
 }

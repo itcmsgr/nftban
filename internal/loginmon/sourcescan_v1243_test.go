@@ -12,7 +12,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="Real temp files and a stub watcher child. A new site is found by the next scan; at most webAuthMaxFiles logs are watched and the others are counted; a log that is missing in two scans loses its watcher and its place; a watcher that is down stays down in the state; Roundcube errors.log and userlogins.log give one event for one failure and no ban; lines, events, rejected lines and times are counted per source."
+// meta:description="Real temp files and a stub watcher child. A new site is found by the next scan; at most webAuthMaxFiles logs are watched and the others are counted; a log that is missing in two scans loses its watcher and its place; a watcher that is down stays down in the state; lines, events, rejected lines and times are counted per source."
 //
 // meta:inventory.files="sourcescan_v1243_test.go"
 // meta:inventory.binaries=""
@@ -35,7 +35,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itcmsgr/nftban/internal/eventbus"
 	"github.com/itcmsgr/nftban/internal/loginmon/detector"
 )
 
@@ -115,55 +114,6 @@ func TestScan_DownWatcherStaysDown(t *testing.T) {
 	m.scanWebSources(ctx)
 	if m.inputSources["webauth"] != inputStateWatcherDown {
 		t.Fatalf("the scan hid a dead watcher: %s", m.inputSources["webauth"])
-	}
-}
-
-func TestScanRoundcube_ErrorsLogIsRead(t *testing.T) {
-	old := roundcubeErrorLog
-	t.Cleanup(func() { roundcubeErrorLog = old })
-	roundcubeErrorLog = filepath.Join(t.TempDir(), "errors.log")
-	m, ctx := scanModule(t)
-	m.detectedServices = map[string]bool{"directadmin": true}
-	m.scanRoundcubeSources(ctx)
-	if m.watchedPaths[roundcubeErrorLog] || m.roundcubeErrorsRead.Load() {
-		t.Fatal("a missing errors.log is not read")
-	}
-	touch(t, roundcubeErrorLog, 0)
-	m.scanRoundcubeSources(ctx)
-	if !m.watchedPaths[roundcubeErrorLog] || !m.roundcubeErrorsRead.Load() || m.inputSources["roundcube"] != inputStateOK {
-		t.Fatalf("errors.log not read: %v %s", m.watchedPaths, m.inputSources["roundcube"])
-	}
-	m.detectedServices = map[string]bool{}
-	if m.discoverRoundcubeErrorLogs() != nil {
-		t.Fatal("no claim without DirectAdmin")
-	}
-}
-
-// One failure is written to both logs: one alert, no ban, no score.
-func TestRoundcube_TwoLogsOneEventNoBan(t *testing.T) {
-	m := newTestModule()
-	m.config.Enabled = true
-	defer m.bus.Close()
-	alerts := make(chan eventbus.Event, 20)
-	bans := make(chan eventbus.Event, 20)
-	m.bus.Subscribe(eventbus.EventLoginAlert, func(e eventbus.Event) { alerts <- e })
-	m.bus.Subscribe(eventbus.EventBan, func(e eventbus.Event) { bans <- e })
-	m.roundcubeErrorsRead.Store(true)
-	e := []byte("[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for u@d against localhost from 192.0.2.122. AUTHENTICATE PLAIN: Authentication failed. in /x/rcube_imap.php on line 211 (POST /roundcube/?_task=login)")
-	l := []byte("[30-Dec-2026 10:54:37 +0200]: <s> Failed login for u@d from 192.0.2.122 in session abcd (error: 0)")
-	for i := 0; i < 6; i++ {
-		m.processLine(detector.SourceRoundcubeErrors, e)
-		m.processLine(detector.SourceRoundcube, l)
-	}
-	time.Sleep(400 * time.Millisecond)
-	if len(alerts) != 6 || len(bans) != 0 {
-		t.Fatalf("alerts=%d (want 6) bans=%d (want 0)", len(alerts), len(bans))
-	}
-	m.roundcubeErrorsRead.Store(false) // errors.log is not there: userlogins.log counts
-	m.processLine(detector.SourceRoundcube, l)
-	time.Sleep(200 * time.Millisecond)
-	if len(alerts) != 7 {
-		t.Fatalf("userlogins.log alone: alerts=%d, want 7", len(alerts))
 	}
 }
 

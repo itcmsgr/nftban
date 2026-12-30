@@ -597,16 +597,25 @@ func evaluateLoginMon(svcState ServiceState) *ModuleHealth {
 		case InputWarnNoLogs:
 			// Stack/source present but produced no readable logs → actionable.
 			f.Message = "LoginMon " + s.Name + " source present but produced no readable logs" + loginMonReasonSuffix(s.Reason)
+			if s.Reason == roundcubeUnsupported {
+				f.Message = "LoginMon " + s.Name + " log is read, but its failed logins have a form that NFTBan does not know; they are not counted" + loginMonReasonSuffix(s.Reason)
+			}
 			if loginMonSourceAcked(s.Name) {
 				f.Severity = SeverityInfo
 				f.Message += " — operator-acked via LOGINMON_SOURCE_ACK (starved by design); no action needed"
 			} else {
 				f.Remediation = loginMonRemediation(s.Name)
+				if s.Action != "" {
+					f.Remediation = s.Action + " If this is intended, ack it: add '" + s.Name + "' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
+				}
 			}
 		case InputNoLogs:
 			// Source/stack structurally absent on this host → benign, no action.
 			f.Severity = SeverityInfo
 			f.Message = "LoginMon " + s.Name + " source not present on this host" + loginMonReasonSuffix(s.Reason) + "; no action needed"
+			if s.Reason == roundcubeNotChecked {
+				f.Message = "LoginMon " + s.Name + ": " + s.Action
+			}
 		case InputWatcherDegraded:
 			f.Message = "LoginMon " + s.Name + " watcher is DEGRADED: it stopped and is being restarted; login failures can be missed" + loginMonReasonSuffix(s.Reason)
 			f.Remediation = "Run: journalctl -u nftband -n 50"
@@ -629,7 +638,14 @@ type loginMonSource struct {
 	Name   string
 	State  InputState
 	Reason string
+	Action string // what the service says is to do (roundcube, v1.243)
 }
+
+// Words of internal/loginmon/roundcubediscovery.go.
+const (
+	roundcubeUnsupported = "unsupported_format"
+	roundcubeNotChecked  = "roundcube_not_checked"
+)
 
 // loginMonSourceNames are the sources that a running LoginMon always reports
 // (internal/loginmon/module.go runJournalWatcher and startFileWatchers).
@@ -671,6 +687,12 @@ func loginMonSourceStates(svcState ServiceState) ([]loginMonSource, string) {
 				s.Reason = fmt.Sprintf("nftband reports the state %q, which this version does not know", tok)
 			}
 		}
+		if rc := lm.Extra.Roundcube; name == "roundcube" && rc != nil {
+			s.Action = rc.Action
+			if s.State == InputOK && rc.State == roundcubeUnsupported {
+				s.State, s.Reason = InputWarnNoLogs, rc.State
+			}
+		}
 		out = append(out, s)
 	}
 	return out, ""
@@ -707,7 +729,7 @@ func loginMonSourceAcked(name string) bool {
 func loginMonRemediation(name string) string {
 	switch name {
 	case "roundcube":
-		return "Roundcube is present but login logging is off: set $config['log_logins'] = true; in the Roundcube config (config.inc.php) so credential failures are logged, then reload the webmail PHP worker and run: systemctl restart nftband. If this host intentionally does not collect Roundcube login logs, ack it: add 'roundcube' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
+		return "Roundcube is present but NFTBan finds no log of it. Roundcube writes failed logins to its errors log by default: check log_driver and log_dir in the Roundcube config (config.inc.php). With $config['log_logins'] = true; it writes userlogins.log, which NFTBan reads too. A new log is found within 5 minutes. If this host intentionally does not collect Roundcube login logs, ack it: add 'roundcube' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
 	case "webauth":
 		return "The web stack is present but NFTBan reads no auth logs: confirm the web/panel access or auth log exists and is readable and that login attempts are logged there, then run: systemctl restart nftband. If web login monitoring is not wanted on this host, ack it: add 'webauth' to LOGINMON_SOURCE_ACK in conf.d/login/main.conf.local."
 	case "ftpauth":

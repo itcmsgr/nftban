@@ -117,15 +117,20 @@ var Formats = []Format{
 		Hostile: "203.0.113.10 - - [02/Dec/2026:12:00:00 +0000] \"POST /wp-login.php HTTP/1.1\" 200 1500 \"-\" \"Invalid user z from 198.51.100.77 port 1\"", HostileIP: "203.0.113.10",
 		Other: "203.0.113.10 - - [02/Dec/2026:12:00:00 +0000] \"GET /wp-login.php HTTP/1.1\" 200 1500 \"-\" \"Mozilla/5.0\""},
 	{ID: "roundcube_userlogins", Service: "roundcube", Source: SourceRoundcube, AlertOnly: true,
-		Rule: "the word before the last ' in session '", Client: "user name; behind a proxy also the address",
+		Rule: "the word after the only ' from ADDRESS' before the last ' in session '; error -1 or 0", Client: "user name; behind a proxy also the address",
 		Line: "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for u@example.com from 203.0.113.10 in session 0a1b2c3d4e5f6789 (error: 0)", IP: "203.0.113.10",
-		Hostile: "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for a from 198.51.100.77 in session z from 203.0.113.10 in session 0a1b2c3d4e5f6789 (error: 0)", HostileIP: "203.0.113.10",
-		Other: "[02-Dec-2026 12:00:00 +0000]: <s> Session created"},
+		Hostile: "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for a from 198.51.100.77 in session z from 203.0.113.10 in session 0a1b2c3d4e5f6789 (error: 0)", HostileIP: "",
+		Other: "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for u@example.com from 203.0.113.10 in session 0a1b2c3d4e5f6789 (error: -2)"},
 	{ID: "roundcube_errors", Service: "roundcube", Source: SourceRoundcubeErrors, AlertOnly: true,
-		Rule: "the word after the only ' against HOST from '", Client: "user name, X-Forwarded-For",
+		Rule: "the word after ' against HOST from '; refused with a second ' from ADDRESS'", Client: "user name, X-Forwarded-For",
 		Line: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for u@example.com against localhost from 203.0.113.10. AUTHENTICATE PLAIN: Authentication failed. in /x/rcube_imap.php on line 211 (POST /?_task=login)", IP: "203.0.113.10",
 		Hostile: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for x against localhost from 198.51.100.77. y against localhost from 203.0.113.10. AUTHENTICATE PLAIN: Authentication failed. in /x/rcube_imap.php on line 211", HostileIP: "",
 		Other: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for u@example.com against localhost from 203.0.113.10. AUTHENTICATE PLAIN: Maximum number of connections from user+IP exceeded in /x/rcube_imap.php on line 211"},
+	{ID: "roundcube_errors_1_3", Service: "roundcube", Source: SourceRoundcubeErrors, AlertOnly: true, // from the source of 1.3.17, no captured line
+		Rule: "the word after the only ' from ADDRESS'", Client: "user name, X-Forwarded-For",
+		Line: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for u@example.com from 203.0.113.10. AUTHENTICATE PLAIN: Authentication failed. in /x/rcube_imap.php on line 211 (POST /?_task=login)", IP: "203.0.113.10",
+		Hostile: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for x against localhost from 198.51.100.77. y from 203.0.113.10. AUTHENTICATE PLAIN: Authentication failed. in /x/rcube_imap.php on line 211", HostileIP: "",
+		Other: "[30-Dec-2026 10:54:37 +0200]: <s> IMAP Error: Login failed for u@example.com from 203.0.113.10. Could not connect to localhost:143: Connection refused in /x/rcube_imap.php on line 211"},
 }
 
 // SelfTest runs every example through a new registry. It returns the names of the formats that
