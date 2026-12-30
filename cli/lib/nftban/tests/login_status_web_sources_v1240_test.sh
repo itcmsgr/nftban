@@ -114,6 +114,24 @@ out=$(status '{"mode":"classic","coverage":{"overall":"PARTIAL","monitored":1,"r
 has "Login services on this server: PARTIAL (1 of 3 fully watched)" "$out" && has "  SSH: watched" "$out" && has "  Web: watched in part (64 of 90 logs read)" "$out" \
   && has "  phpMyAdmin: NOT watched: NFTBan has no detector for it" "$out" && ! has "  Exim:" "$out" && ok "W8 coverage stated per service" || no "W8" "$(grep -A6 'Login services on' <<<"$out")"
 
+# W9 v1.243: Roundcube block: every state, and the text says what the JSON says
+rc() { status "{\"mode\":\"classic\",\"roundcube\":$1}" | sed -n '/^Roundcube webmail/,/^$/p'; }
+base='"installed":true,"enforcement":"alert_only","last_checked":1798646400,"since":1798640000'
+out=$(rc "{$base,\"install_path\":\"/usr/share/psa-roundcube\",\"panel\":\"plesk\",\"state\":\"active\",\"sources\":[{\"path\":\"/var/log/plesk-roundcube/errors\",\"kind\":\"errors\",\"readable\":true,\"empty\":false}],\"failures\":101,\"accounts\":4,\"last_failure\":1798646000}")
+has "Installation:      found (/usr/share/psa-roundcube)" "$out" && has "Hosting panel:     Plesk" "$out" && has "Monitoring:        ACTIVE" "$out" \
+  && has "Log:               /var/log/plesk-roundcube/errors" "$out" && has "Failed logins:     101, distinct accounts 4 (since 20" "$out" && has "Last failure:      20" "$out" \
+  && has "Automatic bans:    OFF (alert only" "$out" && has "Action needed:     none" "$out" && ok "W9a active: all questions answered" || no "W9a" "$out"
+out=$(rc "{$base,\"panel\":\"plesk\",\"state\":\"source_empty\",\"sources\":[{\"path\":\"/var/log/plesk-roundcube/errors\",\"readable\":true,\"empty\":true}]}")
+has "ACTIVE, the log is empty" "$out" && has "errors (empty)" "$out" && has "This is not a fault." "$out" && has "Action needed:     none" "$out" && ok "W9b empty log: no fault, no action" || no "W9b" "$out"
+for s in source_missing source_unreadable unsupported_format new_word; do
+  out=$(rc "{$base,\"panel\":\"none\",\"state\":\"$s\",\"action\":\"do this\"}")
+  has "Monitoring:        ACTIVE" "$out" && no "W9c $s must not read as active" "$out" || { has "Action needed:     do this" "$out" && ok "W9c $s: not active, with the action" || no "W9c $s" "$out"; }
+done
+out=$(rc '{"installed":false,"state":"not_installed"}')
+has "not found on this server" "$out" && ! has "Monitoring:" "$out" && ok "W9d not installed: one line" || no "W9d" "$out"
+out=$(status '{"mode":"classic"}')
+has "Roundcube webmail" "$out" && no "W9e block without data" "" || ok "W9e older nftband: no block"
+
 # W5 the ban rule states the 401 points
 has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
   && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"

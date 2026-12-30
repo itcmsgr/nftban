@@ -206,6 +206,7 @@ nftban_login_cmd_status() {
         _nftban_login_input_sources_lines
         _nftban_login_activity_lines "$_lm_extra"
         _nftban_login_coverage_lines "$_lm_extra"
+        _nftban_login_roundcube_block "$_lm_extra"
         # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
         local _lm_act=""
         [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
@@ -462,6 +463,63 @@ _nftban_login_coverage_lines() {
         echo "  $name: $word${why:+ ($why)}"
     done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
     return 0
+}
+
+# v1.243 (owner GO 2026-12-30): Roundcube in one block (status extra.roundcube, computed by nftband;
+# nothing is computed here). It answers: installed, watched, which log, last check, bans, action.
+# Without the object (older nftband) nothing is printed; without Roundcube one line.
+_nftban_login_roundcube_block() {
+    local extra="${1:-}" rows="" k="" v="" word="" note="" t=""
+    local -A f=()
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    rows=$(jq -r '.roundcube // empty | [
+        ["installed", .installed], ["path", .install_path], ["panel", .panel], ["state", .state],
+        ["checked", .last_checked], ["failures", .failures], ["accounts", .accounts], ["since", .since],
+        ["last", .last_failure], ["enforcement", .enforcement], ["action", .action],
+        ["sources", ([.sources[]? | .path + (if .readable == false then " (NOT readable)" elif .empty == true then " (empty)" else "" end)] | join(", "))]
+        ] | .[] | "\(.[0])|\(.[1] // "" | tostring | gsub("[\n|]"; " "))"' <<<"$extra" 2>/dev/null) || return 0
+    [[ -n "$rows" ]] || return 0
+    while IFS='|' read -r k v; do f["$k"]="$v"; done <<<"$rows"
+    echo ""
+    echo "Roundcube webmail"
+    if [[ "${f[state]:-}" == not_installed ]]; then
+        echo "  Installation:      not found on this server"
+        return 0
+    fi
+    case "${f[panel]:-}" in
+        directadmin) v="DirectAdmin" ;; plesk) v="Plesk" ;; cpanel) v="cPanel" ;; none) v="none" ;; *) v="not known" ;;
+    esac
+    echo "  Installation:      found${f[path]:+ (${f[path]})}"
+    echo "  Hosting panel:     $v"
+    case "${f[state]:-}" in
+        active)             word="ACTIVE" ;;
+        source_empty)       word="ACTIVE, the log is empty"; note="No failed webmail login has been written to the log. This is not a fault." ;;
+        source_missing)     word="NOT ACTIVE, no log was found"; note="Failed webmail logins are not detected." ;;
+        source_unreadable)  word="NOT ACTIVE, the log cannot be read"; note="Failed webmail logins are not detected." ;;
+        unsupported_format) word="NOT RELIABLE, the log has a form NFTBan does not know"; note="Failed webmail logins can be missed." ;;
+        *)                  word="NOT KNOWN" ; note="nftband gave no result that this version knows." ;;
+    esac
+    echo "  Monitoring:        $word"
+    echo "  Log:               ${f[sources]:-none}"
+    echo "  Last checked:      $(_nftban_login_when "${f[checked]:-}")"
+    if [[ "${f[state]:-}" == @(active|source_empty|unsupported_format) ]]; then
+        echo "  Failed logins:     ${f[failures]:-0}, distinct accounts ${f[accounts]:-0} (since $(_nftban_login_when "${f[since]:-}"), when nftband started)"
+        t="${f[last]:-0}"
+        [[ ! "$t" =~ ^[1-9][0-9]*$ ]] || echo "  Last failure:      $(_nftban_login_when "$t")"
+    fi
+    if [[ "${f[enforcement]:-}" == alert_only ]]; then
+        echo "  Automatic bans:    OFF (alert only: the address in this log can be forged)"
+    else
+        echo "  Automatic bans:    not known"
+    fi
+    echo "  Action needed:     ${f[action]:-none}"
+    [[ -z "$note" ]] || echo "  $note"
+    return 0
+}
+
+# Unix seconds as local time; anything else is "not known".
+_nftban_login_when() {
+    if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then printf '%(%Y-%m-%d %H:%M)T' "$1"; else printf 'not known'; fi
 }
 
 # v1.243: what each source gave since nftband started (status extra.source_activity). "No login
