@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.242.1] - 2026-12-30 — Local settings stay, lighter maintenance
+
+v1.242.1 corrects two faults. There is no new function.
+
+### Fixed
+
+- **`nftban config doctor --fix` changes no setting any more.** Up to v1.242.0 it deleted every local setting that the shipped file beside it does not name, or that equals the default, from all `.conf.local` files, and kept no copy. Such a setting can be valid and in use, for example `NFTBAN_GEOIP_ENABLED="false"`, and one that equals the default is still your decision. Now `--fix` names these settings with file and line and keeps them. The rebuild of the firewall when the loaded rules differ from the configuration is as before. `config doctor` without `--fix` never changed anything. **If you ran `config doctor --fix` before, compare your `.conf.local` files with a backup.** A deleted setting is not restored by the update.
+- **The maintenance that runs every 15 minutes uses less CPU.** In v1.242.0 its repair step read every NFTBan directory twice, with several processes each. Now one read answers for all directories that are right. A missing, changed or linked directory is repaired or refused as before.
+
+---
+
 ## [v1.242.0] - 2026-12-30 — True state, corrected updates and one output form
 
 v1.242.0 corrects what NFTBan reports, what an update does and how network bans live. This section lists the changes since v1.241.1. As of v1.242.0 the behaviour below applies.

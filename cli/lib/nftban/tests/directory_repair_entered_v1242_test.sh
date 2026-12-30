@@ -61,7 +61,7 @@ spec(){ # shell text: the spec array for the given directories
     local d; for d in "$@"; do echo "NFTBAN_FHS_DIRECTORIES['$d']='0750|$ME|$GR|x'"; done
 }
 N="$W/t/nftban"
-PRE="set -Eeuo pipefail; IFS=$'\n\t'; $(fn "$L/core/nftban_permissions.sh" _perms_fix_dir); perms_log_audit(){ :; }"
+PRE="set -Eeuo pipefail; IFS=$'\n\t'; $(fn "$L/core/nftban_permissions.sh" _perms_fix_dir); $(fn "$L/core/nftban_permissions.sh" _perms_dirs_scan); $(fn "$L/core/nftban_permissions.sh" _perms_dir_right); perms_log_audit(){ :; }"
 
 echo "== 1. autoheal, directories"
 LOOP="$(sed -n '/^fixed_dirs=0/,/^log_info "Permission fixes complete/p' "$L/helpers/autoheal.sh" | sed '/^source .*nftban_permissions.sh/d')"
