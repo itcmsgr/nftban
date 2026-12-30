@@ -121,6 +121,9 @@ out=$(rc "{$base,\"install_path\":\"/usr/share/psa-roundcube\",\"panel\":\"plesk
 has "Installation:      found (/usr/share/psa-roundcube)" "$out" && has "Hosting panel:     Plesk" "$out" && has "Monitoring:        ACTIVE" "$out" \
   && has "Log:               /var/log/plesk-roundcube/errors" "$out" && has "Failed logins:     101, distinct accounts 4 (since 20" "$out" && has "Last failure:      20" "$out" \
   && has "Automatic bans:    OFF (alert only" "$out" && has "Action needed:     none" "$out" && ok "W9a active: all questions answered" || no "W9a" "$out"
+out=$(rc "{$base,\"panel\":\"plesk\",\"state\":\"source_empty\",\"failures\":6,\"accounts\":1,\"sources\":[{\"path\":\"/etc/passwd\",\"readable\":true,\"empty\":true}]}")
+has "Monitoring:        ACTIVE" "$out" && ! has "empty" "$out" && ! has "No failed webmail login" "$out" && has "Failed logins:     6" "$out" \
+  && ok "W9f 'empty' of an earlier look never stands beside counted failures" || no "W9f" "$out"
 out=$(rc "{$base,\"panel\":\"plesk\",\"state\":\"source_empty\",\"sources\":[{\"path\":\"/var/log/plesk-roundcube/errors\",\"readable\":true,\"empty\":true}]}")
 has "ACTIVE, the log is empty" "$out" && has "errors (empty)" "$out" && has "This is not a fault." "$out" && has "Action needed:     none" "$out" && ok "W9b empty log: no fault, no action" || no "W9b" "$out"
 for s in source_missing source_unreadable unsupported_format new_word; do

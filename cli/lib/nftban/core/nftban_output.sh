@@ -446,7 +446,7 @@ nftban_plain_findings() {
     local tail='The firewall and the other checks are not affected by this.' p=' source present but produced no readable logs( \(reason=[^)]*\))?'
     # shellcheck disable=SC2059  # the format is the constant above
     sed -E -e '/operator-acked/b' \
-        -e "s@LoginMon roundcube$p@Roundcube webmail is installed but no login log of it was found, so failed webmail logins are not detected. $tail To do: set log_logins to true in the Roundcube configuration, $(printf "$ack" roundcube)@" \
+        -e "s@LoginMon roundcube$p@Roundcube webmail is installed but no login log of it was found, so failed webmail logins are not detected. $tail To do: check log_driver and log_dir in the Roundcube configuration, $(printf "$ack" roundcube)@" \
         -e "s@LoginMon webauth$p@A web server is installed but no readable log of it was found, so failed web logins are not detected. $tail To do: check that its access log exists, $(printf "$ack" webauth)@" \
         -e "s@LoginMon ftpauth$p@An FTP server is installed but no readable log of it was found, so failed FTP logins are not detected. $tail To do: check that it writes its login log, $(printf "$ack" ftpauth)@"
 }

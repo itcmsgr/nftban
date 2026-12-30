@@ -162,7 +162,7 @@ is "D10 a word it does not know stays" "$(b 'nftban_module_words ddos new-word')
 raw='LoginMon roundcube source present but produced no readable logs (reason=roundcube_present_log_logins_off_or_no_userlogins)'
 o=$(b "nftban_plain_findings <<< '    [WARN] VAL-LOGINMON-002: $raw'")
 hasnt "D11 no internal reason" "$o" "reason="; has "D11 the code stays for support" "$o" "[WARN] VAL-LOGINMON-002: Roundcube"
-has "D11 the effect" "$o" "failed webmail logins are not detected"; has "D11 what to do" "$o" "To do: set log_logins"
+has "D11 the effect" "$o" "failed webmail logins are not detected"; has "D11 what to do" "$o" "To do: check log_driver and log_dir"
 is "D11 an acknowledged source is not reworded" "$(b "nftban_plain_findings <<< '$raw — operator-acked via X'")" "$raw — operator-acked via X"
 
 echo "=== E the box ==="

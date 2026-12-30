@@ -480,6 +480,14 @@ _nftban_login_roundcube_block() {
         ] | .[] | "\(.[0])|\(.[1] // "" | tostring | gsub("[\n|]"; " "))"' <<<"$extra" 2>/dev/null) || return 0
     [[ -n "$rows" ]] || return 0
     while IFS='|' read -r k v; do f["$k"]="$v"; done <<<"$rows"
+    # The "empty" of nftband is from its last look, minutes ago. A failure counted since then, or a
+    # file that has content now, wins: "empty" and "Failed logins: 6" were on one screen.
+    if [[ "${f[sources]:-}" == *" (empty)"* ]]; then
+        while IFS= read -r v; do
+            [[ -n "$v" && -s "$v" ]] && f[sources]="${f[sources]//"$v (empty)"/"$v"}"
+        done < <(jq -r '.roundcube.sources[]? | select(.empty == true) | .path' <<<"$extra" 2>/dev/null)
+    fi
+    if [[ "${f[state]:-}" == source_empty ]] && { [[ "${f[sources]:-}" != *" (empty)"* ]] || [[ "${f[failures]:-0}" =~ ^[1-9] ]]; }; then f[state]=active; fi
     echo ""
     echo "Roundcube webmail"
     if [[ "${f[state]:-}" == not_installed ]]; then
