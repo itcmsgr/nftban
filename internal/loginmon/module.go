@@ -233,8 +233,8 @@ func (m *Module) Name() string {
 func (m *Module) Init(bus *eventbus.Bus) error {
 	m.bus = bus
 
-	// Subscribe to login events from other sources (e.g., Suricata processor)
-	bus.Subscribe(eventbus.EventLoginFailed, m.handleExternalLoginEvent)
+	// v1.243: no EventLoginFailed subscription. Only this module publishes that event, after it has
+	// counted the failure, so the handler counted each failure a second time in event_count.
 
 	// Load configuration
 	if err := m.loadConfig(); err != nil {
@@ -2214,14 +2214,8 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	m.bus.Publish(ev)
 }
 
-// handleExternalLoginEvent handles login events from other sources
-func (m *Module) handleExternalLoginEvent(e eventbus.Event) {
-	// External events are already processed, just log them
-	m.recordEvent()
-}
-
 // recordEvent and recordError change the module status, which Status() copies under m.mu, from
-// the log readers and the event bus (v1.243). The caller must not hold m.mu.
+// the log readers (v1.243). The caller must not hold m.mu.
 func (m *Module) recordEvent() {
 	m.mu.Lock()
 	m.status.RecordEvent()

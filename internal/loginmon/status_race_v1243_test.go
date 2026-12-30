@@ -7,7 +7,7 @@
 // meta:type="test"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="Status() is asked while log lines, events of other modules and stopped watchers change the counters. Needs go test -race to find a missing lock; without it the counts are checked."
+// meta:description="Status() is asked while log lines and stopped watchers change the counters. Needs go test -race to find a missing lock; without it the counts are checked."
 //
 // meta:inventory.files="status_race_v1243_test.go"
 // meta:inventory.binaries=""
@@ -28,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itcmsgr/nftban/internal/eventbus"
 	"github.com/itcmsgr/nftban/internal/loginmon/detector"
 )
 
@@ -50,7 +49,6 @@ func TestStatus_WhileCountersChange(t *testing.T) {
 	for _, work := range []func(){
 		func() { m.processLine(detector.SourceRoundcubeErrors, rcErrorsLine(1, "", "u@d", "192.0.2.122")) },
 		func() { m.processLine(detector.SourceJournal, sshInvalidLine()) },
-		func() { m.handleExternalLoginEvent(eventbus.Event{}) },
 		func() { _ = m.Status() },
 	} {
 		wg.Add(1)
@@ -68,8 +66,8 @@ func TestStatus_WhileCountersChange(t *testing.T) {
 	cancel()
 	<-watcher
 	after := m.Status()
-	if got := after.EventCount - before.EventCount; got != 3*n {
-		t.Errorf("events=%d, want %d", got, 3*n)
+	if got := after.EventCount - before.EventCount; got != 2*n {
+		t.Errorf("events=%d, want %d", got, 2*n)
 	}
 	if after.ErrorCount == before.ErrorCount || after.LastError == "" {
 		t.Errorf("the stopped watcher is not recorded: %+v", after)
