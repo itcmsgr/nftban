@@ -31,7 +31,36 @@ type DistroInfo struct {
 	ID          string // normalized: "rocky", "almalinux", "centos", "rhel", "debian", "ubuntu", "fedora"
 	VersionID   string // e.g., "9", "10", "24.04"
 	PrettyName  string // e.g., "AlmaLinux 9.7 (Moss Jungle Cat)"
+	IDLike      string // raw ID_LIKE from /etc/os-release (e.g. "suse opensuse"); may be empty
 	NftConfPath string // system nftables.conf path for this distro
+}
+
+// SUSENftConfPath is the file the openSUSE/SLES nftables.service loads
+// (ExecStart includes it; ConditionPathExists=/etc/nftables/rules/main.nft).
+// The distro ships no file there, so the unit is skipped until one exists
+// (observed on openSUSE Leap 16.1, nftables-1.1.3-160100.2.1).
+const SUSENftConfPath = "/etc/nftables/rules/main.nft"
+
+// IsSUSE reports whether the host is openSUSE / SLES: ID starts with
+// "opensuse" or is "sles"/"sled", or ID_LIKE names "suse".
+func (d *DistroInfo) IsSUSE() bool {
+	if d == nil {
+		return false
+	}
+	return isSUSE(d.ID, d.IDLike)
+}
+
+func isSUSE(id, idLike string) bool {
+	id = strings.ToLower(id)
+	if strings.HasPrefix(id, "opensuse") || id == "sles" || id == "sled" {
+		return true
+	}
+	for _, w := range strings.Fields(strings.ToLower(idLike)) {
+		if w == "suse" {
+			return true
+		}
+	}
+	return false
 }
 
 // DetectDistro parses /etc/os-release and determines the nftables.conf path.
@@ -50,6 +79,8 @@ func DetectDistro(exec executor.Executor, log *logging.Logger) (*DistroInfo, err
 			info.VersionID = unquote(strings.TrimPrefix(line, "VERSION_ID="))
 		} else if strings.HasPrefix(line, "PRETTY_NAME=") {
 			info.PrettyName = unquote(strings.TrimPrefix(line, "PRETTY_NAME="))
+		} else if strings.HasPrefix(line, "ID_LIKE=") {
+			info.IDLike = unquote(strings.TrimPrefix(line, "ID_LIKE="))
 		}
 	}
 
@@ -58,6 +89,9 @@ func DetectDistro(exec executor.Executor, log *logging.Logger) (*DistroInfo, err
 
 	// Determine nftables.conf path
 	info.NftConfPath = nftConfPath(info.ID, exec)
+	if info.IsSUSE() {
+		info.NftConfPath = SUSENftConfPath
+	}
 
 	log.Detect("distro", "id", info.ID)
 	log.Detect("distro", "version", info.VersionID)

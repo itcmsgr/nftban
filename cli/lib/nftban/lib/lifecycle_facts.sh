@@ -260,9 +260,9 @@ nftban_lifecycle_collect() {
     declare -F nftban_rules_boot_loader >/dev/null 2>&1 && LF_LOADER="$(nftban_rules_boot_loader)"
     LF_INCLUDE=UNKNOWN
     local dc=""
-    # NFTBAN_LF_DISTRO_CONFS: test-only override of the two distro locations.
+    # NFTBAN_LF_DISTRO_CONFS: test-only override of the distro locations (EL, Debian, openSUSE).
     local -a _dcs=()
-    IFS=' ' read -r -a _dcs <<<"${NFTBAN_LF_DISTRO_CONFS:-/etc/sysconfig/nftables.conf /etc/nftables.conf}"
+    IFS=' ' read -r -a _dcs <<<"${NFTBAN_LF_DISTRO_CONFS:-/etc/sysconfig/nftables.conf /etc/nftables.conf /etc/nftables/rules/main.nft}"
     for dc in "${_dcs[@]}"; do
         [[ -e "$dc" ]] || continue
         if [[ ! -r "$dc" ]]; then LF_INCLUDE=UNKNOWN; break; fi

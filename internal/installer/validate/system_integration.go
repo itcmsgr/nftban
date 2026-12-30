@@ -74,6 +74,7 @@ func NftbanSystemIntegrations() []SystemIntegration {
 			Artifacts: []string{
 				"/etc/nftables.conf",
 				"/etc/sysconfig/nftables.conf",
+				"/etc/nftables/rules/main.nft", // openSUSE/SLES nftables.service
 			},
 			Why: "NFTBan takes over firewall authority; a ruleset it renders can fail the distro nftables unit",
 		},

@@ -453,9 +453,20 @@ BuildRequires:  make
 
 Requires:       nftables >= 0.9.0
 # v1.235 I2: uptime/free/ps/pgrep are called by the CLI (~40 sites); minimal images lack them.
+# Leap 16.1 qualification: openSUSE ships ps/pgrep/free/uptime as 'procps' and
+# groupadd/useradd as 'shadow'; neither 'procps-ng' nor 'shadow-utils' is provided there,
+# so zypper refused the package ("nothing provides 'procps-ng'"). EL builds are unchanged.
+%if 0%{?suse_version}
+Requires:       procps
+%else
 Requires:       procps-ng
+%endif
 # v1.242: ip is called by the CLI and the scriptlets; minimal images lack it.
+%if 0%{?suse_version}
+Requires:       iproute2
+%else
 Requires:       iproute
+%endif
 Requires:       systemd
 Requires:       bash >= 4.0
 Requires:       bash-completion
@@ -487,7 +498,17 @@ Recommends:     bind-utils
 Recommends:     mailx
 Recommends:     netmask
 Recommends:     newt
+%if 0%{?suse_version}
+Requires(pre):  shadow
+# rpm >= 4.19 on openSUSE turns every %%attr owner into a hard user()/group() Requires.
+# The accounts are created by this package's own %%pre (groupadd/useradd below), so the
+# package provides them; without this zypper refused: "nothing provides 'group(nftban)'".
+Provides:       user(nftban)
+Provides:       group(nftban)
+Provides:       group(nftban-auditor)
+%else
 Requires(pre):  shadow-utils
+%endif
 # v1.235 F1 (owner 2026-10-08): the pre-install scriptlet runs the forward preflight, which needs
 # nft; an absent nft is UNKNOWN -> STOP, so the package manager must install nftables BEFORE it.
 Requires(pre):  nftables >= 0.9.0
@@ -2279,10 +2300,15 @@ if [ \$1 -eq 0 ]; then
         ' "\$_f" > "\$_tmp" 2>/dev/null || { rm -f "\$_tmp" 2>/dev/null || true; return 0; }
         if [ -s "\$_tmp" ] || [ ! -s "\$_f" ]; then
             cat "\$_tmp" > "\$_f" 2>/dev/null || true
+        elif [ "\$_f" = /etc/nftables/rules/main.nft ]; then
+            # openSUSE: the installer CREATED this file holding only the fenced include
+            # (the distro ships none). Nothing else is left in it, so remove it; keeping
+            # the include made nftables.service fail ("File not found") after removal.
+            rm -f "\$_f" 2>/dev/null || true
         fi
         rm -f "\$_tmp" 2>/dev/null || true
     }
-    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf; do
+    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf /etc/nftables/rules/main.nft; do
         _nftban_strip_conf_include "\$nft_conf"
     done
 
