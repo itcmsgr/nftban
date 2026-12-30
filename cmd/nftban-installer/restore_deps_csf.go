@@ -551,7 +551,7 @@ func mutateToCSFTarget(ctx context.Context, m *productionMutationDep) error {
 	// each is a no-op when the include is absent. Non-fatal (the service-level
 	// disarm above already succeeded).
 	// =========================================================================
-	for _, p := range []string{"/etc/nftables.conf", "/etc/sysconfig/nftables.conf"} {
+	for _, p := range []string{"/etc/nftables.conf", "/etc/sysconfig/nftables.conf", detect.SUSENftConfPath} {
 		if err := render.DisarmSystemConf(m.exec, p, m.log); err != nil && m.log != nil {
 			m.log.Warn("restore csf: A.6c could not disarm Shape-B include in %s (non-fatal): %v", p, err)
 		}

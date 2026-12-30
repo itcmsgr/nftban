@@ -233,7 +233,9 @@ _update_too_many_entries() {
     [[ "$state" == FAILED_REBUILD && "$why" == *"too many entries for one load"* ]] || return 1
     _update_log ERROR "Update did NOT complete: the package files are installed, but the NFTBan installer stopped"
     echo "  Reason: $why"
-    _update_log INFO "Next, as root: env NFTBAN_RULESET_MAX_ELEMENTS=<number> dnf reinstall <the nftban .rpm file>"
+    local again="dnf reinstall"
+    [[ "$(_detect_distro)" != rpm:suse:* ]] || again="zypper install --force"
+    _update_log INFO "Next, as root: env NFTBAN_RULESET_MAX_ELEMENTS=<number> $again <the nftban .rpm file>"
     _update_log INFO "With fewer countries or feeds: the same command without the number"
 }
 
@@ -303,9 +305,11 @@ _update_via_rpm() {
     # v1.14.0: Changed from rpm -Uvh to dnf/yum install for dependency resolution
     _update_log INFO "Installing RPM package..."
 
-    # Detect package manager (dnf preferred, fallback to yum, then rpm)
+    # Detect package manager (dnf preferred, fallback to yum, then rpm; zypper on SUSE)
     local pkg_manager=""
-    if command -v dnf &>/dev/null; then
+    if [[ "$(_detect_distro)" == rpm:suse:* ]] && command -v zypper &>/dev/null; then
+        pkg_manager="zypper"
+    elif command -v dnf &>/dev/null; then
         pkg_manager="dnf"
     elif command -v yum &>/dev/null; then
         pkg_manager="yum"
@@ -325,7 +329,15 @@ _update_via_rpm() {
         # instead of relying on pipeline exit status (fixes Fedora false-negative)
         local _pm_verb="install"
         [[ "$_reinstall" -eq 1 ]] && _pm_verb="reinstall"
-        $pkg_manager "$_pm_verb" -y "$tmp_file" 2>&1 | while read -r line; do echo "    $line"; done
+        local -a _pm_cmd=("$pkg_manager" "$_pm_verb" -y "$tmp_file")
+        if [[ "$pkg_manager" == zypper ]]; then
+            # The checksum of the file was verified above, as for dnf, which does not ask for a
+            # signature of a local file either. An older version is accepted, as dnf does.
+            _pm_cmd=(zypper --non-interactive install --allow-unsigned-rpm --oldpackage)
+            [[ "$_reinstall" -eq 1 ]] && _pm_cmd+=(--force)
+            _pm_cmd+=("$tmp_file")
+        fi
+        "${_pm_cmd[@]}" 2>&1 | while read -r line; do echo "    $line"; done
         local pkg_exit="${PIPESTATUS[0]}"
         if [[ "$pkg_exit" -eq 0 && "$_reinstall" -eq 1 ]] && ! _update_reinstall_happened "$_probe_before"; then
             rm -rf "${tmp_dir:-/tmp/nftban-update-cleanup}"

@@ -233,7 +233,7 @@ nftban_require_command() {
 
     if ! command -v "${cmd}" &>/dev/null; then
         echo "ERROR: Required command '${cmd}' not found" >&2
-        echo "Install: dnf install ${pkg}" >&2
+        echo "Install the package ${pkg} (dnf, apt or zypper install ${pkg})" >&2
         exit 1
     fi
 }

@@ -526,6 +526,11 @@
       "description": "format classified v1.230.0 PR-5a-1; role/owner pending PR-5a-2",
       "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
     },
+    "distros/opensuse-leap-16.conf": {
+      "format": "INI",
+      "description": "openSUSE Leap 16 distro profile (v1.243)",
+      "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
+    },
     "distros/rhel-10.conf": {
       "format": "INI",
       "description": "RHEL 10 distro profile (v1.239); values mirror rocky-10.conf",
@@ -549,6 +554,11 @@
     "distros/rocky-9.conf": {
       "format": "INI",
       "description": "format classified v1.230.0 PR-5a-1; role/owner pending PR-5a-2",
+      "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
+    },
+    "distros/sles-16.conf": {
+      "format": "INI",
+      "description": "SUSE Linux Enterprise Server 16 distro profile (v1.243)",
       "validator_owner": "cli/lib/nftban/tests/validate_distro_configs.sh"
     },
     "distros/ubuntu-22.conf": {

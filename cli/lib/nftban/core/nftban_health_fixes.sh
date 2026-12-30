@@ -66,6 +66,8 @@ declare -F nftban_enter_dir >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/../l
 _nftban_hf_reinstall_cmd() {
     if [[ -e "${NFTBAN_DPKG_INFO_DIR:-/var/lib/dpkg/info}/nftban-core.list" ]]; then
         echo "apt install --reinstall nftban-core"
+    elif [[ -x /usr/bin/zypper ]]; then
+        echo "zypper install --force <the nftban .rpm file>"
     else
         echo "dnf reinstall nftban-core"
     fi
@@ -1598,6 +1600,7 @@ nftban_health_fix_polkit() {
         case "$pm_type" in
             apt)     reinstall_cmd="apt-get install --reinstall nftban-core" ;;
             dnf|yum) reinstall_cmd="dnf reinstall nftban-core" ;;
+            zypper)  reinstall_cmd="zypper install --force <the nftban .rpm file>" ;;
             *)       reinstall_cmd="reinstall the nftban-core package with your package manager" ;;
         esac
         echo "  ⚠ $no_source polkit rule file(s) missing and no source copy on this host to restore them from"

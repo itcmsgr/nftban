@@ -999,6 +999,9 @@ nftban_detect_distro() {
             arch|manjaro)
                 echo "arch"
                 ;;
+            opensuse*|sles)
+                echo "suse"
+                ;;
             *)
                 # Check ID_LIKE for derivatives
                 case "${ID_LIKE:-}" in
@@ -1038,6 +1041,9 @@ nftban_get_pkg_manager() {
             ;;
         debian)
             echo "apt"
+            ;;
+        suse)
+            echo "zypper"
             ;;
         arch)
             echo "pacman"

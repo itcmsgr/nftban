@@ -2251,6 +2251,9 @@ _collect_boot_safety() {
         elif [[ -f /etc/nftables.conf ]]; then
             echo "Source: /etc/nftables.conf"
             grep -n 'include.*nftban' /etc/nftables.conf 2>/dev/null || echo "No nftban include found"
+        elif [[ -f /etc/nftables/rules/main.nft ]]; then
+            echo "Source: /etc/nftables/rules/main.nft"
+            grep -n 'include.*nftban' /etc/nftables/rules/main.nft 2>/dev/null || echo "No nftban include found"
         fi
         echo ""
 
@@ -2347,6 +2350,8 @@ _collect_postinst_history() {
             dnf history list 2>/dev/null | head -20 || echo "dnf history unavailable"
         elif command -v yum &>/dev/null; then
             yum history list 2>/dev/null | head -20 || echo "yum history unavailable"
+        elif [[ -r /var/log/zypp/history ]]; then
+            grep -i nftban /var/log/zypp/history | tail -20 || echo "No nftban entries in the zypper history"
         fi
         echo ""
 

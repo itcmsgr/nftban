@@ -465,6 +465,8 @@ if [[ -z "$NFT_CONFIG" ]]; then
         NFT_CONFIG="/etc/sysconfig/nftables.conf"
     elif [ -f "/etc/nftables.conf" ]; then
         NFT_CONFIG="/etc/nftables.conf"
+    elif [ -f "/etc/nftables/rules/main.nft" ]; then
+        NFT_CONFIG="/etc/nftables/rules/main.nft"
     fi
 fi
 

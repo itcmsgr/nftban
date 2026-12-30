@@ -3169,6 +3169,7 @@ _fw_too_many_entries() {
     _FW_TOO_MANY=1
     local again="dpkg --configure -a"
     command -v dpkg >/dev/null 2>&1 || again="dnf reinstall <the nftban .rpm file>"
+    [[ ! -x /usr/bin/zypper ]] || again="zypper install --force <the nftban .rpm file>"
     echo "Too many entries for one load: ${BASH_REMATCH[1]}, the limit is ${BASH_REMATCH[2]} (bans, feeds and countries together)."
     echo "The old rules stay active. Do not restart the server first: after a restart the lists are empty until this is repaired."
     echo "What helps: use fewer countries (nftban geoban) or feeds (nftban feeds), then: nftban firewall rebuild"
