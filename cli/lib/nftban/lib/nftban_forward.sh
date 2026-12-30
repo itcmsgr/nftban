@@ -1055,6 +1055,13 @@ _nftban_fwd_hostzone_preview() {
                 [[ "$ad" == 127.* || "$ad" == ::1 ]] && continue
                 t="${k#*_}"; printf '%s %s %s\n' "${k%%_*}" "${t%%_*}" "$ad"
             done
+            # v1.243: every address of a port with several sockets (sort -u below drops repeats)
+            for k in "${!NFTBAN_PORT_BINDS[@]}"; do
+                while IFS= read -r ad; do
+                    [[ -z "$ad" || "$ad" == 127.* || "$ad" == ::1 ]] && continue
+                    printf '%s %s %s\n' "${k##*_}" "${k%%_*}" "$ad"
+                done < <(printf '%s\n' "${NFTBAN_PORT_BINDS[$k]}" | tr ' ' '\n')
+            done
         ); then
         echo "  Listeners: UNKNOWN (the listener reader could not run ss or a fallback): check them before you confirm."
     else
