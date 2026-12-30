@@ -645,9 +645,9 @@ nftban_cmd_rbl_check() {
             # result (resolver-blocked, timeout, error, skipped, unsupported) means
             # the IP's reputation is UNKNOWN and MUST NOT be persisted as "clean".
             local _rbl_state="clean"
-            if echo "$results" | grep -qE 'LISTED:|"listed": *[1-9]'; then
+            if echo "$results" | grep -E >/dev/null 'LISTED:|"listed": *[1-9]'; then
                 _rbl_state="listed"
-            elif echo "$results" | grep -qE 'RESOLVER_BLOCKED|Degraded total:|"degraded": *[1-9]|"resolver_blocked": *[1-9]|⏱️|SKIPPED \(IPv4-only|UNSUPPORTED \(no IPv6'; then
+            elif echo "$results" | grep -E >/dev/null 'RESOLVER_BLOCKED|Degraded total:|"degraded": *[1-9]|"resolver_blocked": *[1-9]|⏱️|SKIPPED \(IPv4-only|UNSUPPORTED \(no IPv6'; then
                 _rbl_state="degraded"
             fi
 
@@ -910,9 +910,9 @@ nftban_cmd_rbl_server() {
 
         # Aggregate 3-way classification of this IP's result.
         local _srv_state="clean"
-        if echo "$results" | grep -qE 'LISTED:|"listed": *[1-9]'; then
+        if echo "$results" | grep -E >/dev/null 'LISTED:|"listed": *[1-9]'; then
             _srv_state="listed"
-        elif echo "$results" | grep -qE 'RESOLVER_BLOCKED|Degraded total:|"degraded": *[1-9]|"resolver_blocked": *[1-9]|⏱️|SKIPPED \(IPv4-only|UNSUPPORTED \(no IPv6'; then
+        elif echo "$results" | grep -E >/dev/null 'RESOLVER_BLOCKED|Degraded total:|"degraded": *[1-9]|"resolver_blocked": *[1-9]|⏱️|SKIPPED \(IPv4-only|UNSUPPORTED \(no IPv6'; then
             _srv_state="degraded"
         fi
 

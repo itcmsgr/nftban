@@ -450,7 +450,7 @@ _search_feeds_cidr() {
         check_output=$("$nftban_core_bin" check "$ip" 2>/dev/null) || true
 
         # Parse output for feed matches
-        if echo "$check_output" | grep -q "Found in feeds\|🔴.*feeds"; then
+        if echo "$check_output" | grep >/dev/null "Found in feeds\|🔴.*feeds"; then
             # Extract feed name from output if available
             local feed_match
             feed_match=$(echo "$check_output" | grep -oP '(?<=feed: )\S+|(?<=Feed: )\S+' | head -1)

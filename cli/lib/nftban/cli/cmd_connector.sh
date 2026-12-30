@@ -398,7 +398,7 @@ _cmd_connector_add() {
         return 1
     fi
 
-    if ! echo "$CONNECTOR_TYPES" | grep -qw "$type"; then
+    if ! echo "$CONNECTOR_TYPES" | grep -w >/dev/null "$type"; then
         _connector_print_error "Invalid type: $type"
         echo "Valid types: $CONNECTOR_TYPES"
         return 1

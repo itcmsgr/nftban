@@ -399,7 +399,7 @@ _check_port_allowed() {
         sed 's/[[:space:]]*$//' | \
         grep -E '^[0-9]+$')
 
-    if echo "$ports_list" | grep -qxF "$port"; then
+    if echo "$ports_list" | grep -xF >/dev/null "$port"; then
         return 0
     fi
 

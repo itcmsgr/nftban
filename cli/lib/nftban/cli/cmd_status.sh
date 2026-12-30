@@ -1930,7 +1930,7 @@ _status_section_protection() {
     if [[ -n "$trust_core" ]] && [[ -x "$trust_core" ]]; then
         local trust_json="" trust_count=0
         trust_json=$("$trust_core" trust list --json 2>/dev/null) || trust_json=""
-        if [[ -z "$trust_json" ]] || ! printf '%s' "$trust_json" | grep -q '"trusts"'; then
+        if [[ -z "$trust_json" ]] || ! printf '%s' "$trust_json" | grep >/dev/null '"trusts"'; then
             trust_status="UNKNOWN"   # installed but trust list unreadable/malformed — not a false DISABLED
         else
             trust_count=$(printf '%s\n' "$trust_json" | grep -cE '"enabled":[[:space:]]*true' || true)

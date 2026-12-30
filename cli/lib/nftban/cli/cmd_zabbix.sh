@@ -743,9 +743,9 @@ _cmd_zabbix_test() {
             result=$(zabbix_sender -z "$server" -p "$port" -s "$hostname" \
                 -k "nftban.test" -o "1" 2>&1) || true
 
-            if echo "$result" | grep -q "processed: 1"; then
+            if echo "$result" | grep >/dev/null "processed: 1"; then
                 [[ "$verbose" == "true" ]] && echo "      ✅ OK (metric accepted)"
-            elif echo "$result" | grep -q "failed: 0"; then
+            elif echo "$result" | grep >/dev/null "failed: 0"; then
                 [[ "$verbose" == "true" ]] && echo "      ⚠️  Sent (item may not exist in Zabbix)"
             else
                 [[ "$quiet" != "true" ]] && _zabbix_print_warning "Test metric sent but may not be processed"

@@ -308,7 +308,7 @@ nftban_mail_check_status() {
         ruleset="$(nft list ruleset 2>/dev/null || true)"
 
         # Check if port 25 is explicitly blocked outbound
-        if echo "$ruleset" | grep -qE "tcp dport 25.*drop|tcp dport 25.*reject"; then
+        if echo "$ruleset" | grep -E >/dev/null "tcp dport 25.*drop|tcp dport 25.*reject"; then
             echo "⚠ Mail port 25 may be blocked in firewall"
             # Don't fail - other ports might work
         fi
@@ -384,10 +384,10 @@ nftban_mail_check_ports() {
         local desc="${MAIL_PORTS[$port]}"
 
         # Check for explicit accept
-        if echo "$ruleset" | grep -qE "tcp dport $port.*accept"; then
+        if echo "$ruleset" | grep -E >/dev/null "tcp dport $port.*accept"; then
             status="${NFTBAN_COLOR_GREEN}✓${NFTBAN_COLOR_RESET} Allowed"
         # Check for explicit drop/reject
-        elif echo "$ruleset" | grep -qE "tcp dport $port.*(drop|reject)"; then
+        elif echo "$ruleset" | grep -E >/dev/null "tcp dport $port.*(drop|reject)"; then
             status="${NFTBAN_COLOR_RED}✗${NFTBAN_COLOR_RESET} Blocked"
         else
             status="${NFTBAN_COLOR_YELLOW}?${NFTBAN_COLOR_RESET} No-rule"

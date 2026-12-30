@@ -103,7 +103,7 @@ test_cmd() {
     fi
 
     # Check for exit marker or formatting
-    if echo "$output" | grep -q "NFTBAN_CMD_EXIT\|═\|NFTBan\|nftban"; then
+    if echo "$output" | grep >/dev/null "NFTBAN_CMD_EXIT\|═\|NFTBan\|nftban"; then
         echo "  ✓  $name"
         passed=$((passed + 1))
         return 0

@@ -161,9 +161,9 @@ _fth_live_set() { # <family ip|ip6> <setname>  (collapse newlines: nft wraps lon
 
 _fth_floor_present() { # <family ip|ip6> -> Y/N
     local c; c=$("$FTH_NFT" list chain "$1" nftban input 2>/dev/null)
-    if printf '%s' "$c" | grep -q 'iif "lo"' \
-        && printf '%s' "$c" | grep -q 'established,related' \
-        && printf '%s' "$c" | grep -q 'ssh_ports'; then echo Y; else echo N; fi
+    if printf '%s' "$c" | grep >/dev/null 'iif "lo"' \
+        && printf '%s' "$c" | grep >/dev/null 'established,related' \
+        && printf '%s' "$c" | grep >/dev/null 'ssh_ports'; then echo Y; else echo N; fi
 }
 
 # shellcheck disable=SC2034  # FTH_EFF_*/FTH_LIVE_* are consumed via INDIRECT

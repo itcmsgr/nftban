@@ -499,19 +499,19 @@ nftban_nft_validate_tables() {
     existing_tables=$(nft list tables 2>/dev/null)
 
     # Check required tables
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then
+    if ! echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV4}$"; then
         echo "ERROR: Missing required table: ${NFTBAN_TABLE_IPV4}" >&2
         status=1
     fi
 
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV6}$"; then
+    if ! echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV6}$"; then
         echo "WARNING: Missing IPv6 table: ${NFTBAN_TABLE_IPV6}" >&2
         echo "  (IPv6 support disabled)" >&2
     fi
 
     # Check for deprecated tables
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             echo "INFO: Legacy table exists: ${deprecated_table}" >&2
             echo "  Reason: ${NFTBAN_DEPRECATED_TABLES[$deprecated_table]}" >&2
             echo "  Action: Can be removed after migration to ip/ip6 tables" >&2
@@ -520,7 +520,7 @@ nftban_nft_validate_tables() {
 
     # v1.40.0: Check for iptables-nft foreign tables
     for foreign_table in "${!NFTBAN_IPTABLES_NFT_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${foreign_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${foreign_table}$"; then
             echo "WARNING: iptables-nft table detected: ${foreign_table}" >&2
             echo "  Source: ${NFTBAN_IPTABLES_NFT_TABLES[$foreign_table]}" >&2
             echo "  Action: iptables -F && iptables -X (if not needed)" >&2
@@ -739,7 +739,7 @@ nftban_nft_count_set() {
             comma_count=$(echo "$output" | grep -o "," | wc -l)
             if [[ "$comma_count" -eq 0 ]]; then
                 # Check if there's at least one element
-                if echo "$output" | grep -q "elements"; then
+                if echo "$output" | grep >/dev/null "elements"; then
                     echo "1"
                 else
                     echo "0"
@@ -1494,7 +1494,7 @@ nftban_nft_validate_full() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             echo "   ⚠️  Legacy table: ${deprecated_table}"
             # v1.19.20 FIX
             ((deprecated_found++)) || true
@@ -1509,7 +1509,7 @@ nftban_nft_validate_full() {
     echo "   iptables-nft tables:"
     local foreign_found=0
     for foreign_table in "${!NFTBAN_IPTABLES_NFT_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${foreign_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${foreign_table}$"; then
             echo "   ⚠️  ${foreign_table}: ${NFTBAN_IPTABLES_NFT_TABLES[$foreign_table]}"
             ((foreign_found++)) || true
         fi

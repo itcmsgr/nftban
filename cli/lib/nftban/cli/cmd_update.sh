@@ -3359,7 +3359,7 @@ nftban_cmd_update() {
     # trailing `nftban update auto --dry-run` lands in "$@") and emit the
     # canonical 3-line ERROR/Hint/Run via _v144_error_with_hint instead of
     # routing it to the generic "Unknown command" path. rc=1.
-    if [[ "$cmd" == "--dry-run" ]] || printf '%s\n' "$@" | grep -qx -- '--dry-run'; then
+    if [[ "$cmd" == "--dry-run" ]] || printf '%s\n' "$@" | grep -x >/dev/null -- '--dry-run'; then
         _v144_error_with_hint \
             "--dry-run is not supported for 'nftban update'" \
             "package transactions cannot be safely simulated" \

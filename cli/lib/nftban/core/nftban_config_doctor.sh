@@ -207,7 +207,7 @@ _doctor_config_bool_aliased() {
 _doctor_nft_table_exists() {
     # Check if table exists: family tablename
     local family="$1" table="$2"
-    echo "$_DOCTOR_NFT_TABLES" | grep -q "^table ${family} ${table}$"
+    echo "$_DOCTOR_NFT_TABLES" | grep >/dev/null "^table ${family} ${table}$"
 }
 
 _doctor_nft_chain_exists() {
@@ -504,7 +504,7 @@ _doctor_core_integrity() {
     local ghost_found=false
     if [[ -n "${NFTBAN_DEPRECATED_TABLES+x}" ]]; then
         for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-            if echo "$_DOCTOR_NFT_TABLES" | grep -q "^table ${deprecated_table}$"; then
+            if echo "$_DOCTOR_NFT_TABLES" | grep >/dev/null "^table ${deprecated_table}$"; then
                 ghost_found=true
                 [[ "$section_status" != "$_SEV_ERR" ]] && section_status="$_SEV_WARN"
                 _doctor_finding "$_SEV_WARN" "ghost_table" "Legacy ghost table: $deprecated_table" "nft"
@@ -632,7 +632,7 @@ _doctor_global_drift() {
         # SSH port check
         if [[ -n "$config_ssh_port" ]]; then
             if [[ -n "$kernel_tcp_in" ]]; then
-                if ! echo ",$kernel_tcp_in," | grep -q ",${config_ssh_port},"; then
+                if ! echo ",$kernel_tcp_in," | grep >/dev/null ",${config_ssh_port},"; then
                     _doctor_finding "$_SEV_ERR" "ssh_port_not_allowed" \
                         "$_family SSH_PORT=$config_ssh_port is NOT in kernel tcp_ports_in ($kernel_tcp_in)" "nft" "" \
                         "$(jq -nc --arg p "$config_ssh_port" --arg f "$_family" '{family: $f, port: $p}')"
@@ -723,7 +723,7 @@ _doctor_module_audit() {
         # Module without kernel artifacts (login, geoip, suricata) — check service
         case "$mod_name" in
             login)
-                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep -q "nftband.service.*running"; then
+                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep >/dev/null "nftband.service.*running"; then
                     l2_materialized=true
                     l2_artifacts="service:nftband"
                 fi
@@ -739,7 +739,7 @@ _doctor_module_audit() {
                 done
                 ;;
             suricata)
-                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep -q "suricata.service.*running"; then
+                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep >/dev/null "suricata.service.*running"; then
                     l2_materialized=true
                     l2_artifacts="service:suricata"
                 fi
@@ -779,7 +779,7 @@ _doctor_module_audit() {
                 _cfg_ssh_port=$(_doctor_config_val "SSH_PORT")
                 [[ -z "$_cfg_ssh_port" ]] && _cfg_ssh_port="22"
                 _kernel_ssh_ports=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
-                if [[ -n "$_kernel_ssh_ports" ]] && ! echo ",$_kernel_ssh_ports," | grep -q ",$_cfg_ssh_port,"; then
+                if [[ -n "$_kernel_ssh_ports" ]] && ! echo ",$_kernel_ssh_ports," | grep >/dev/null ",$_cfg_ssh_port,"; then
                     l4_effective=false
                     l4_detail="SSH port $_cfg_ssh_port not in kernel tcp_ports_in ($_kernel_ssh_ports)"
                     _doctor_finding "$_SEV_WARN" "module_l4_ssh_mismatch" \
@@ -807,10 +807,10 @@ _doctor_module_audit() {
                 local _tcp_ports
                 _tcp_ports=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
                 local _has_http=false
-                echo ",$_tcp_ports," | grep -q ",80," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",443," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",8080," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",8443," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",80," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",443," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",8080," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",8443," && _has_http=true
                 if [[ "$_has_http" == "false" ]]; then
                     l4_effective=false
                     l4_detail="No HTTP/HTTPS port in tcp_ports_in — BotGuard has no target"
@@ -856,7 +856,7 @@ _doctor_module_audit() {
                 local _cfg_ssh
                 _cfg_ssh=$(_doctor_config_val "SSH_PORT")
                 [[ -z "$_cfg_ssh" ]] && _cfg_ssh="22"
-                if [[ -n "$_synproxy_ports" ]] && echo ",$_synproxy_ports," | grep -q ",$_cfg_ssh,"; then
+                if [[ -n "$_synproxy_ports" ]] && echo ",$_synproxy_ports," | grep >/dev/null ",$_cfg_ssh,"; then
                     l4_effective=false
                     l4_detail="SSH port $_cfg_ssh is in SYNPROXY target — breaks SSH conntrack"
                     _doctor_finding "$_SEV_ERR" "module_l4_synproxy_ssh" \
@@ -990,7 +990,7 @@ _doctor_security_gaps() {
         if [[ -n "$sshd_port" ]]; then
             local sshd_on_config=false
             while IFS= read -r line; do
-                if echo "$line" | grep -q "sshd\|ssh" && echo "$line" | grep -q ":${config_ssh} "; then
+                if echo "$line" | grep >/dev/null "sshd\|ssh" && echo "$line" | grep >/dev/null ":${config_ssh} "; then
                     sshd_on_config=true
                     break
                 fi
@@ -1018,7 +1018,7 @@ _doctor_security_gaps() {
         local kernel_tcp
         kernel_tcp=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
         local ssh_port="${config_ssh:-22}"
-        if echo ",$kernel_tcp," | grep -q ",${ssh_port},"; then
+        if echo ",$kernel_tcp," | grep >/dev/null ",${ssh_port},"; then
             _doctor_finding "$_SEV_WARN" "no_ct_limit_ssh" \
                 "SSH on port $ssh_port exposed without DDoS/CT protection (ddos module disabled)" "config"
         fi
@@ -1030,7 +1030,7 @@ _doctor_security_gaps() {
     if [[ "$botguard_enabled" == "false" ]]; then
         local kernel_tcp
         kernel_tcp=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
-        if echo ",$kernel_tcp," | grep -qE ",80,|,443,|,8080,|,8443,"; then
+        if echo ",$kernel_tcp," | grep -E >/dev/null ",80,|,443,|,8080,|,8443,"; then
             _doctor_finding "$_SEV_WARN" "no_botguard_http" \
                 "HTTP/S ports exposed but BotGuard disabled" "config"
         fi
@@ -1084,7 +1084,7 @@ _doctor_diff_kernel() {
     config_ssh=$(_doctor_config_val "SSH_PORT")
     if [[ -n "$config_ssh" ]]; then
         local ssh_in_kernel="yes"
-        if [[ -n "$kernel_tcp" ]] && ! echo ",$kernel_tcp," | grep -q ",${config_ssh},"; then
+        if [[ -n "$kernel_tcp" ]] && ! echo ",$kernel_tcp," | grep >/dev/null ",${config_ssh},"; then
             ssh_in_kernel="no"
         fi
         local status_sym="✓ SYNCED"

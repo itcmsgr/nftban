@@ -929,7 +929,7 @@ nftban_enable_all() {
                     echo "${p}/T/I"
                 done
                 # DNS also needs UDP
-                if printf '%s\n' "${detected_essential[@]}" | grep -q '^53$'; then
+                if printf '%s\n' "${detected_essential[@]}" | grep >/dev/null '^53$'; then
                     echo "53/U/I"
                 fi
             } > "$essential_port_file"

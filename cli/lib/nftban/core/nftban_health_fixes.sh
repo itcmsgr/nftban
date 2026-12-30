@@ -1345,7 +1345,7 @@ nftban_health_fix_nftables() {
     fi
 
     # Fix 1: Create missing tables
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then
+    if ! echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV4}$"; then
         echo "  → Creating missing table: ${NFTBAN_TABLE_IPV4}"
         if nftban_nft_write add table ${NFTBAN_TABLE_IPV4} 2>/dev/null; then
             echo "  ✓ Created ${NFTBAN_TABLE_IPV4}"
@@ -1356,7 +1356,7 @@ nftban_health_fix_nftables() {
         fi
     fi
 
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV6}$"; then
+    if ! echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV6}$"; then
         echo "  → Creating missing table: ${NFTBAN_TABLE_IPV6}"
         if nftban_nft_write add table ${NFTBAN_TABLE_IPV6} 2>/dev/null; then
             echo "  ✓ Created ${NFTBAN_TABLE_IPV6}"
@@ -1442,7 +1442,7 @@ nftban_health_fix_nftables() {
 
     # Fix 6: Remove deprecated tables (if confirmed safe)
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             echo "  ⚠ Legacy table found: ${deprecated_table}"
             echo "    Reason: ${NFTBAN_DEPRECATED_TABLES[$deprecated_table]}"
             echo "    Manual removal: nft delete table ${deprecated_table}"

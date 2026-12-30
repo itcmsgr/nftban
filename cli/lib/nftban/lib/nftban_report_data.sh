@@ -770,9 +770,9 @@ _nftban_mac_posture() {
             local aa_line
             aa_line=$(printf '%s\n' "$aa_out" | grep -E "(^|[/ ])${aa_profile}( |\()|/nftband( |\()" 2>/dev/null | head -n1)
             if [[ -n "$aa_line" ]]; then
-                if printf '%s' "$aa_line" | grep -qi 'enforce'; then
+                if printf '%s' "$aa_line" | grep -i >/dev/null 'enforce'; then
                     aa_profile_state="enforce"
-                elif printf '%s' "$aa_line" | grep -qi 'complain'; then
+                elif printf '%s' "$aa_line" | grep -i >/dev/null 'complain'; then
                     aa_profile_state="complain"
                 else
                     aa_profile_state="loaded"
@@ -786,9 +786,9 @@ _nftban_mac_posture() {
         aa_line=$(grep -E "(^|/)${aa_profile} " "${NFTBAN_AA_PROFILES_FILE:-/sys/kernel/security/apparmor/profiles}" 2>/dev/null | head -n1)
         if [[ -n "$aa_line" ]]; then
             # Format: "<profile name> (enforce)" / "(complain)"
-            if printf '%s' "$aa_line" | grep -qi 'enforce'; then
+            if printf '%s' "$aa_line" | grep -i >/dev/null 'enforce'; then
                 aa_profile_state="enforce"
-            elif printf '%s' "$aa_line" | grep -qi 'complain'; then
+            elif printf '%s' "$aa_line" | grep -i >/dev/null 'complain'; then
                 aa_profile_state="complain"
             else
                 aa_profile_state="loaded"

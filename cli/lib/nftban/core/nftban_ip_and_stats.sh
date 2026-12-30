@@ -57,7 +57,7 @@ get_live_ruleset() {
         # CAP_NET_ADMIN; nftban-group operators are authorized via the
         # nftban-firewall-validate.service. Never leak "(you must be root)".
         output="${output//" (you must be root)"/}"
-        if printf '%s' "$output" | grep -qiE 'operation not permitted|permission denied'; then
+        if printf '%s' "$output" | grep -iE >/dev/null 'operation not permitted|permission denied'; then
             echo "{\"error\": \"Failed to get nftables ruleset (direct nft read requires CAP_NET_ADMIN; nftban-group operators are polkit-authorized via nftban-firewall-validate.service): ${output}\"}" >&2
         else
             echo "{\"error\": \"Failed to get nftables ruleset: ${output}\"}" >&2
@@ -179,7 +179,7 @@ validate_structure() {
     # Conservative grep on the Go output: protected → 0, anything else → 1.
     # Emit a minimal text banner so the caller is never silent.
     if ! command -v jq >/dev/null 2>&1; then
-        if printf '%s' "$go_output" | grep -qi '"status"[[:space:]]*:[[:space:]]*"protected"'; then
+        if printf '%s' "$go_output" | grep -i >/dev/null '"status"[[:space:]]*:[[:space:]]*"protected"'; then
             if [[ "$output_json" == "true" ]]; then
                 printf '{"status":"OK","errors":[],"warnings":[],"info":[]}\n'
             else

@@ -1912,7 +1912,7 @@ _collect_firewall_conflicts() {
             all_tables=$(nft list tables 2>/dev/null) || all_tables=""
             local ghost_candidates=("ip filter" "ip6 filter" "ip nat" "ip6 nat" "ip mangle" "ip6 mangle" "ip security" "ip6 security" "inet firewalld" "inet filter")
             for gt in "${ghost_candidates[@]}"; do
-                if echo "$all_tables" | grep -qF "table $gt"; then
+                if echo "$all_tables" | grep -F >/dev/null "table $gt"; then
                     echo "  FOUND: $gt"
                 else
                     echo "  clean: $gt"

@@ -6160,10 +6160,10 @@ firewall_record() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null || true)
     local table_arr=()
-    if echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then
+    if echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV4}$"; then
         table_arr+=("\"${NFTBAN_TABLE_IPV4}\"")
     fi
-    if echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV6}$"; then
+    if echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV6}$"; then
         table_arr+=("\"${NFTBAN_TABLE_IPV6}\"")
     fi
     if [[ ${#table_arr[@]} -gt 0 ]]; then

@@ -884,7 +884,7 @@ _forensic_event() {
         k="${kv%%=*}"; v="${kv#*=}"
         # defense-in-depth: if the KEY is secret-named, redact the whole value;
         # otherwise run the substring redaction safety-net over the value.
-        if printf '%s' "$k" | grep -qiE '^(pass(word)?|secret|token|api[_-]?key|bearer|authorization)$'; then
+        if printf '%s' "$k" | grep -iE >/dev/null '^(pass(word)?|secret|token|api[_-]?key|bearer|authorization)$'; then
             v="<redacted>"
         else
             # v1.241 P1: a failed redaction leaves only the marker in the value and is

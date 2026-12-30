@@ -781,7 +781,7 @@ _nftban_botguard_verify() {
         fwd_result=$(dig +short A "$hostname" 2>/dev/null || true)
     fi
 
-    if echo "$fwd_result" | grep -qF "$ip"; then
+    if echo "$fwd_result" | grep -F >/dev/null "$ip"; then
         fwd_match="true"
     fi
 

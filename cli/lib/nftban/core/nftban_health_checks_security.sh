@@ -174,7 +174,7 @@ nftban_health_check_nftables_security() {
             local all_accept=true
             local chain_policies
             chain_policies=$(nft list table inet filter 2>/dev/null | grep -E 'policy (accept|drop)' || true)
-            if [[ -n "$chain_policies" ]] && echo "$chain_policies" | grep -q 'policy drop'; then
+            if [[ -n "$chain_policies" ]] && echo "$chain_policies" | grep >/dev/null 'policy drop'; then
                 all_accept=false
             fi
 
@@ -940,8 +940,8 @@ EOF
         fi
         # v1.25.0: Only check elements section — empty set has no "elements" line
         # grep against full nft output could false-match on metadata or fail on empty set
-        if [[ -n "$nft_tcp_ports" ]] && echo "$nft_tcp_ports" | grep -q "elements"; then
-            if ! echo "$nft_tcp_ports" | grep -qw "$current_ssh_port"; then
+        if [[ -n "$nft_tcp_ports" ]] && echo "$nft_tcp_ports" | grep >/dev/null "elements"; then
+            if ! echo "$nft_tcp_ports" | grep -w >/dev/null "$current_ssh_port"; then
                 ssh_issues+=("WARNING: SSH port $current_ssh_port NOT in nftables tcp_ports_in set")
                 ssh_issues+=("Fix: nftban firewall reload")
                 status=$HEALTH_ERROR
@@ -949,7 +949,7 @@ EOF
 
             # Check for stale old SSH port in firewall (cleanup detection)
             if [[ -n "$old_ssh_port" ]]; then
-                if echo "$nft_tcp_ports" | grep -qw "$old_ssh_port"; then
+                if echo "$nft_tcp_ports" | grep -w >/dev/null "$old_ssh_port"; then
                     ssh_issues+=("CLEANUP: Old SSH port $old_ssh_port still in firewall tcp_ports_in set")
                     ssh_issues+=("Run 'nftban firewall reload' to remove old port")
                     [[ $status -eq $HEALTH_OK ]] && status=$HEALTH_WARNING
@@ -1067,7 +1067,7 @@ nftban_health_check_nft_schema() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             schema_issues+=("Legacy table present: ${deprecated_table}")
         fi
     done

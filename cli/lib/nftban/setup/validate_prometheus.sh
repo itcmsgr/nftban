@@ -124,7 +124,7 @@ test_web_ui() {
     # Check health endpoint
     local health
     health=$(curl -s "http://localhost:${PROMETHEUS_PORT}/-/healthy")
-    if echo "$health" | grep -q "Prometheus is Healthy"; then
+    if echo "$health" | grep >/dev/null "Prometheus is Healthy"; then
         test_result "PASS" "Health check passed"
     else
         test_result "FAIL" "Health check failed: $health"
@@ -230,7 +230,7 @@ test_targets() {
 
     else
         # Fallback without jq
-        if echo "$targets_json" | grep -q '"health":"up"'; then
+        if echo "$targets_json" | grep >/dev/null '"health":"up"'; then
             test_result "PASS" "At least one target is up"
         else
             test_result "WARN" "Cannot verify targets (jq not installed)"
@@ -251,7 +251,7 @@ test_nftban_metrics() {
     local query_result
     query_result=$(curl -s "http://localhost:${PROMETHEUS_PORT}/api/v1/query?query=nftban_blocks_total")
 
-    if echo "$query_result" | grep -q '"status":"success"'; then
+    if echo "$query_result" | grep >/dev/null '"status":"success"'; then
         test_result "PASS" "Successfully queried NFTBan metrics"
     else
         test_result "FAIL" "Failed to query NFTBan metrics"
@@ -259,9 +259,9 @@ test_nftban_metrics() {
     fi
 
     # Check if data exists
-    if echo "$query_result" | grep -q '"result":\[\]'; then
+    if echo "$query_result" | grep >/dev/null '"result":\[\]'; then
         test_result "WARN" "No data returned for nftban_blocks_total (may need to wait 60s for first scrape)"
-    elif echo "$query_result" | grep -q '"value"'; then
+    elif echo "$query_result" | grep >/dev/null '"value"'; then
         test_result "PASS" "NFTBan metrics data found"
 
         # Get the value if jq available
@@ -318,7 +318,7 @@ test_alert_rules() {
     local rules_json
     rules_json=$(curl -s "http://localhost:${PROMETHEUS_PORT}/api/v1/rules")
 
-    if echo "$rules_json" | grep -q "NFTBan"; then
+    if echo "$rules_json" | grep >/dev/null "NFTBan"; then
         test_result "PASS" "NFTBan alert rules are loaded"
     else
         test_result "WARN" "NFTBan alert rules may not be loaded"

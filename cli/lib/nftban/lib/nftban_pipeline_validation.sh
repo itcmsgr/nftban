@@ -443,10 +443,10 @@ nftban_validate_vmagent_targets() {
 
     if [[ -n "$targets_response" ]]; then
         # Check if nftban target is UP
-        if echo "$targets_response" | grep -q '"job":"nftban".*"health":"up"'; then
+        if echo "$targets_response" | grep >/dev/null '"job":"nftban".*"health":"up"'; then
             result=0
             [[ "$verbose" == "true" ]] && echo "  [B2] vmagent targets: nftban UP"
-        elif echo "$targets_response" | grep -q '"job":"nftban"'; then
+        elif echo "$targets_response" | grep >/dev/null '"job":"nftban"'; then
             [[ "$verbose" == "true" ]] && echo "  [B2] vmagent targets: nftban DOWN"
         else
             [[ "$verbose" == "true" ]] && echo "  [B2] vmagent targets: nftban not configured"

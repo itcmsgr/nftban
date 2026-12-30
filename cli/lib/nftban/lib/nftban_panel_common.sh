@@ -154,7 +154,7 @@ _nftban_panel_check_port_in_set() {
     if [[ -n "$output" ]]; then
         # Match port as standalone number or in a list (e.g., "22, 80, 443" or "elements = { 22 }")
         # Port can appear as: standalone, comma-separated, or with spaces
-        if echo "$output" | grep -qE "(^|[^0-9])${port}([^0-9]|$)"; then
+        if echo "$output" | grep -E >/dev/null "(^|[^0-9])${port}([^0-9]|$)"; then
             return 0
         fi
     fi
@@ -278,7 +278,7 @@ _nftban_panel_check_cloudflare() {
     fi
     # Fallback: check legacy cloudflare command
     status_output=$(nftban cloudflare status 2>/dev/null) || true
-    echo "$status_output" | grep -q 'Master switch: true'
+    echo "$status_output" | grep >/dev/null 'Master switch: true'
 }
 
 # =============================================================================
