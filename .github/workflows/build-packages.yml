@@ -301,7 +301,7 @@ jobs:
             # v1.147: selinux-policy-devel needed to compile the nftban SELinux .pp
             # (spec BuildRequires); without it rpmbuild aborts on Failed build dependencies.
             if command -v zypper >/dev/null; then
-              grep -rl http://cdn.opensuse.org /etc/zypp /usr/share/zypp 2>/dev/null | xargs -r sed -i s,http://cdn.opensuse.org,https://cdn.opensuse.org,
+              sed -i s,http://cdn.opensuse.org,https://cdn.opensuse.org, /etc/zypp/repos.d/*.repo /usr/share/zypp/local/service/openSUSE/repo/*.xml || true
               for n in 1 2 3; do
                 zypper --non-interactive install rpm-build tar gzip systemd-rpm-macros make curl selinux-policy-devel jq file findutils diffutils gawk && break
                 [ \$n -lt 3 ] || exit 1
