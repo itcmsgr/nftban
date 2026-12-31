@@ -249,3 +249,17 @@ func TestCoverage_TableAndFormatsAgree(t *testing.T) {
 		}
 	}
 }
+
+// Postfix that logs through syslog has a shared file that is not used; the journal has its lines.
+func TestCoverage_PostfixFromTheJournal(t *testing.T) {
+	m := covModule(t, map[string]unitState{"postfix": {covYes, covYes}, "exim": {covYes, covYes}}, true)
+	m.scanUnits()
+	shared := MailSource{Source: MailSourceJournal, File: "/var/log/mail.log", State: MailStateNotUsed}
+	m.mailSources = map[string]MailSource{"postfix": shared, "exim": shared}
+	if c := covOf(t, m, "postfix"); c.Result != CoverageMonitored {
+		t.Errorf("postfix: %+v", c)
+	}
+	if c := covOf(t, m, "exim"); c.Result != CoverageNotMonitored { // no Exim format is known for the journal
+		t.Errorf("exim: %+v", c)
+	}
+}

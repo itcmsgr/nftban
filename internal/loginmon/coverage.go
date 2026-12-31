@@ -383,6 +383,8 @@ func (m *Module) sourceCoverageLocked(id string, c *ServiceCoverage) {
 		switch {
 		case !ok:
 			set(CoverageUnverified, covUnverified, covUnverified, "mail_source_not_reported")
+		case ms.State == MailStateNotUsed && ms.Source == MailSourceJournal && id == "postfix":
+			journal() // its shared log file is not used, the same lines are read from the journal
 		case ms.State != MailStateActive:
 			set(CoverageNotMonitored, covUnverified, covNo, strings.ToLower(ms.State)+reasonTail(ms.Reason))
 		case ms.Source == MailSourceFile && ms.File != "":
