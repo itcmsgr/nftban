@@ -48,6 +48,7 @@ v1.243.0 says which protection and which login logs are confirmed to work, and w
 - **`nftban port status` is easier to read.** An overview comes first, and its numbers add up. A range of ports, for example for passive FTP, is one line. A terminal of 120 columns, or `--full`, also shows who opened a port. When the FTP server uses a range that the firewall does not allow, the screen says so; NFTBan does not open it. The report looks from inside the server and tests nothing from outside.
 - **`nftban port status --json`** has the new fields `process`, `service_name`, `identified_by`, `group`, `origin`, `bind_scope`, `bind_addresses`, `per_ip_grants`, `overview`, `ranges` and `external_check`.
 - **The port report is faster.** On a test machine with 1,000 open ports the screen went from 16 to 1.4 seconds, JSON from 103 to 1.9 and the HTML report from 152 to 2.4.
+- **`nftban status`, `status --json` and `nftban health` do less work for the same output.** They start fewer programs and read each firewall table once. The DNS check at the end of `nftban status` asks once and shows that it works, so the wait without a working DNS server is shorter.
 - **Plain words.** Status and health describe the state of a module and a missing log in words for an administrator; JSON keeps its values. When a command has not checked the protection, the banner says so and names the command that does.
 - **cPanel and Plesk: no question about license servers any more.** NFTBan asked whether to whitelist them, but never did it. The texts now say how to add the addresses yourself. `NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST` and `NFTBAN_PLESK_AUTO_LICENSE_WHITELIST` stay without effect.
 - **`install_prerequisites.sh` (installation from source)** stops when another firewall is active and does not change it.
@@ -97,7 +98,7 @@ The known limits of v1.242.0 hold for this version too, except these: a restart 
 - Postfix with `smtpd_client_port_logging = yes`: failed logins are not counted. The default of Postfix is `no`.
 - When only `nftables.service` is restarted, bans and ports opened for one address come back with the next maintenance, within about 15 minutes. `nftban firewall reload` brings them back at once.
 - The watchdog report and, when no check result is there, the start screen of `nftban` can still call login monitoring off while it runs. Look with `nftban login status`.
-- `nftban health` needs about 1 second more than in v1.242.1, because it checks more.
+- `nftban health` checks more than in v1.242.1 and can need somewhat longer.
 - Not tested with this version: servers in use with DirectAdmin, cPanel or Plesk, and the reading of cPanel logs with SELinux enforcing.
 
 ---
