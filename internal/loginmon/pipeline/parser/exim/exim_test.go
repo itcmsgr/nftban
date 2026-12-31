@@ -29,6 +29,7 @@ import (
 	"bufio"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,6 +171,23 @@ func TestParse_OnlyHeloBracket_Malformed(t *testing.T) {
 	r := New().Parse(mkLine(`2026-12-01 08:17:22 login authenticator failed for H=([192.0.2.9]): 535 Incorrect authentication data`))
 	if r.Outcome != event.ParseMalformed {
 		t.Errorf("got %v (SrcIP %v), want ParseMalformed", r.Outcome, r.Event.SrcIP)
+	}
+}
+
+// v1.243: some bytes get longer in lower case. The offset was then outside the line and
+// stopped nftband (found by fuzzing; Exim writes such bytes only with print_topbitchars).
+func TestFailurePeer_BytesThatGrowInLowerCase(t *testing.T) {
+	for _, s := range []string{strings.Repeat("\xcf", 40), strings.Repeat(string(rune(0x23a)), 40), string(rune(0x130))} {
+		for _, tail := range []string{"", "(h) [203.0.113.50]: 535 Incorrect authentication data"} {
+			line := "2026-04-09 04:28:42 " + s + " Authenticator Failed for " + tail
+			if addr, failure, ok := FailurePeer([]byte(line)); failure || ok {
+				t.Errorf("%q: addr=%s failure=%v ok=%v, want no failed login", line, addr, failure, ok)
+			}
+		}
+	}
+	const upper = "2026-04-09 04:28:42 LOGIN Authenticator Failed for (h\xcf\xcf) [203.0.113.50]: 535"
+	if addr, _, ok := FailurePeer([]byte(upper)); !ok || addr.String() != "203.0.113.50" {
+		t.Errorf("%q: addr=%s ok=%v", upper, addr, ok)
 	}
 }
 

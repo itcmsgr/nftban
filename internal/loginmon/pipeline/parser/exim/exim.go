@@ -108,7 +108,7 @@ func (p *Parser) Parse(line event.RawLine) event.ParseResult {
 // The HELO is client text and may hold anything when helo_accept_junk_hosts is set. When it can
 // be read in two ways that name different addresses, no address is returned.
 func FailurePeer(line []byte) (addr netip.Addr, failure, ok bool) {
-	i := bytes.Index(bytes.ToLower(line), sigFailure)
+	i := bytes.Index(lowerASCII(line), sigFailure)
 	if i < 0 || !isFailureHead(line[:i]) {
 		return netip.Addr{}, false, false
 	}
@@ -149,6 +149,19 @@ func FailurePeer(line []byte) (addr netip.Addr, failure, ok bool) {
 		}
 		addr, ok = a, true
 	}
+}
+
+// lowerASCII returns a copy of b in lower case with the same length, so that an offset in it is
+// valid in b. bytes.ToLower can make a line longer (v1.243).
+func lowerASCII(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		out[i] = c
+	}
+	return out
 }
 
 // isFailureHead: an optional Exim timestamp and at most one authenticator name. "ETRN" is the
