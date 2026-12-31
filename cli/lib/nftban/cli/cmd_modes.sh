@@ -235,7 +235,7 @@ _modes_get_reason() {
     if [[ "$config_mode" == "unknown" ]]; then
         echo "Config not readable"
     elif [[ "$config_mode" == "auto" ]]; then
-        if [[ "$suricata_running" == "true" ]]; then
+        if [[ "$effective_mode" != classic && "$suricata_running" == "true" ]]; then
             echo "Auto-resolved (advanced)"
         else
             echo "Auto-resolved (classic)"

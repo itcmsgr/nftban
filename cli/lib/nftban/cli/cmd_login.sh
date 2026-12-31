@@ -479,17 +479,17 @@ _nftban_login_coverage_lines() {
 
 # v1.243: the reason codes of sourcelife.go in plain words; every other reason stays as it is.
 _nftban_login_reason_words() {
-    case "$1" in
-        watcher_down)           printf 'the reader has ended' ;;
-        no_lines_delivered)     printf 'the log grows, but no line reaches NFTBan' ;;
-        old_file_still_written) printf 'the program still writes to the old file' ;;
-        settings_name_other)    printf 'the program writes to another place' ;;
-        unreadable)             printf 'NFTBan cannot open the log' ;;
-        unknown_form)           printf 'the log has a form that NFTBan does not know' ;;
-        no_log_found)           printf 'no log was found' ;;
-        no_detector)            printf 'this NFTBan has no detector for it' ;;
-        *)                      printf '%s' "$1" ;;
-    esac
+    local -A words=(
+        [watcher_down]='the reader has ended'
+        [no_lines_delivered]='the log grows, but no line reaches NFTBan'
+        [old_file_still_written]='the program still writes to the old file'
+        [settings_name_other]='the program writes to another place'
+        [unreadable]='NFTBan cannot open the log'
+        [unknown_form]='the log has a form that NFTBan does not know'
+        [no_log_found]='no log was found'
+        [no_detector]='this NFTBan has no detector for it'
+    )
+    [[ -z "$1" ]] || printf '%s' "${words[$1]:-$1}"
 }
 
 # v1.243 (owner GO 2026-12-30): Roundcube in one block (status extra.roundcube, computed by nftband;

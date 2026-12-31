@@ -1850,17 +1850,21 @@ _status_section_protection() {
 
     # Port-scan Detection — v1.83 DUP-3: read from validator JSON
     # v1.241 U16: the row word is the verdict; the detection mode stays as detail.
-    local portscan_mode=""
+    local portscan_mode="" _ps_eff=""
     local portscan_enabled="false"
     if [[ -n "${_NFTBAN_VALIDATOR_CACHE:-}" ]] && command -v jq >/dev/null 2>&1; then
         local _ps_config
         _ps_config=$(echo "$_NFTBAN_VALIDATOR_CACHE" | jq -r '.modules.portscan.config // "disabled"' 2>/dev/null)
         if [[ "$_ps_config" == "enabled" ]]; then
             portscan_enabled="true"
-            if [[ "$suricata_eve_ok" == "true" ]]; then
+            # v1.243: the mode in use, not whether Suricata writes its log (auto stays classic).
+            if declare -F nftban_module_report_modes >/dev/null 2>&1; then
+                _ps_eff=$(nftban_module_report_modes portscan 2>/dev/null | sed -n 's/^NFTBAN_REPORT_EFFECTIVE_MODE=//p') || _ps_eff=""
+            fi
+            if [[ "$_ps_eff" == suricata && "$suricata_eve_ok" == "true" ]]; then
                 portscan_mode=" · Suricata mode"
-            elif _unit_is_active suricata.service; then
-                portscan_mode=" · Classic mode (Suricata EVE stale)"
+            elif [[ "$_ps_eff" == suricata ]]; then
+                portscan_mode=" · Suricata mode (EVE log stale or missing)"
             else
                 portscan_mode=" · Classic mode"
             fi
@@ -1887,10 +1891,10 @@ _status_section_protection() {
             echo ""
             echo "  Detection Modes:"
             if [[ "$portscan_enabled" == "true" ]]; then
-                if [[ "$suricata_eve_ok" == "true" ]]; then
+                if [[ "$_ps_eff" == suricata && "$suricata_eve_ok" == "true" ]]; then
                     echo "    Port Scan: Using Suricata IDS (deep packet inspection)"
-                elif _unit_is_active suricata.service; then
-                    echo "    Port Scan: Classic mode (Suricata running but EVE stale)"
+                elif [[ "$_ps_eff" == suricata ]]; then
+                    echo "    Port Scan: Suricata mode, but the EVE log is stale or missing: nothing new is detected"
                 else
                     echo "    Port Scan: Classic mode (nftables log monitoring)"
                 fi
