@@ -165,11 +165,11 @@ Key Principle: Single Writer Architecture
 
 Detection Modules:
   - Login Monitor    : Tracks SSH/auth failures from journal/logs
-  - Port Scan        : Detects port scanning (classic or Suricata)
-  - DDoS             : Kernel rate limits and penalty scan (classic or Suricata)
+  - Port Scan        : Detects port scanning (kernel log, or alerts of an external Suricata)
+  - DDoS             : Kernel rate limits and penalty scan
   - Bot Guard        : Classifies HTTP connection behavior (nftables HTTP sets)
   - Bot Scan         : Detects exploit probes and bad bots in web access logs
-  - Suricata         : Reads alerts of an external Suricata IDS
+  - Suricata         : Dormant, no module of its own (see "Suricata Integration")
 ```
 
 ### 3.3 Metrics Collection Flow
@@ -509,7 +509,7 @@ Each detection module follows a consistent pattern:
          v                        v                        v
   - systemd journal        - Threshold checks        - Duration rules
   - /var/log/*             - Pattern matching        - Severity levels
-  - Suricata EVE           - Rate limiting           - Escalation
+  - Suricata EVE (*)       - Rate limiting           - Escalation
   - Application logs       - Anomaly detection       - IPC to daemon
 
 Modules:
@@ -517,20 +517,26 @@ Modules:
   | Module         | Source                                 | Detection Type   |
   +----------------+----------------------------------------+------------------+
   | login          | journal/auth.log                       | Failed logins    |
-  | portscan       | kernel log (journal) / Suricata        | Port scanning    |
-  | ddos           | nftables meters / Suricata             | Flood attacks    |
+  | portscan       | kernel log (journal) / Suricata (*)    | Port scanning    |
+  | ddos           | nftables meters                        | Flood attacks    |
   | botguard       | nftables HTTP sets                     | HTTP abuse       |
   | botscan        | web access logs                        | Exploit probes   |
-  | suricata       | EVE JSON logs                          | IDS alerts       |
+  | suricata       | none: dormant                          | none             |
   +----------------+----------------------------------------+------------------+
+
+  (*) only port scan detection in Suricata mode, with an external Suricata
 ```
 
 ### Suricata Integration
 
+The integration is dormant: `nftban suricata status` says `DORMANT / NOT IMPLEMENTED`. NFTBan ships no Suricata
+service and does not need Suricata. LoginMon reads no Suricata alerts. `DDOS_MODE=suricata` detects nothing, because
+no part of NFTBan reads DDoS alerts. One path exists, for port scan detection only:
+
 ```
   +----------------+     +------------------+     +------------------+
   |   Suricata     | --> |  EVE JSON Logs   | --> |   NFTBan Parse   |
-  |  IDS (external)|     | /var/log/nftban/ |     |   (Go/Bash)      |
+  |  IDS (external)|     | /var/log/nftban/ |     | (portscan, Bash) |
   |                |     | suricata/        |     |                  |
   +----------------+     +------------------+     +------------------+
                                                           |
@@ -539,7 +545,7 @@ Modules:
                                                   |   Ban via IPC    |
                                                   +------------------+
 
-Detection Tiers:
+What PORTSCAN_MODE=auto checks before it selects this path:
   1. Binary check    : command -v suricata
   2. Service check   : systemctl is-active suricata
   3. EVE freshness   : Log file < 60s old (configurable)

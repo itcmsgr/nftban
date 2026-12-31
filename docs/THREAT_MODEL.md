@@ -457,6 +457,9 @@ Ban and unban operations go through a central daemon (`nftband`), which serializ
 
 ### AC-5: Suricata EVE Log Injection
 
+This applies only when port scan detection runs in Suricata mode with an external Suricata. The Suricata
+integration is dormant otherwise.
+
 **Scenario:** Attacker crafts traffic to inject false EVE JSON events.
 
 **Attack:**

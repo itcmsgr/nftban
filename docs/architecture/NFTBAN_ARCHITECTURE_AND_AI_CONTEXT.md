@@ -122,8 +122,8 @@ snapshot rollback, install/update lifecycle with forensic records, and diagnosti
 built so a failed observation cannot be mistaken for an empty one.
 
 **Not an intrusion *detection* engine.** NFTBan does not implement deep packet inspection or
-signature matching. It integrates with Suricata as an external detection producer and
-consumes its EVE JSON output.
+signature matching. Its Suricata integration is dormant. Only port scan detection can read the
+EVE JSON alert file of an external Suricata.
 
 **Not a threat-intelligence network.** NFTBan ingests public blocklists. It does not
 aggregate, share or redistribute signals between installations.

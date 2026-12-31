@@ -50,13 +50,13 @@ and [how the maintainer uses AI tools](AI_ASSISTED_DEVELOPMENT.md).
 - Threat feed ingestion with CIDR aggregation
 - Country blocking via GeoIP (DB-IP Lite default), IPv4 only
 - Login brute-force detection for SSH, mail, FTP and supported panel logins (DirectAdmin, cPanel and Plesk)
-- Port scan detection (classic + Suricata modes)
+- Port scan detection from the kernel log
 - Network and transport-layer rate limiting and connection limits
 - Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6; after a change of the port run `nftban firewall rebuild`. The limit is 15 connections per source address; more are dropped without logging or banning
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
-- Optional Suricata alert ingestion for port scan detection (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
+- Suricata: the integration is dormant and not needed. Port scan detection can read the alert file of an external Suricata (EVE JSON; see [Known limitations](#known-limitations))
 - 4-axis health model with kernel-derived truth validator
 - Atomic nftables ruleset transaction (validate before load)
 - Structured transactional installer with emergency SSH protection and per-run forensic logging
@@ -108,7 +108,7 @@ Interpretation rules:
 | **Portscan Detection** | Reconnaissance and connection scanning | Connection-pattern analysis | Go daemon module + centralized enforcement |
 | **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
 | **Blacklist & Threat Feeds** | Known hostile addresses | Manual entries and external intelligence feeds | Centrally synchronized enforcement |
-| **Suricata Integration** | IDS-detected network threats | Suricata EVE JSON (external IDS) | External IDS producer + NFTBan processing |
+| **Suricata Integration** | — | Alert file of an external Suricata (EVE JSON) | Dormant, not an active protection module. Only Portscan Detection has a reader |
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
@@ -128,8 +128,9 @@ readable log in a supported format. Panel detection alone cannot confirm coverag
 The v1.242 release tests did not measure DDoS protection under a real attack or
 validate the full integration with cPanel, Plesk or DirectAdmin.
 
-Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
-input-continuity limitation (see [Known limitations](#known-limitations)).
+Suricata integration: dormant. `nftban suricata status` says so and ends with exit code 2. Only port scan
+detection can read alerts of an external Suricata, with a known limitation
+(see [Known limitations](#known-limitations)).
 
 See the [Architecture Overview](https://github.com/itcmsgr/nftban/wiki/Architecture-Overview)
 for the full protection-domain / evidence / runtime taxonomy.
@@ -231,10 +232,12 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
 
 ### Known limitations
 
-- **Suricata alert input.** On hosts with the Suricata integration enabled, bans already in the
-  firewall stay enforced, but if the alert input (`/var/log/nftban/suricata/eve-alerts.json`) is lost
-  or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
-  the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
+- **Suricata alert input.** The Suricata integration is dormant. One part works with an external
+  Suricata: port scan detection in Suricata mode reads `/var/log/nftban/suricata/eve-alerts.json`.
+  If that file is lost or stalls, bans already in the firewall stay, but new port scan bans can stop.
+  `PORTSCAN_MODE="auto"` (shipped) selects this mode only when Suricata is installed, runs, and wrote the
+  file in the last 60 seconds. `nftban portscan mode set classic` keeps the detector of NFTBan.
+  The package does not create or rotate that file, and the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
   hand with `copytruncate` is **not** a verified workaround.
 - **openSUSE and SLES (from v1.243).** There is no control panel (cPanel, DirectAdmin, Plesk) on SUSE.
   Suricata is not in the main repository of openSUSE Leap 16.1, only in `server:monitoring`. NFTBan does not
