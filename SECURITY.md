@@ -40,8 +40,8 @@ current version is the [`VERSION`](VERSION) file; see [GitHub Releases](https://
 
 **Recommendation:** Always run the latest stable release for security and correctness fixes.
 
-**v1.243 is in development and is not released.** Test packages of v1.243 get no support and are not for
-production servers. When v1.243 is released, [`VERSION`](VERSION) names it and the table above applies: v1.243 is then the
+**v1.243 is in development and is not released.** Test packages of v1.243 are not for production
+servers. When v1.243 is released, [`VERSION`](VERSION) names it and the table above applies: v1.243 is then the
 current release and the last v1.242 release is the preceding one.
 
 ### Supported Platforms by Tier
