@@ -3281,6 +3281,10 @@ _status_verdict_prefetch() {
     _STATUS_BOTSCAN_FACTS="${b%%$'\n'*}"
     _STATUS_BOTSCAN_RUN=""
     [[ "$b" != *$'\n'* ]] || _STATUS_BOTSCAN_RUN="${b#*$'\n'}"
+    # Printed in several rows: resolved once for this run (nftban_module_words).
+    if [[ -z "${_NFTBAN_PORTSCAN_WORDS:-}" && "${_NFTBAN_VALIDATOR_CACHE:-}" == *'"observing"'* ]] && declare -F nftban_module_words >/dev/null 2>&1; then
+        _NFTBAN_PORTSCAN_WORDS="$(nftban_module_words portscan observing)" || _NFTBAN_PORTSCAN_WORDS=""
+    fi
 }
 
 # Args: VALIDATOR_JSON. Four-axis modules + GeoBan.

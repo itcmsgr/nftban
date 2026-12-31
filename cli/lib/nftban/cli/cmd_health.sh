@@ -741,6 +741,8 @@ nftban_health_cmd_truth() {
     fi
 
     # Text mode: render four-axis table
+    # Used by the coverage lines and by the table below: resolved once.
+    [[ "$output" != *'"observing"'* ]] || _NFTBAN_PORTSCAN_WORDS="$(nftban_module_words portscan observing)" || _NFTBAN_PORTSCAN_WORDS=""
     local status
     status=$(echo "$output" | jq -r '.status' 2>/dev/null)
     local nftband_state
