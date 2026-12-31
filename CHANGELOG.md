@@ -58,7 +58,6 @@ v1.243.0 says which protection and which login logs are confirmed to work, and w
 
 Login monitoring
 - **Logs that were opened but never read (SELinux enforcing).** LoginMon showed OK, although no line arrived. The SELinux module now allows it to follow these logs, and FTP logs too. A log that cannot be followed is never shown as OK.
-- An FTP user name with special characters is not taken for the address of the client any more. In some ProFTPD lines a wrong address could be counted.
 - `event_count` counted each failed login twice. Scores and bans did not use this number.
 - Some events and errors could be missing in the counters of LoginMon, DDoS and PortScan.
 - Postfix that is read from the system journal is no longer shown as not watched.
@@ -81,6 +80,7 @@ Commands and services
 ### Security
 
 - **A mail could be counted as a failed login.** Up to v1.242.1 a mail delivered by Dovecot whose Message-ID holds the text of a failed login could be counted as a failed login of an address that the sender chose. Several such mails led to a temporary ban of that address. Now only a line that Dovecot itself writes about a failed login counts. No setting needs to be changed. What to do: upgrade. An address that must never be banned belongs in the whitelist: `nftban whitelist add --static <address>`. `nftban list banned` shows the present bans, and `nftban unban <address>` removes one.
+- **A user name could be taken for the address of the client.** In some ProFTPD lines, and in Dovecot lines about a refused login name when `auth_verbose` is on, a wrong address could be counted for a failed login. Corrected.
 - **A line in the Exim log could stop nftband.** This was possible only when `print_topbitchars` is set in the Exim configuration. Corrected.
 
 ### Known limits
