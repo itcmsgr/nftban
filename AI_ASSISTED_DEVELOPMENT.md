@@ -1,16 +1,34 @@
 # AI-Assisted Development
 
-NFTBan is developed with the assistance of AI tools (including, at various times,
-ChatGPT and Claude).
+Antonios Voulvoulis maintains NFTBan and uses ChatGPT and Claude throughout
+development. This page explains where those tools contribute to the work and
+who makes decisions about the software you install.
 
-## How AI tools are used
+## How we use AI
 
-- AI tools may assist with **drafting, code review, tests, audit prompts, and
-  documentation**.
-- Every accepted change is **reviewed and approved by NFTBan Project / Antonios Voulvoulis**
-  before it is merged. The human maintainer is responsible for all merged content.
+AI assistants help draft code, review changes, design regression tests, compare
+documentation with command output and summarise test results. They also help
+review the CLI from three perspectives: a new administrator, an administrator
+upgrading a server and one returning months later.
 
-## What AI tools are not
+## How we check the work
+
+The maintainer reviews and approves changes before merge and is responsible for
+release decisions. When reviewing an AI-assisted change, ask what the evidence
+actually demonstrates.
+
+- **Code review** can show that a detector exists. A host may still lack the log it needs.
+- **A test with sample data** can check how a parser handles that sample. Checking the
+  installed package on a named platform is a separate step.
+- **A deployment report** should identify the version, what was observed and what
+  remains unverified. Keep private operational data out of public examples.
+
+Agreement between assistants does not establish that a test ran. Link the relevant
+code, test result or sanitised output when documenting a claim. See the
+[architecture and evidence guide](docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md)
+for examples.
+
+## Authorship and ownership
 
 - AI tools are **not authors, contributors, maintainers, copyright holders, or
   owners** of NFTBan. They hold no rights in the project.
@@ -31,37 +49,23 @@ ChatGPT and Claude).
 
 ### Enforcement of the commit metadata policy
 
-As of v1.231.0 the policy above is enforced in CI, and this section states the
-transition plainly rather than claiming the repository is clean.
+[Pull request #1403](https://github.com/itcmsgr/nftban/pull/1403) introduced
+the pull-request check in v1.231.0. Published commits and tags retain their original
+metadata: when the check was introduced, 2,734 of 4,219 commits carried an AI co-author
+trailer. They are not rewritten.
 
-- **The repository is not free of AI co-author trailers, and no claim is made
-  that it is.** Measured at commit `3c5d9286`: 2,734 of 4,219 commits carry an
-  AI `Co-Authored-By` trailer, 26 of them in the last 100. Those commits are
-  **not rewritten**. Published tags, including `v1.228.2`, stay as published.
-- **Enforcement begins at the enforcement commit**
-  `<ENFORCEMENT_COMMIT_SHA — placeholder; fill in with the SHA of the commit
-  that introduced scripts/ci/check-ai-coauthor-trailers.sh once it is merged>`.
-  Commits before that commit retain their historical AI trailers as legacy
-  metadata, exactly as the clause above provides.
-- **Scope is the incoming pull-request range only.**
-  `scripts/ci/check-ai-coauthor-trailers.sh` inspects `BASE..HEAD`, where `BASE`
-  is the merge base of the pull request with its target branch. It never
-  inspects history outside that range, so the gate cannot become a demand to
-  rewrite published commits. A test control asserts exactly that
-  (`cli/lib/nftban/tests/ai_coauthor_trailer_guard_v1231_test.sh`, T3).
-- **What is prohibited is declared, not inferred.** The identities are listed in
-  `scripts/ci/data/ai-coauthor-trailer-registry.tsv` and are the ones this
-  document names in text: Claude, ChatGPT, OpenAI, Anthropic. The clause "or any
-  equivalent AI ... co-author trailer" is an open category that a script cannot
-  enumerate on its own; an AI identity not listed in the registry is a gap in
-  this policy to be closed by editing both files, not a detector bug.
-- **Detection is on git trailer syntax**, case- and whitespace-tolerant as git
-  itself is. A commit message that merely discusses an AI tool in prose is not a
-  violation. `github-actions[bot]` and `dependabot[bot]` are automation
-  identities, not authorship claims, and are allowlisted.
-- The gate runs in the `Policy Gates` job of
-  `.github/workflows/ci-architecture.yml` on the `pull_request` event, and is
-  blocking.
+The [Policy Gates workflow](.github/workflows/ci-architecture.yml) runs the
+[trailer check](scripts/ci/check-ai-coauthor-trailers.sh) on incoming commits
+from the merge base to the pull request head. It checks Git trailers, so
+contributors can discuss their use of AI in ordinary commit text.
+
+The [identity registry](scripts/ci/data/ai-coauthor-trailer-registry.tsv) lists
+Claude, ChatGPT, OpenAI and Anthropic. The policy also covers equivalent AI
+co-author trailers. Update this document and the registry together when adding
+identities. The check allows the GitHub Actions and Dependabot automation accounts.
+
+The [regression tests](cli/lib/nftban/tests/ai_coauthor_trailer_guard_v1231_test.sh)
+cover the boundary between incoming and historical commits.
 
 ---
 

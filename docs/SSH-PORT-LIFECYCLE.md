@@ -22,6 +22,8 @@ On modern distros `sshd` can be **socket-activated**: a systemd `ssh.socket` (or
 
 NFTBan protects the **real listeners** (what `ss` shows), so during that window `ssh_ports` correctly follows the old, still-listening port — not the configured-but-not-yet-active one. The operator can be surprised: "I changed the Port and reloaded sshd, why is the firewall still on the old port?" The answer is that the socket unit was never restarted.
 
+After the new port is active, run `nftban firewall rebuild`, so that `ssh_ports` and the open ports follow it.
+
 **What v1.155 PR-1 does about it.** On a socket-activated host, `nftban firewall ssh-audit` (and the pre-rebuild guard path) now compares the configured ports (`sshd -T`) against the actual listeners. On a real mismatch it prints **one** calm warning naming the class and the exact remediation:
 
 ```
@@ -57,7 +59,7 @@ sudo bash tools/validation/ssh_port_change_lifecycle_validate.sh
 
 ## 3. OBS-SSHPORT observation procedure (read-only)
 
-This is the procedure to **observe** the external `:55000 → :22` behaviour around a rebuild on the affected hosts. It is **strictly read-only — capture, do not mutate.** Do **not** run `nftban firewall rebuild`/`reload`/`takeover`, do not edit `sshd_config`, do not touch the host redirect. The point of this gate is to *watch*, not to change.
+This is the procedure to **observe** the external `:55000 → :22` behaviour around a rebuild on the affected hosts. It is **strictly read-only — capture, do not mutate.** Do **not** run `nftban firewall rebuild` or `nftban firewall reload`, do not edit `sshd_config`, do not touch the host redirect. The point of this gate is to *watch*, not to change.
 
 Capture, **before** any rebuild (and keep `:22` open in a second session throughout):
 
@@ -82,7 +84,7 @@ If a rebuild is later performed, repeat steps 1–7 **after** it and diff: confi
 
 - **NFTBan is not a NAT manager.** It does not create, recreate, or preserve the external `:55000 → :22` redirect. That rule lives in the host layer (firewalld / iptables-nft / panel / provider) and stays there.
 - **The external redirect stays host-managed.** If a rebuild disturbs `:55000`, restore it in its own layer (see `SSH-EXTERNAL-ADMIN-PORT.md` §5).
-- **`:22` is never at risk.** `sshd` listens on `:22`; NFTBan protects the real listeners, so `:22` stays up across rebuild/reload/takeover. You can always reconnect on `:22`.
+- **`:22` is never at risk.** `sshd` listens on `:22`; NFTBan protects the real listeners, so `:22` stays up across rebuild and reload. You can always reconnect on `:22`.
 - **`ssh_ports` = real listeners only.** The external `:55000` is never imported into `ssh_ports` (it is not a listener); `ssh_ports` drives the brute-force rate-limit on the actual `sshd` port.
 
 ---

@@ -49,6 +49,33 @@ Stopping an iptables service or CSF can also remove the rules of Docker. Run
 that and keeps the files. `da build remove_csf` deletes `/etc/csf` too, with
 `csf.allow` and `csf.deny`; copy these first when you need them.
 
+## openSUSE and SLES (from v1.243)
+
+firewalld is enabled by default on SLES 16.1. <!-- TODO-SLES: confirm the default on the SLES 16.1 test system -->
+While firewalld runs, a new installation of NFTBan is completed, but NFTBan is
+**not active**. NFTBan never changes firewalld. `nftban health conflicts` prints
+the steps. Follow this page: switch firewalld off yourself, then run
+`nftban enable`.
+
+On SUSE the systemd unit `nftables.service` conflicts with `firewalld.service`:
+when one starts, systemd stops the other. For this reason:
+
+- NFTBan does not enable `nftables.service` on SUSE. `systemctl is-enabled nftables`
+  says `disabled`; this is correct.
+- `nftban-boot-content.service` starts `nftables.service` at boot while NFTBan is
+  on. When firewalld is enabled, it leaves that unit alone and loads the NFTBan
+  rules itself; `nftban status` then says `DEGRADED` and names the conflict.
+- `nftban nftables start` is refused while firewalld runs. `nftban nftables enable`
+  is always refused on SUSE; it is not needed.
+- The start of `nftables.service` clears all loaded rules. NFTBan does not start it
+  while rules are loaded, for example those of Docker; it then starts at the next boot.
+
+Do not run `systemctl start nftables` or `systemctl enable nftables` yourself while
+you use firewalld.
+
+Tested in the lab on openSUSE Leap 16.1. SLES 16.1 is planned for v1.243 and is not
+tested yet. <!-- TODO-SLES: change this paragraph after the SLES 16.1 test -->
+
 ## Then
 
 Run `nftban enable` as root. This one command is enough, also for an

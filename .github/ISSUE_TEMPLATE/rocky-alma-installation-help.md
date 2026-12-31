@@ -9,7 +9,7 @@ assignees: ''
 ## System Information
 
 **Operating System:** (Rocky Linux 9/10 / AlmaLinux 9/10)
-**NFTBan Version:** (e.g., 1.17.0)
+**NFTBan Version:** (e.g., 1.242.1)
 
 ## Installation Command You Tried
 
@@ -45,17 +45,17 @@ systemctl --version | head -1
 
 ## Installation Steps
 
-NFTBan v1.17.0+ uses **pre-compiled binaries** - no CRB/PowerTools needed!
+NFTBan packages contain **pre-compiled binaries** - no EPEL, CRB or PowerTools needed.
 
 ```bash
-# Download
+# Download (version 10: nftban-el10-x86_64.rpm)
 wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el9-x86_64.rpm
 
 # Install (all deps are in base repos)
 sudo dnf install -y ./nftban-el9-x86_64.rpm
 
-# Enable
-nftban enable
+# Check. NFTBan is active after the installation, except when another firewall or fail2ban is active
+nftban status
 ```
 
 ## Common Issues
@@ -66,8 +66,10 @@ Use local file install: `dnf install -y ./nftban-*.rpm` (note the `./`)
 ### "nftables not available"
 Install nftables: `dnf install -y nftables`
 
-### Panel server (cPanel/Plesk/DirectAdmin)
-Disable CSF/cPHulk first, then install NFTBan. Run `nftban panel cpanel enable` to open panel ports.
+### "NFTBan is installed but not active"
+Another firewall (CSF, firewalld, ufw, an iptables service) or fail2ban is active. NFTBan does not change it. Switch it off yourself, then run `nftban enable` as root: [how to](https://github.com/itcmsgr/nftban/blob/main/docs/operator/CSF_REMOVAL_AND_TAKEOVER.md).
+
+### Panel server (cPanel/Plesk/DirectAdmin) Run `nftban panel cpanel enable` to open panel ports.
 
 ---
 

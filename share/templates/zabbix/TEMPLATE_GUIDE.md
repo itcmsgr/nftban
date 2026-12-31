@@ -27,8 +27,8 @@ uuid: 185f23a7e83b4e78b1d79faee0299ea0  # pos12=4, pos16=b
 uuid: 88ae4faa08af4711acdf461a7fc6ed0b  # pos12=4, pos16=a
 
 # INVALID UUIDs (will fail import)
-uuid: 4a8f2c1d3e5b6a7c8d9e0f1a2b3c4d5e  # pos12=6, pos16=8 - WRONG
-uuid: 1234567890abcdef1234567890abcdef  # pos12=e, pos16=2 - WRONG
+uuid: 4a8f2c1d3e5b6a7c8d9e0f1a2b3c4d5e  # pos12=6 - WRONG
+uuid: 1234567890abcdef1234567890abcdef  # pos12=c, pos16=1 - WRONG
 uuid: 7df96b18-c230-490a-9a0a-9e2307226338  # HAS DASHES - WRONG
 ```
 
@@ -103,7 +103,7 @@ templates:
     name: 'NFTBan Firewall Monitoring'         # This is the NAME (used in widget host:)
 ```
 
-- **Expressions**: Use CODE → `last(/NFTBan/nftban.status)`
+- **Expressions**: Use CODE → `last(/NFTBan/nftban.daemon.up)`
 - **Widget host:**: Use NAME → `host: 'NFTBan Firewall Monitoring'`
 
 ### Required Structure
@@ -119,7 +119,7 @@ widgets:
         name: itemid.0              # MUST have .0 suffix
         value:
           host: 'NFTBan Firewall Monitoring'   # MUST be template NAME (not code!)
-          key: nftban.status        # Item key
+          key: nftban.daemon.up        # Item key
 ```
 
 ### Widget Field Naming
@@ -145,12 +145,12 @@ widgets:
 
 ```yaml
 # CORRECT - raw operators
-expression: 'last(/NFTBan/nftban.bans.24h)>1000'
-expression: 'last(/NFTBan/nftban.mode)<>"normal"'
+expression: 'last(/NFTBan/nftban.bans.last.24h)>1000'
+expression: 'last(/NFTBan/nftban.mode.info)<>"normal"'
 
 # WRONG - HTML escapes
-expression: 'last(/NFTBan/nftban.bans.24h)&gt;1000'  # FAILS!
-expression: 'last(/NFTBan/nftban.mode)&lt;&gt;"normal"'  # FAILS!
+expression: 'last(/NFTBan/nftban.bans.last.24h)&gt;1000'  # FAILS!
+expression: 'last(/NFTBan/nftban.mode.info)&lt;&gt;"normal"'  # FAILS!
 ```
 
 ---
@@ -171,7 +171,7 @@ zabbix_export:
       name: 'NFTBan Firewall Monitoring'         # Display name
       vendor:
         name: NFTBan
-        version: '1.4.0'
+        version: '1.6.1'
       groups:
         - name: 'Templates/Security'  # Must match template_groups
 
@@ -276,19 +276,19 @@ items:
 
 ```yaml
 # Basic comparison
-expression: 'last(/NFTBan/nftban.status)=0'
+expression: 'last(/NFTBan/nftban.daemon.up)=0'
 
 # No data check
-expression: 'nodata(/NFTBan/nftban.status,5m)=1'
+expression: 'nodata(/NFTBan/nftban.daemon.up,5m)=1'
 
 # Threshold with macro
-expression: 'last(/NFTBan/nftban.bans.rate)>{$NFTBAN.BAN.RATE.WARN}'
+expression: 'last(/NFTBan/nftban.throughput.bans.per.minute)>{$NFTBAN.BAN.RATE.WARN}'
 
 # Change detection
-expression: 'change(/NFTBan/nftban.version)<>0'
+expression: 'change(/NFTBan/nftban.version.info)<>0'
 
 # Average over time
-expression: 'avg(/NFTBan/nftban.memory.rss,5m)>{$NFTBAN.MEMORY.WARN}'
+expression: 'avg(/NFTBan/nftban.proc.rss.bytes,5m)>{$NFTBAN.MEMORY.WARN}'
 ```
 
 ---
@@ -340,10 +340,10 @@ curl -X POST "http://zabbix/api_jsonrpc.php" \
 
 ```bash
 # Using zabbix_sender
-zabbix_sender -z monitor.example.com -s "hostname" -k nftban.status -o 1
+zabbix_sender -z monitor.example.com -s "hostname" -k nftban.daemon.up -o 1
 
 # Using native protocol (netcat)
-echo '{"request":"sender data","data":[{"host":"hostname","key":"nftban.status","value":"1"}]}' | nc -w5 monitor.example.com 10051
+echo '{"request":"sender data","data":[{"host":"hostname","key":"nftban.daemon.up","value":"1"}]}' | nc -w5 monitor.example.com 10051
 ```
 
 ---
@@ -435,10 +435,9 @@ preprocessing:
 
 2. **Force refresh** - Send slightly different values to bypass filter:
    ```bash
-   # Clear cache and resend
+   # From a root shell: clear cache and resend (the unified exporter also sends to Zabbix)
    rm -f /var/cache/nftban/metrics/*.json
    /usr/lib/nftban/exporters/nftban_unified_exporter.sh
-   /usr/lib/nftban/exporters/nftban_zabbix_exporter.sh
    ```
 
 3. **Temporarily reduce heartbeat** - Change `'1d'` to `'5m'`, import, wait, revert
@@ -529,4 +528,5 @@ EOF
 
 ---
 
-*Last updated: 2026-01-24 | NFTBan v1.4.0*
+*Item keys checked against `nftban_template_7x.yaml` 1.6.1 (NFTBan v1.242.1). The shipped template has
+no dashboards and no preprocessing; those sections are for templates that you extend yourself.*

@@ -13,9 +13,6 @@ Before asking for help, please check our documentation:
 nftban help                  # All commands
 nftban <command> help        # Specific command
 
-# Man page (complete reference)
-man nftban
-
 # System diagnostics
 nftban health check
 ```
@@ -25,7 +22,7 @@ nftban health check
 | Resource | Purpose | Link |
 |----------|---------|------|
 | **README** | Project overview and quick start | [README.md](../README.md) |
-| **Documentation Guide** | How to find information | [docs/README.md](../docs/README.md) |
+| **Wiki** | Guides and command reference | [Wiki](https://github.com/itcmsgr/nftban/wiki) |
 | **Architecture** | Technical design and internals | [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) |
 | **Security** | Security model and CVE advisories | [SECURITY.md](../SECURITY.md) |
 | **Changelog** | Version history and changes | [CHANGELOG.md](../CHANGELOG.md) |
@@ -205,7 +202,7 @@ nft list tables
 nft list table ip nftban
 
 # Logs
-journalctl -u nftban -n 100
+journalctl -u nftband -n 100
 tail -f /var/log/nftban/*.log
 
 # Version info
@@ -219,14 +216,13 @@ uname -a
 - **Website:** https://nftban.com
 - **GitHub:** https://github.com/itcmsgr/nftban
 - **nftables Wiki:** https://wiki.nftables.org/
-- **Fail2ban Docs:** https://fail2ban.readthedocs.io/
 
 ## 🎓 Learning Resources
 
 **For Users:**
 1. Read [README.md](../README.md) - 30 minutes
 2. Try `nftban help` - Interactive learning
-3. Read `man nftban` - Complete reference
+3. Read the [Wiki](https://github.com/itcmsgr/nftban/wiki) - Complete reference
 
 **For Admins:**
 1. Read [ARCHITECTURE.md](../docs/ARCHITECTURE.md) - 2 hours
@@ -249,9 +245,9 @@ We prioritize issues based on:
 ```
 Title: [BUG] Ban command crashes when no arguments provided
 
-NFTBan Version: 0.31.1
-OS: Rocky Linux 9.3
-Kernel: 6.1.0
+NFTBan Version: 1.242.1
+OS: Rocky Linux 9.6
+Kernel: 5.14.0
 
 Steps to reproduce:
 1. Run: nftban ban

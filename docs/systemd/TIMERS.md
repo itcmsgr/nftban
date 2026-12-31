@@ -1,7 +1,7 @@
 # NFTBan Timer Classification Guide
 
-**Version:** 1.21.3
-**Last Updated:** 2026-03-16
+**Version:** 1.242.1
+**Last Updated:** 2026-12-30
 
 ## Timer Tiers
 
@@ -10,10 +10,10 @@ state, and upgrade reconciliation behavior.
 
 | Tier | Meaning | Default State | Reconciled on Upgrade |
 |------|---------|---------------|----------------------|
-| **CORE** | Required for correct operation | enabled | Yes (if `RECONCILE_CORE_TIMERS=true`) |
-| **CONDITIONAL** | Module-specific, enabled when module is active | disabled (enabled by module) | No |
+| **CORE** | Required for correct operation | enabled | Yes (if `NFTBAN_RECONCILE_CORE_TIMERS="true"`) |
+| **CONDITIONAL** | Module-specific | see the table below | BotScan timers only |
 | **OPTIONAL** | Opt-in features, not required | disabled | No |
-| **PRO** | NFTBan Pro subscription only | not installed (free edition) | N/A |
+| **PRO** | NFTBan Pro subscription only | installed, disabled | No |
 | **ON-DEMAND** | Static units, activated by events | static | No |
 | **DEPRECATED** | Scheduled for removal | see notes | No |
 
@@ -21,27 +21,33 @@ state, and upgrade reconciliation behavior.
 
 ### CORE Timers (always enabled)
 
-These timers are essential. The package postinst enables them on install and
-upgrade (unless `NFTBAN_RECONCILE_CORE_TIMERS="false"` in nftban.conf).
+These timers are essential. The installer (`nftban-installer`) enables and starts them on
+install and upgrade (unless `NFTBAN_RECONCILE_CORE_TIMERS="false"` in nftban.conf).
 
 | Timer | Schedule | Purpose | Missed Run Impact |
 |-------|----------|---------|-------------------|
 | `nftban-maintenance.timer` | Every 15min | Log rotation, housekeeping, drift guard | Medium/High |
-| `nftban-queue.timer` | Every 3min | Ban queue processing (retry/DLQ) | High |
+| `nftban-queue.timer` | Every 5min | Task queue processing (retry/DLQ) | High |
 | `nftban-watchdog.timer` | Every 2min | Daemon health monitoring, self-healing | Medium |
 | `nftban-health.timer` | Daily 03:00 | System health diagnostics | Low/Medium |
 | `nftban-core-feeds.timer` | Daily 03:20 | Threat intelligence feed updates | Medium |
 | `nftban-core-geoip.timer` | Weekly Sun 02:30 | GeoIP database updates | Low/Medium |
+| `nftban-geoban-refresh.timer` | Weekly Mon 03:30 | GeoBan country-CIDR refresh | Low/Medium |
 | `nftban-unified-exporter.timer` | Every 60s | Prometheus/JSON metrics export | Medium |
 
 ### CONDITIONAL Timers (module-specific)
 
-These timers are enabled/disabled by their parent module. They should NOT be
-included in core reconciliation.
+The two BotScan timers are enabled by the installer together with the core timers. The others are
+not enabled by the installer; `nftban timers status` shows the state of each one.
 
 | Timer | Schedule | Module | Purpose |
 |-------|----------|--------|---------|
 | `nftban-botscan.timer` | Every 10min | botscan | Clock 3: HTTP Exploit Scanner (BotScan) access-log pattern matching. Runs on `BOTSCAN_ENABLED`, **independent of BotGuard** — not owned by or conditional on the BotGuard module. |
+| `nftban-botscan-collector.timer` | Every 5min | botscan | Reads new web access log lines for the next BotScan run |
+| `nftban-rbl-check.timer` | Daily 02:00 and 14:00 | rbl | RBL/DNSBL reputation check of the server addresses (external DNS lookups); `nftban rbl enable` |
+| `nftban-tunnel.timer` | Every 5min | tunnel | DNS tunnel suspicion scan; `nftban tunnel enable` |
+| `nftban-report-daily.timer` | Daily 06:00 | report | Daily report |
+| `nftban-rebuild-recovery.timer` | Once, 60s after boot | firewall | Repeats a firewall rebuild that did not complete |
 
 ### OPTIONAL Timers (opt-in)
 
@@ -49,14 +55,16 @@ These are installed but disabled by default. Enable manually if needed.
 
 | Timer | Schedule | Purpose | Notes |
 |-------|----------|---------|-------|
-| `nftban-snapshot.timer` | Hourly | State snapshots for rollback/forensics | Low overhead, useful for supportability |
-| `nftban-rbl-check.timer` | Every 12h | RBL/DNSBL reputation verification | Makes external DNS lookups |
+| `nftban-snapshot.timer` | Hourly | Configuration and statistics snapshots | Low overhead, useful for supportability |
 | `nftban-update-check.timer` | Daily 03:30 | Update availability check (read-only) | Opt-in as of v1.241 (off on a fresh install; an upgrade keeps its state); writes cache only |
 | `nftban-update-apply.timer` | Weekly Sun 04:00 | Auto-update apply (gated) | Admin opt-in via `nftban update auto enable`. Known limitation as of v1.242: the automatic installation does not complete; the installed version stays as it is |
+| `nftban-community-stats.timer` | Daily | Anonymous community statistics | Opt-in |
+| `nftban-soak.timer` | Every 2h at HH:17 | Soak validation of a test host | Includes a bounded firewall rebuild |
 
 ### PRO Timers (subscription only)
 
-Not installed in the free edition. Available with NFTBan Pro.
+The unit files are in every package, but the timers are off. They work only on a server that is
+enrolled in NFTBan Pro.
 
 | Timer | Schedule | Purpose |
 |-------|----------|---------|
@@ -88,34 +96,26 @@ because they exist only during an apply.
 
 | Service | Type | Purpose |
 |---------|------|---------|
-| `nftband.service` | daemon | Main IPC daemon (single nftables writer) |
+| `nftband.service` | daemon | Main IPC daemon (nftables writer in normal operation) |
 | `nftband.socket` | socket | Socket activation for daemon |
-
-### CONDITIONAL Services
-
-| Service | Module | Purpose |
-|---------|--------|---------|
 
 ### DEPRECATED Services
 
 | Service | Replaced By | Status |
 |---------|-------------|--------|
-| ~~`nftban-login-monitor.service`~~ | `nftband` loginmon module (`internal/loginmon`) | Removed — legacy shell service, auto-disabled by package postinst since v1.21.3 |
+| ~~`nftban-login-monitor.service`~~ | `nftband` loginmon module (`internal/loginmon`) | Removed in v1.23.0 |
 
 The shell-based login monitor is superseded by the Go daemon's built-in
-loginmon module. Running both simultaneously causes duplicate ban attempts
-and "Failed to ban" errors.
+loginmon module.
 
-**Migration:** No action required. The daemon's loginmon activates automatically.
-The package postinst (v1.21.3+) detects and disables the legacy service when
-the daemon is active.
-
-### PRO / EXPERIMENTAL Services
+### Other Services
 
 | Service | Tier | Purpose |
 |---------|------|---------|
 | ~~`nftban-api.service`~~ | ~~PRO~~ | ~~REST API server~~ (deprecated; never shipped passively; cleaned at upgrade by packaging — see `docs/systemd/UNITS.md`) |
-| `nftban-firewall-init.service` | EXPERIMENTAL | Boot delay initialization |
+| `nftban-firewall-init.service` | - | Runs `nftban init` at boot, after `NFTBAN_STARTUP_DELAY` seconds |
+
+The full list of services is in `docs/systemd/UNITS.md`.
 
 ## Configuration
 
@@ -158,17 +158,19 @@ exporter timers to prevent accidental co-existence.
 $ systemctl list-timers 'nftban*'
 
 nftban-maintenance.timer        ← CORE (15min)
-nftban-queue.timer              ← CORE (3min)
+nftban-queue.timer              ← CORE (5min)
 nftban-watchdog.timer           ← CORE (2min)
 nftban-health.timer             ← CORE (daily)
 nftban-core-feeds.timer         ← CORE (daily)
 nftban-core-geoip.timer         ← CORE (weekly)
+nftban-geoban-refresh.timer     ← CORE (weekly)
 nftban-unified-exporter.timer   ← CORE (60s)
 ```
 
 With `BOTSCAN_ENABLED=true` (the default; **independent of BotGuard**), also:
 ```
 nftban-botscan.timer            ← HTTP Exploit Scanner (BotScan), 10min
+nftban-botscan-collector.timer  ← BotScan log collector, 5min
 ```
 Note: `nftban-botscan.timer` is gated by `BOTSCAN_ENABLED`, NOT by BotGuard. BotGuard being disabled does not disable BotScan.
 

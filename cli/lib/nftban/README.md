@@ -19,6 +19,8 @@ During packaging/installation, this tree is copied directly:
 | `cli/lib/nftban/exporters/`| `/usr/lib/nftban/exporters/` |
 | `cli/lib/nftban/helpers/`  | `/usr/lib/nftban/helpers/` |
 | `cli/lib/nftban/setup/`    | `/usr/lib/nftban/setup/`  |
+| `cli/lib/nftban/data/`     | `/usr/lib/nftban/data/`   |
+| `cli/lib/nftban/health/`   | `/usr/lib/nftban/health/` |
 | `cli/lib/nftban/cron/`     | `/usr/lib/nftban/cron/`   |
 | `cli/lib/nftban/tests/`    | `/usr/lib/nftban/tests/`  |
 
@@ -29,9 +31,11 @@ During packaging/installation, this tree is copied directly:
 | `cli/`       | CLI command modules (`cmd_*.sh`)             |
 | `lib/`       | Shared Bash libraries sourced by commands    |
 | `core/`      | Core functionality (health, stats, output)   |
-| `exporters/` | Metrics exporters (unified, prometheus, etc) |
+| `exporters/` | Unified metrics exporter and its parts       |
 | `helpers/`   | Helper scripts and utilities                 |
-| `setup/`     | Installation and configuration scripts       |
+| `setup/`     | Setup of external monitoring tools           |
+| `data/`      | Shipped data (BotScan patterns, registries)  |
+| `health/`    | Registry check script                        |
 | `cron/`      | Scheduled task scripts                       |
 | `tests/`     | Test suites and validation scripts           |
 
@@ -44,7 +48,7 @@ You may notice path repetition like:
 This is **cosmetic, not redundancy**. Each occurrence has a different meaning:
 
 ```
-cli/              <- Repo organization: "Bash CLI component" (vs pkg/ for Go)
+cli/              <- Repo organization: "Bash CLI component" (vs cmd/, internal/ and pkg/ for Go)
   lib/nftban/     <- Install-mirror root: mirrors /usr/lib/nftban/
     cli/          <- Runtime: "CLI command modules"
     lib/          <- Runtime: "shared library functions"
@@ -72,5 +76,3 @@ in a single data-driven entry table in
 For package installs (RPM/DEB) the same destinations are populated by
 the package payload; see `packaging/build_nftban.sh` `%install` and the
 DEB `deb_root` install blocks.
-
-Where `$LIB_DIR=/usr/lib/nftban`.

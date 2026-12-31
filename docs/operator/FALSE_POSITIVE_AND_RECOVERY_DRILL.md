@@ -1,6 +1,6 @@
 # BotScan False-Positive & Recovery Drill
 
-*Operator runbook — as of v1.219.0. (End-to-end automated drill test is deferred to v1.222.0; this is the manual procedure + the standing gate.)*
+*Operator runbook — as of v1.219.0, checked against v1.242.1. This is the manual procedure and the standing gate.*
 
 BotScan (HTTP Exploit Scanner) can ban a legitimate visitor if a pattern is too broad (e.g. the v1.218.10 EXP_REVSLIDER and v1.218.13 EXP_RFI false positives, where a bare product/URL token matched normal requests). This runbook is the standing recovery path. It applies the maturity principle: **operator truth is security** — a ban you cannot explain and recover from is itself a hazard.
 
@@ -10,7 +10,7 @@ BotScan (HTTP Exploit Scanner) can ban a legitimate visitor if a pattern is too 
 nftban search <ip>
 ```
 - Top-level `BANNED` is **kernel-authoritative** (nft-set membership). A `CACHE ONLY — not currently enforced` line is NOT a ban.
-- A BotScan-origin ban lands in `blacklist_manual_*` with `source=botscan` (see `source_index.jsonl`). *(Full per-ban reason + matched URL attribution arrives with v1.219.0 PR-B durable evidence.)*
+- A BotScan-origin ban lands in `blacklist_manual_*` with `source=botscan` (see `source_index.jsonl`). The `REASON` field in `/var/log/nftban/bans.log` says why; as of v1.238 the `SOURCE` there is `botscan`. As of v1.241 `nftban forensic ip <ip>` shows the recorded evidence for one address.
 
 ## 1. Truth: what did BotScan do, and is it still enforcing?
 
@@ -25,7 +25,7 @@ nftban health                 # HTTP Exploit Scanner (BotScan) block
 
 ```
 nftban blacklist list | grep <ip>      # confirm kernel membership
-nftban stats                            # BotScan bans_emitted / signals
+nftban stats                            # includes the number of BotScan ban events
 ```
 
 ## 3. Recover the specific IP (targeted, evidence-based — NOT a bulk flush)

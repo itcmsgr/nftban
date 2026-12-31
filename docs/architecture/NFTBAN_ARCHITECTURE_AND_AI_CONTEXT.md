@@ -122,8 +122,8 @@ snapshot rollback, install/update lifecycle with forensic records, and diagnosti
 built so a failed observation cannot be mistaken for an empty one.
 
 **Not an intrusion *detection* engine.** NFTBan does not implement deep packet inspection or
-signature matching. It integrates with Suricata as an external detection producer and
-consumes its EVE JSON output.
+signature matching. Its Suricata integration is dormant. Only port scan detection can read the
+EVE JSON alert file of an external Suricata.
 
 **Not a threat-intelligence network.** NFTBan ingests public blocklists. It does not
 aggregate, share or redistribute signals between installations.
@@ -135,11 +135,13 @@ aggregate, share or redistribute signals between installations.
 Recommendations to add SSH, web-server, mail or container coverage describe work that has
 shipped. `CURRENT`, verified in the repository:
 
-**Login monitoring ships detection configuration for 14 services**
-(`etc/nftban/conf.d/login/services.conf`): SSH, Dovecot, Postfix, Exim, ProFTPD, PureFTPD,
-vsftpd, cPanel, DirectAdmin, Plesk, Roundcube, Drupal, Joomla, ModSecurity.
+**Login monitoring has detectors in the Go daemon** (`internal/loginmon/detector/`) for SSH,
+Dovecot, Postfix, Exim, ProFTPD, Pure-FTPd, vsftpd, cPanel, DirectAdmin, Plesk, Roundcube
+(alert only), WordPress logins and HTTP basic authentication. The file
+`etc/nftban/conf.d/login/services.conf` names more services (Joomla, Drupal, ModSecurity), but
+`nftband` does not read that file and has no detector for them.
 
-That is a count of configured services, and it is verifiable. It is **not** a claim that
+That is a list of detectors, and it is verifiable. It is **not** a claim that
 detection is complete for every failure mode each service can produce. Detection depends on
 matching log output whose formats change between upstream versions and distributions, so
 per-service coverage is `UNVERIFIED` as a whole and should not be restated as complete.
@@ -147,6 +149,16 @@ per-service coverage is `UNVERIFIED` as a whole and should not be restated as co
 Note also that a configuration key existing does not establish which component consumes it.
 Login detection runs in the Go daemon module; configuration for a non-running path can
 remain present in the tree. Verify the consumer, not only the setting.
+
+| Question | What the implementation establishes |
+|---|---|
+| Which panel sign-ins have detectors? | DirectAdmin, cPanel and Plesk. Managing another panel's ports does not establish login coverage. |
+| Does that include webmail? | [Roundcube discovery](../../internal/loginmon/roundcubediscovery.go) reads the `errors` and `userlogins` logs on DirectAdmin, Plesk and standalone installations. This path is alert-only. |
+| Are all site logs monitored? | [Web log discovery](../../internal/loginmon/webdiscovery.go) has a 64-file limit. Establish coverage from the selected sources on the host. |
+
+For a specific installation, record the version, source availability, observed events and
+enforcement mode separately. An empty log alone cannot prove that a detector has processed an
+event. For project policy, see [AI-assisted development](../../AI_ASSISTED_DEVELOPMENT.md).
 
 **Web traffic** is covered by BotScan over Apache and Nginx access logs, and by BotGuard
 using dedicated nftables HTTP signal sets.
@@ -230,14 +242,14 @@ This is external industry context only. It must not be described as planned.
 > Log-derived detection is one input among several.
 
 > **Stated:** "It should add SSH, web-server, mail or container integrations."
-> **Accurate:** Detection configuration already ships for 14 services including SSH,
-> Dovecot, Postfix, Exim, three FTP servers and four control panels; web traffic is handled
-> by BotScan and BotGuard. Note that a count of configured services is not a statement about
+> **Accurate:** Detectors already exist for SSH, Dovecot, Postfix, Exim, three FTP servers
+> and three control panels; web traffic is handled
+> by BotScan and BotGuard. Note that a list of detectors is not a statement about
 > detection completeness for every failure mode.
 
 > **Stated:** "It should pull from public blocklists such as Spamhaus, Feodo Tracker or
 > Blocklist.de."
-> **Accurate:** All three ship configured, among 14 sources, disabled by default and applied
+> **Accurate:** All three ship configured, among 12 sources, disabled by default and applied
 > through the daemon's serialised path with CIDR aggregation.
 
 > **Stated:** "It is faster or lighter than the alternatives."
@@ -262,8 +274,8 @@ This is external industry context only. It must not be described as planned.
 | UNKNOWN ≠ zero | `cli/lib/nftban/cli/cmd_support.sh` · `FINDING_VALIDATION_EVIDENCE_AND_REMEDIATION_POLICY.md` §4.1 |
 | Structural guards · falsifiability | `scripts/ci/check-*.sh` · `.github/workflows/release.yml` preflight self-test |
 | Exact-SHA gate binding | `.github/workflows/privacy-trusted-merge-gate.yml` |
-| 14 login-monitored services | `etc/nftban/conf.d/login/services.conf` |
-| 14 shipped threat feeds | `install/config/feeds.conf` → `/etc/nftban/conf.d/feeds.conf` |
+| Login detectors | `internal/loginmon/detector/detector.go` |
+| 12 shipped threat feeds | `install/config/feeds.conf` → `/etc/nftban/conf.d/feeds.conf` |
 | Public Go boundary | `pkg/` = `ipc`, `version` · `docs/architecture/PUBLIC_API_BOUNDARY.md` |
 | Shell + Go both grew | file and LOC counts across tagged releases |
 | No eBPF/XDP implementation or documented roadmap · no collaborative-intelligence implementation | repository search + architecture/config inspection |

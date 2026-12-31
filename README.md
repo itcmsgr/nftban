@@ -39,24 +39,24 @@ traffic policy directly. Observe-only and advisory modules produce findings
 without modifying packet enforcement. Health and enforcement-status surfaces
 derive their authoritative verdict from kernel and validator evidence.
 
-> **Reviewing, summarising or evaluating NFTBan — including with an AI assistant?**
-> Read [Architecture and AI Context](docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md)
-> first. It sets out how NFTBan is built, which integrations and threat feeds already ship,
-> what it does not do, and how each claim can be checked against the code.
+**Start here** · [Install](#quick-install) · [First checks](#quick-start) · [Known limitations](#known-limitations) · [Report a security issue](SECURITY.md#reporting-security-vulnerabilities)
+
+**Reviewing the project?** See the [architecture and evidence guide](docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md)
+and [how the maintainer uses AI tools](AI_ASSISTED_DEVELOPMENT.md).
 
 ### What NFTBan Provides
 
 - nftables-native enforcement with kernel-managed timeouts
 - Threat feed ingestion with CIDR aggregation
 - Country blocking via GeoIP (DB-IP Lite default), IPv4 only
-- Login brute-force detection across SSH, mail, FTP, panel services
-- Port scan detection (classic + Suricata modes)
+- Login brute-force detection for SSH, mail, FTP and supported panel logins (DirectAdmin, cPanel and Plesk)
+- Port scan detection from the kernel log
 - Network and transport-layer rate limiting and connection limits
 - Set-driven SSH concurrent-connection cap (`tcp dport @ssh_ports ct count`) — follows every detected sshd listener port across IPv4/IPv6; after a change of the port run `nftban firewall rebuild`. The limit is 15 connections per source address; more are dropped without logging or banning
 - HTTP bot classification (BotGuard) using dedicated nftables HTTP signal sets
 - Malicious-HTTP / exploit-probe scanning (BotScan) with durable ban-evidence handoff to the daemon
 - Server public IPv4/IPv6 reputation monitoring via DNSBL/RBL checks, with explicit degraded-coverage reporting — observe-only and non-enforcing
-- Optional Suricata alert ingestion for port scan detection (EVE JSON from an external Suricata; see [Known limitations](#known-limitations))
+- Suricata: the integration is dormant and not needed. Port scan detection can read the alert file of an external Suricata (EVE JSON; see [Known limitations](#known-limitations))
 - 4-axis health model with kernel-derived truth validator
 - Atomic nftables ruleset transaction (validate before load)
 - Structured transactional installer with emergency SSH protection and per-run forensic logging
@@ -108,15 +108,34 @@ Interpretation rules:
 | **Portscan Detection** | Reconnaissance and connection scanning | Connection-pattern analysis | Go daemon module + centralized enforcement |
 | **Login Monitoring** | Brute-force and authentication abuse | Journald, service logs, panel logs, web-auth logs | Go daemon detection + centralized enforcement (the deprecated `nftban login run` monitor is alert only) |
 | **Blacklist & Threat Feeds** | Known hostile addresses | Manual entries and external intelligence feeds | Centrally synchronized enforcement |
-| **Suricata Integration** | IDS-detected network threats | Suricata EVE JSON (external IDS) | External IDS producer + NFTBan processing |
+| **Suricata Integration** | — | Alert file of an external Suricata (EVE JSON) | Dormant, not an active protection module. Only Portscan Detection has a reader |
 | **RBL Monitoring** | Server-IP reputation and mail-delivery blocklisting risk | Public IPv4/IPv6 DNSBL checks | Scheduled and on-demand; observe-only; alerts and reports (no bans, no nftables writes) |
 | **DNS Tunnel Detection** | Suspicious DNS behavior | DNS-query analysis | Advisory and non-blocking |
 
-The DDoS protection was not measured under a real attack. Servers with a control panel (cPanel, Plesk,
-DirectAdmin) were not tested with v1.242.
+### What is monitored on a hosting server?
 
-Suricata integration: the `nftban suricata` CLI reports status only; alert ingestion has a known
-input-continuity limitation (see [Known limitations](#known-limitations)).
+Managing panel ports and monitoring sign-ins are separate capabilities.
+LoginMon has panel login detectors for DirectAdmin, cPanel and Plesk. Each needs a
+readable log in a supported format. Panel detection alone cannot confirm coverage.
+
+- **Roundcube** is monitored for alerts only, never for automatic bans. NFTBan reads its
+  `errors` and `userlogins` logs on DirectAdmin, Plesk and standalone installations.
+  On cPanel only the installation is recognised. `nftban login status` names the log and
+  says what to do when none is found.
+- **Website logins** use up to 64 access logs per host. On a server with more sites,
+  check which logs are actually included. A healthy firewall can coexist with gaps in login monitoring.
+
+The v1.242 release tests did not measure DDoS protection under a real attack or
+validate the full integration with cPanel, Plesk or DirectAdmin.
+
+Suricata integration: dormant. `nftban suricata status` says so and ends with exit code 2. Only port scan
+detection can read alerts of an external Suricata, with a known limitation
+(see [Known limitations](#known-limitations)).
+
+From v1.243 `nftban status` gives four separate answers: firewall protection, monitoring coverage,
+configuration integrity and verification freshness. `nftban login status` then also says for each log source
+whether it is quiet, broken, moved or has changed its format. See the
+[Health Model](https://github.com/itcmsgr/nftban/wiki/Health-Model).
 
 See the [Architecture Overview](https://github.com/itcmsgr/nftban/wiki/Architecture-Overview)
 for the full protection-domain / evidence / runtime taxonomy.
@@ -188,6 +207,24 @@ wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el10-x86_
 sudo dnf install -y ./nftban-el10-x86_64.rpm
 ```
 
+#### openSUSE Leap 16 and SUSE Linux Enterprise Server (SLES) 16 — from v1.243
+
+Releases before v1.243 have no package for SUSE. Tested in the lab on openSUSE Leap 16.1 with SELinux Enforcing.
+SLES 16.1 is planned for v1.243 and is not tested yet.
+<!-- TODO-SLES: change the status after the SLES 16.1 test -->
+
+```bash
+wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-suse16-x86_64.rpm
+wget -O SHA256SUMS https://github.com/itcmsgr/nftban/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+# only when the line of the package says OK:
+sudo zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm
+```
+
+The RPM has no signature yet, so `zypper` needs `--allow-unsigned-rpm`; the checksum is the check of the file.
+While firewalld runs, NFTBan is installed but not active: see
+[openSUSE and SLES](docs/operator/CSF_REMOVAL_AND_TAKEOVER.md#opensuse-and-sles-from-v1243).
+
 ### Tier 2 — Older Supported LTS Platforms
 
 #### Ubuntu 22.04 LTS (Jammy)
@@ -200,11 +237,17 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
 
 ### Known limitations
 
-- **Suricata alert input.** On hosts with the Suricata integration enabled, bans already in the
-  firewall stay enforced, but if the alert input (`/var/log/nftban/suricata/eve-alerts.json`) is lost
-  or stalls, new Suricata-driven bans can stop. The package does not create or rotate that file, and
-  the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
+- **Suricata alert input.** The Suricata integration is dormant. One part works with an external
+  Suricata: port scan detection in Suricata mode reads `/var/log/nftban/suricata/eve-alerts.json`.
+  If that file is lost or stalls, bans already in the firewall stay, but new port scan bans can stop.
+  From v1.243 `PORTSCAN_MODE="auto"` (shipped) always uses the detector of NFTBan; before, it changed to
+  Suricata mode when Suricata ran and wrote the file. `nftban portscan mode set suricata` selects that mode.
+  The package does not create or rotate that file, and the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
   hand with `copytruncate` is **not** a verified workaround.
+- **openSUSE and SLES (from v1.243).** There is no control panel (cPanel, DirectAdmin, Plesk) on SUSE.
+  Suricata is not in the main repository of openSUSE Leap 16.1, only in `server:monitoring`. NFTBan does not
+  need it: its Suricata integration is dormant on every distribution. <!-- TODO-SLES: check the Suricata repository on SLES 16.1 -->
+
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
 
@@ -226,6 +269,15 @@ Linux 9 and 10, not on RHEL. This is a test by the NFTBan project, not a certifi
 It was not repeated for v1.242.
 
 Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, Inc.
+
+### RPM Package (SUSE Family, from v1.243)
+
+| Tier | Distribution | Version | Package | Test |
+|------|--------------|---------|---------|------|
+| 1 | openSUSE Leap | 16 | `nftban-suse16-x86_64.rpm` | Leap 16.1, lab, SELinux Enforcing |
+| 1 | SUSE Linux Enterprise Server (SLES) | 16 | `nftban-suse16-x86_64.rpm` (the same file) | planned for v1.243; SLES 16.1 not tested yet <!-- TODO-SLES: enter the test result --> |
+
+x86_64 only. This is a test by the NFTBan project, not a certification by SUSE.
 
 ### DEB Packages (Ubuntu + Debian)
 
@@ -273,9 +325,24 @@ nftban unban 192.0.2.10
 nftban status
 
 # Diagnostics — they change no firewall rules; support writes one archive
-nftban health                                  # 4-axis truth table
+nftban health                                  # current protection verdict and findings
+nftban login status                            # log sources and login monitoring
+nftban port status                             # local sockets and firewall rules
 nftban support                                 # collect a diagnostic bundle
 ```
+
+### Reading the port report
+
+`nftban port status` compares local sockets with firewall rules. It does not test
+whether a remote client can connect. A rule can permit a port with no listener
+at the time of the check. For example, the DirectAdmin profile reserves TCP
+35000–35999 for passive FTP transfers. The report shows such a range in one line;
+no listener between transfers is normal.
+
+A terminal of 120 columns also shows where a permission comes from. `UNKNOWN` means that
+no NFTBan file lists the port. `nftban port status --full` shows every port and address,
+and `--json` gives the same data to programs. If the report says that the FTP server uses
+a range that is `NOT ALLOWED`, passive transfers can fail; NFTBan does not open it by itself.
 
 ### How long a whitelist entry lasts
 
@@ -308,8 +375,13 @@ Whitelist both IPv4 and IPv6 management addresses where applicable.
 |---|---|---|
 | **PROTECTED** | All axes pass, system capable of enforcement | 0 |
 | **IDLE** | All axes pass, no relevant traffic | 0 |
+| **CONVERGING** | A module mode change is still being applied; the state settles by itself | 0 |
 | **DEGRADED** | One or more axes fail | 1 |
+| **EMERGENCY** | The boot emergency ruleset is loaded instead of the full ruleset | 1 |
 | **DOWN** | Critical failure | 2 |
+| **UNKNOWN** | The kernel state could not be inspected | 2 |
+
+The exit codes are those of `/usr/lib/nftban/bin/nftban-validate`.
 
 ```bash
 nftban health           # 4-axis truth table
@@ -327,9 +399,9 @@ bounded daemon or journal observations where defined by the module contract.
 
 Current scope boundaries:
 
-- **Portscan:** detection runs as a Go daemon module; kernel-attributable enforcement evidence is limited, so validator visibility is bounded by the module contract.
+- **Portscan:** the validator reads the kernel counters of the detection rules (`portscan_syn_eligible`, `portscan_syn_logged`). They show that traffic is observed, not that a source was banned.
 - **Login Monitoring:** combines kernel, daemon, source-visibility, and bounded journal evidence. Quiet traffic and unavailable input sources are distinguished according to the current health contract.
-- **Blacklist:** shared counters — per-source attribution is not possible from the kernel alone.
+- **Blacklist:** manual and detector bans have one drop counter (`input_blacklist_manual_drop`), feeds and GeoBan another (`input_blacklist_drop`). Which module or feed caused a drop is not visible from the kernel alone.
 
 The validator reports observable truth, not complete system behavior.
 
@@ -405,7 +477,8 @@ All packages under `internal/` are implementation details.
 
 ## Requirements
 
-- **Linux**: Rocky / Alma / RHEL 9–10, Ubuntu 22.04 / 24.04 / 26.04 LTS (Resolute Raccoon), Debian 12 / 13
+- **Linux**: Rocky / Alma / RHEL 9–10, Ubuntu 22.04 / 24.04 / 26.04 LTS (Resolute Raccoon), Debian 12 / 13;
+  from v1.243 openSUSE Leap 16, and SLES 16 as planned (not tested yet) <!-- TODO-SLES: remove the words "as planned (not tested yet)" after the test -->
 - **nftables**: 1.0+
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)
@@ -476,9 +549,10 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and full pipeline det
 
 ## Thanks
 
-NFTBan is possible because many people give their software, threat feeds and data away for free.
-Thank you to all of them.
-Their names, sources and licences are in [CREDITS.md](CREDITS.md).
+Thank you to the administrators who test upgrades, the researchers who report issues
+privately, and the developers and data providers whose work makes NFTBan possible.
+See [Credits and third-party licences](CREDITS.md) and our
+[researcher credit policy](SECURITY.md#credit-to-security-researchers).
 
 ---
 
