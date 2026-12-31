@@ -2,7 +2,7 @@
 # DEBT, not permission: repair the line, then remove its row. A new finding and a stale row fail.
 # Regenerate: scripts/ci/check-locale-dependence.sh --emit-baseline
 # COUNT, RULE, FILE, CONTENT (the source line), separated by tabs.
-# TOTAL=59
+# TOTAL=57
 1	ENTRY_NO_LOCALE	cli/lib/nftban/core/nftban_rebuild_recovery.sh	started by systemd, a package manager or an administrator, sets no fixed locale
 1	ENTRY_NO_LOCALE	cli/lib/nftban/helpers/firewall_validate_run.sh	started by systemd, a package manager or an administrator, sets no fixed locale
 1	ENTRY_NO_LOCALE	cli/sbin/nftban-apply	started by systemd, a package manager or an administrator, sets no fixed locale
@@ -28,7 +28,6 @@
 1	GO_NO_LOCALE	cmd/validate-test/main.go	starts other programs, main() does not set LC_ALL
 1	LOCALE_RANGE	cli/sbin/nftban-service-alert	logger -t nftban-alert -p "user.${level,,}" "$*" 2>/dev/null || true
 1	LOCALE_RANGE	install/helpers/nftban-boot-early.sh	vstatus="$(grep -oE '"status"[[:space:]]*:[[:space:]]*"[a-z]+"' <<<"$vstatus")"
-1	LOCALE_RANGE	install_prerequisites.sh	if [[ "${auto_fix,,}" == "y" || "${auto_fix,,}" == "yes" ]]; then
 1	LOCALE_RANGE	install_prerequisites.sh	if [[ "${enable_metrics,,}" == "y" || "${enable_metrics,,}" == "yes" ]]; then
 1	LOCALE_RANGE	install_prerequisites.sh	zone_count=$(firewall-cmd --get-active-zones 2>/dev/null | grep -c "^[a-z]" || echo "0")
 1	LOCALE_RANGE	packaging/deb/postinst	for _nmsp_k in $(grep -oE '^[[:space:]]*HTTP_BOT[A-Z0-9_]*=' "$_nmsp_c" 2>/dev/null | tr -d ' \t=' | sort -u); do
@@ -56,7 +55,6 @@
 1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/rbl_shared_address_authority_v220_0_test.sh	runs in another language without checking that the host has it
 1	TEST_LOCALE_NOT_PROVEN	cli/lib/nftban/tests/update_latest_cache_v1242_test.sh	runs in another language without checking that the host has it
 1	TRANSLATED_TEXT	cli/sbin/nftban-service-alert	memory_info=$(free -h 2>&1 | grep -E "^Mem:" || echo "Memory info unavailable")
-1	TRANSLATED_TEXT	install_prerequisites.sh	if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
 1	TRANSLATED_TEXT	install_prerequisites.sh	if ufw status 2>/dev/null | grep -q "Status: active"; then
 1	TRANSLATED_TEXT	packaging/deb/postinst	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac
 1	TRANSLATED_TEXT	packaging/deb/postrm	case "$_nfu_out" in *"No such file or directory"*) continue ;; esac

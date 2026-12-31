@@ -73,7 +73,7 @@ cli/lib/nftban/lib/nftban_immutable_owned.sh	1
 cli/lib/nftban/lib/nftban_ip_evidence.sh	3
 cli/lib/nftban/lib/nftban_panel_common.sh	1
 cli/lib/nftban/lib/nftban_pro.sh	1
-cli/lib/nftban/lib/service_control.sh	7
+cli/lib/nftban/lib/service_control.sh	8
 cli/lib/nftban/lib/ssh_admin_port_guard.sh	1
 cli/lib/nftban/lib/ssh_port_detect.sh	2
 cli/lib/nftban/lib/whitelist_members.sh	1
@@ -87,6 +87,7 @@ internal/installer/reconcile/reconcile.go	1
 internal/installer/structure/fingerprint.go	1
 internal/installer/switchop/classify.go	2
 internal/installer/switchop/dormant.go	1
+internal/installer/switchop/enable.go	1
 internal/installer/switchop/sshguard.go	1
 internal/installer/uninstall/apply.go	3
 internal/installer/validate/assertions.go	1
