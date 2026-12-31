@@ -655,10 +655,6 @@ func (d *MailDetector) postfix(msg []byte) Result {
 		return rejected(RejectAmbiguousPeer)
 	}
 	tok := rest[:sp]
-	// v1.243: with smtpd_client_port_logging = yes the client is name[addr]:port.
-	if t := bytes.TrimRight(bytes.TrimSuffix(tok, []byte(":")), "0123456789"); bytes.HasSuffix(t, []byte("]:")) {
-		tok = t
-	}
 	if !bytes.HasSuffix(tok, []byte("]:")) {
 		return rejected(RejectAmbiguousPeer)
 	}
