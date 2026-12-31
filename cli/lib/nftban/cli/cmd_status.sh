@@ -2429,7 +2429,7 @@ _status_section_protection() {
         metrics_db_status="Prometheus (running)"
     elif [[ "$vm_running" == "true" ]]; then
         metrics_db_status="VictoriaMetrics (running)"
-    elif systemctl list-unit-files 2>/dev/null | grep -qE "^(${prometheus_service}|${victoriametrics_service}).service"; then
+    elif systemctl list-unit-files "${prometheus_service}.service" "${victoriametrics_service}.service" --no-legend 2>/dev/null | grep -E >/dev/null "^(${prometheus_service}|${victoriametrics_service}).service"; then
         metrics_db_status="INSTALLED (stopped)"
     fi
     printf "  %-20s %s\n" "Metrics DB.........." "$metrics_db_status"
@@ -2439,7 +2439,7 @@ _status_section_protection() {
     if _unit_is_active nftban-unified-exporter.timer || \
        _unit_is_active nftban-unified-exporter.service; then
         metrics_exp_status="ACTIVE"
-    elif systemctl list-unit-files 2>/dev/null | grep -q "nftban-unified-exporter"; then
+    elif systemctl list-unit-files 'nftban-unified-exporter*' --no-legend 2>/dev/null | grep >/dev/null "nftban-unified-exporter"; then
         metrics_exp_status="INACTIVE"
     fi
     printf "  %-20s %s\n" "Metrics Exporter...." "$metrics_exp_status"
@@ -2886,8 +2886,26 @@ _status_section_timers() {
         source "${NFTBAN_LIB_DIR}/cli/cmd_timers.sh" >/dev/null 2>&1 || true
     fi
 
+    # One question to systemd for all timers: which are installed, and when each runs next.
+    local -A _t_installed=() _t_next=()
+    local _t_line _t_id="" _t_when=""
+    while IFS= read -r _t_line; do
+        _t_line="${_t_line%%[[:space:]]*}"
+        [[ -n "$_t_line" ]] && _t_installed["$_t_line"]=1
+    done < <(systemctl list-unit-files "${!timer_desc[@]}" --no-legend 2>/dev/null || true)
+    if [[ ${#_t_installed[@]} -gt 0 ]]; then
+        # One block per timer, an empty line between them; the order of the lines is systemd's.
+        while IFS= read -r _t_line; do
+            case "$_t_line" in
+                Id=*) _t_id="${_t_line#Id=}" ;;
+                NextElapseUSecRealtime=*) _t_when="${_t_line#*=}" ;;
+                "") [[ -n "$_t_id" ]] && _t_next["$_t_id"]="$_t_when"; _t_id=""; _t_when="" ;;
+            esac
+        done < <(systemctl show "${!_t_installed[@]}" --property=Id --property=NextElapseUSecRealtime 2>/dev/null || true; echo "")
+    fi
+
     for timer in "${!timer_desc[@]}"; do
-        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "$timer"; then
+        if [[ -n "${_t_installed[$timer]:-}" ]]; then
             timer_count=$((timer_count + 1))
             local status_text="INACTIVE"
             local next_run=""
@@ -2904,13 +2922,12 @@ _status_section_timers() {
                 [[ $_is_core -eq 1 ]] && core_active=$((core_active + 1))
 
                 # Get time left until next trigger
-                # systemctl show gives seconds until next elapse (reliable, locale-independent)
-                local next_usec
-                next_usec=$(systemctl show "$timer" --property=NextElapseUSecRealtime --value 2>/dev/null || true)
+                # systemctl show gives the time of the next elapse (reliable, locale-independent)
+                local next_usec="${_t_next[$timer]:-}"
                 if [[ -n "$next_usec" ]] && [[ "$next_usec" != "n/a" ]] && [[ "$next_usec" != "0" ]]; then
                     local next_epoch now_epoch
                     next_epoch=$(date -d "$next_usec" +%s 2>/dev/null || true)
-                    now_epoch=$(date +%s)
+                    printf -v now_epoch '%(%s)T' -1
                     if [[ -n "$next_epoch" ]] && [[ "$next_epoch" -gt "$now_epoch" ]]; then
                         local secs_left=$((next_epoch - now_epoch))
                         if [[ $secs_left -ge 86400 ]]; then
