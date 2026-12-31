@@ -63,9 +63,12 @@ when one starts, systemd stops the other. For this reason:
 - NFTBan does not enable `nftables.service` on SUSE. `systemctl is-enabled nftables`
   says `disabled`; this is correct.
 - `nftban-boot-content.service` starts `nftables.service` at boot while NFTBan is
-  on. It does not do so when firewalld is enabled.
-- `nftban nftables start` and `nftban nftables enable` are refused while firewalld
-  runs.
+  on. When firewalld is enabled, it leaves that unit alone and loads the NFTBan
+  rules itself; `nftban status` then says `DEGRADED` and names the conflict.
+- `nftban nftables start` is refused while firewalld runs. `nftban nftables enable`
+  is always refused on SUSE; it is not needed.
+- The start of `nftables.service` clears all loaded rules. NFTBan does not start it
+  while rules are loaded, for example those of Docker; it then starts at the next boot.
 
 Do not run `systemctl start nftables` or `systemctl enable nftables` yourself while
 you use firewalld.
