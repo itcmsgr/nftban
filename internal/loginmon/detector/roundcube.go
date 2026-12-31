@@ -182,6 +182,7 @@ func (d *RoundcubeDetector) detect(line []byte) Result {
 	// failure is reported but never enforces. AlertOnly keeps it out of the scorer entirely.
 	return matched(Verdict{
 		IP:         addr,
+		Format:     FormatRoundcubeLogins,
 		Reason:     ReasonRoundcubeAuthFail,
 		ScoreDelta: scoreRoundcubeAuthFail,
 		User:       string(user),

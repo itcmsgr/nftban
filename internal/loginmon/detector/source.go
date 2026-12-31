@@ -112,7 +112,7 @@ const (
 	// carries no program tag or the tag of another program.
 	RejectUntagged
 	// RejectUnsupportedForm: the line begins like a failed login, but its form is not known
-	// (v1.243, Roundcube errors log).
+	// (v1.243, Roundcube errors log), or it has no rule in Formats.
 	RejectUnsupportedForm
 )
 
@@ -144,7 +144,8 @@ func fromBool(v Verdict, ok bool) Result {
 // DetectFrom runs only the detectors that accept src, in registration order. The first
 // verdict, ambiguous-peer or unsupported-form rejection wins. An untagged rejection is returned only when no
 // detector claimed the line, so a genuine line of one service is never counted as
-// "untagged" by another.
+// "untagged" by another. v1.243: a failure verdict whose format has no rule in Formats for src
+// is refused here as an unsupported form, before anything can score it.
 func (r *Registry) DetectFrom(src Source, line []byte) Result {
 	var untagged bool
 	for _, d := range r.detectors {
@@ -153,6 +154,9 @@ func (r *Registry) DetectFrom(src Source, line []byte) Result {
 			continue
 		}
 		res := sd.detectSource(src, line)
+		if res.Matched && !res.Verdict.Success && !listed(res.Verdict.Format, src) {
+			return rejected(RejectUnsupportedForm)
+		}
 		if res.Matched || res.Reject == RejectAmbiguousPeer || res.Reject == RejectUnsupportedForm {
 			return res
 		}

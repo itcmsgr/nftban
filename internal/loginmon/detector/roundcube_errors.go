@@ -80,8 +80,10 @@ func (d *RoundcubeDetector) detectErrors(line []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
+	format := FormatRoundcubeErrors
 	switch bytes.Count(body, rcErrAgainst) {
 	case 0: // Roundcube up to 1.3
+		format = FormatRoundcubeErrors13
 	case 1:
 		a := bytes.Index(user, rcErrAgainst)
 		if a < 0 {
@@ -109,6 +111,7 @@ func (d *RoundcubeDetector) detectErrors(line []byte) Result {
 	}
 	return matched(Verdict{
 		IP:         addr,
+		Format:     format,
 		Reason:     ReasonRoundcubeAuthFail,
 		ScoreDelta: scoreRoundcubeAuthFail,
 		User:       string(user),

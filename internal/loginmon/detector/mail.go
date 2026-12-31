@@ -348,7 +348,7 @@ func (d *MailDetector) exim(b []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonEximAuthFail, ScoreDelta: scoreDovecotFailure, Service: "exim"})
+	return matched(Verdict{IP: addr, Format: FormatEximAuthFailed, Reason: ReasonEximAuthFail, ScoreDelta: scoreDovecotFailure, Service: "exim"})
 }
 
 func (d *MailDetector) detectSource(src Source, line []byte) Result {
@@ -528,7 +528,7 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 		// the module confirms this summary's provenance (DovecotCountOnce, v1.240 mail3).
 		delta = 0
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
+	return matched(Verdict{IP: addr, Format: FormatDovecotAuthFailed, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
 		Attempts: attempts})
 }
 
@@ -636,7 +636,7 @@ func (d *MailDetector) dovecotPam(msg []byte) Result {
 	if d.DovecotScoringMode() != DovecotScoreSummary {
 		delta = scoreDovecotFailure
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})
+	return matched(Verdict{IP: addr, Format: FormatDovecotPAM, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})
 }
 
 // postfix handles "warning: <host>[<ip>]: SASL <mech> authentication failed: ...[,
@@ -670,7 +670,7 @@ func (d *MailDetector) postfix(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
+	return matched(Verdict{IP: addr, Format: FormatPostfixSASL, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
 }
 
 // extractBracketIP extracts an IP address from [x.x.x.x] format (the LAST one).

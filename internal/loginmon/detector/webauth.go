@@ -239,7 +239,7 @@ func (d *WebAuthDetector) Detect(line []byte) (Verdict, bool) {
 			if status == 302 {
 				return Verdict{IP: addr, Reason: ReasonWordPressWPLogin, Service: "wordpress", Success: true}, true
 			}
-			return Verdict{IP: addr, Reason: ReasonWordPressWPLogin, ScoreDelta: scoreWPLoginFail, Service: "wordpress"}, true
+			return Verdict{IP: addr, Format: FormatWordPress, Reason: ReasonWordPressWPLogin, ScoreDelta: scoreWPLoginFail, Service: "wordpress"}, true
 		}
 	}
 
@@ -258,7 +258,7 @@ func (d *WebAuthDetector) Detect(line []byte) (Verdict, bool) {
 			return Verdict{}, false
 		}
 		if addr, ok := extractAccessLogIP(line); ok {
-			return Verdict{IP: addr, Reason: ReasonGenericAuthFail, ScoreDelta: scoreHTTP401, Service: "http-auth"}, true
+			return Verdict{IP: addr, Format: FormatHTTPBasic, Reason: ReasonGenericAuthFail, ScoreDelta: scoreHTTP401, Service: "http-auth"}, true
 		}
 	}
 
