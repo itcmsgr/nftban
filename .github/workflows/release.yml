@@ -1029,7 +1029,7 @@ jobs:
              # Rocky / Alma / RHEL
              sudo dnf install -y nftban-<distro>-x86_64.rpm
 
-             # openSUSE Leap / SLES (the checksum above is the check; the RPM has no signature)
+             # openSUSE Leap (the checksum above is the check; the RPM has no signature)
              sudo zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm
 
              # Ubuntu / Debian (apt-get update required on fresh servers)
@@ -1226,7 +1226,7 @@ jobs:
           |--------------|---------|------|
           | Rocky / Alma / RHEL 9 | `nftban-el9-x86_64.rpm` | Tier 0 |
           | Rocky / Alma / RHEL 10 | `nftban-el10-x86_64.rpm` | Tier 1 |
-          | openSUSE Leap 16 / SLES 16 | `nftban-suse16-x86_64.rpm` | Tier 1 |
+          | openSUSE Leap 16 | `nftban-suse16-x86_64.rpm` | Tier 1 |
 
           ### DEB (amd64)
           | Distribution | Package | Tier |

@@ -40,10 +40,6 @@ current version is the [`VERSION`](VERSION) file; see [GitHub Releases](https://
 
 **Recommendation:** Always run the latest stable release for security and correctness fixes.
 
-**v1.243 is in development and is not released.** Test packages of v1.243 are not for production
-servers. When v1.243 is released, [`VERSION`](VERSION) names it and the table above applies: v1.243 is then the
-current release and the last v1.242 release is the preceding one.
-
 ### Supported Platforms by Tier
 
 Security fixes are prioritized for Tier 0 platforms first.
@@ -54,8 +50,8 @@ Security fixes are prioritized for Tier 0 platforms first.
 | **Tier 1** | Ubuntu 26.04 LTS, Debian 13, EL10 (Rocky / AlmaLinux / RHEL 10) | Newer supported — released and packaged |
 | **Tier 2** | Ubuntu 22.04 LTS | Older supported / best-effort (released package) |
 
-From v1.243, Tier 1 also has openSUSE Leap 16. SLES 16 is planned for v1.243 and is not tested yet.
-<!-- TODO-SLES: change the status after the SLES 16.1 test -->
+From v1.243, Tier 1 also has openSUSE Leap 16. SLES 16.1 is not tested, so no support is claimed for it.
+
 
 EL8 (Rocky / AlmaLinux / RHEL 8) and Debian 11 are **historical** — not current release-package targets.
 
@@ -356,7 +352,7 @@ filesystem/socket DAC, not an absolute block.
 |---------------|------------|
 | Debian/Ubuntu | `/usr/share/polkit-1/rules.d` |
 | RHEL/Rocky | `/etc/polkit-1/rules.d` |
-| openSUSE/SLES (from v1.243) | `/etc/polkit-1/rules.d` <!-- TODO-SLES: confirm the path on SLES 16.1 --> |
+| openSUSE/SLES (from v1.243) | `/etc/polkit-1/rules.d` |
 
 Rules are:
 - Scoped to specific units/actions (not blanket service control)

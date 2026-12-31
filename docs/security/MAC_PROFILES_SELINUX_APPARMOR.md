@@ -35,7 +35,7 @@ different MAC systems, so NFTBan ships both:
 | Family | MAC system | NFTBan profile |
 |---|---|---|
 | EL / RHEL family (AlmaLinux, Rocky, CentOS Stream, RHEL) | SELinux | policy module `nftban` |
-| openSUSE Leap 16 / SLES 16 (from v1.243) | SELinux | policy module `nftban` <!-- TODO-SLES: confirm on SLES 16.1 --> |
+| openSUSE Leap 16 / SLES 16 (from v1.243) | SELinux | policy module `nftban` |
 | Debian / Ubuntu | AppArmor | profile `usr.lib.nftban.bin.nftband` |
 
 ## 3. What the profiles do (since v1.147)
@@ -175,7 +175,7 @@ fails as a "disconnected path". Confirm the profile line reads
 | AlmaLinux 9, Rocky 9, CentOS Stream 9 (SELinux Enforcing) | validated |
 | EL10 family (SELinux Enforcing) | supported by the policy; RHEL 9.9 and 10.3 were tested with v1.241.1, not again for v1.242 (see the [README](../../README.md#rpm-packages-el-family)) |
 | openSUSE Leap 16.1 (SELinux Enforcing), from v1.243 | tested in the lab |
-| SLES 16.1 (SELinux Enforcing), planned for v1.243 | not tested yet <!-- TODO-SLES: enter the test result --> |
+| SLES 16.1 (SELinux Enforcing) | not tested |
 | EL8 (SELinux Enforcing) | out of scope / deferred — its older refpolicy lacks types the module requires |
 
 ## 10. Why `attach_disconnected` (background)

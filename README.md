@@ -210,8 +210,8 @@ sudo dnf install -y ./nftban-el10-x86_64.rpm
 #### openSUSE Leap 16 and SUSE Linux Enterprise Server (SLES) 16 — from v1.243
 
 Releases before v1.243 have no package for SUSE. Tested in the lab on openSUSE Leap 16.1 with SELinux Enforcing.
-SLES 16.1 is planned for v1.243 and is not tested yet.
-<!-- TODO-SLES: change the status after the SLES 16.1 test -->
+SLES 16.1 is not tested, so no support is claimed for it.
+
 
 ```bash
 wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-suse16-x86_64.rpm
@@ -246,7 +246,7 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
   hand with `copytruncate` is **not** a verified workaround.
 - **openSUSE and SLES (from v1.243).** There is no control panel (cPanel, DirectAdmin, Plesk) on SUSE.
   Suricata is not in the main repository of openSUSE Leap 16.1, only in `server:monitoring`. NFTBan does not
-  need it: its Suricata integration is dormant on every distribution. <!-- TODO-SLES: check the Suricata repository on SLES 16.1 -->
+  need it: its Suricata integration is dormant on every distribution.
 
 Release-specific known issues are listed in [CHANGELOG.md](CHANGELOG.md) under each release.
 Standing limitations: [Known Limitations](https://github.com/itcmsgr/nftban/wiki/Known-Limitations-and-Validation-Scope).
@@ -275,7 +275,7 @@ Red Hat and Red Hat Enterprise Linux are trademarks of Red Hat, Inc.
 | Tier | Distribution | Version | Package | Test |
 |------|--------------|---------|---------|------|
 | 1 | openSUSE Leap | 16 | `nftban-suse16-x86_64.rpm` | Leap 16.1, lab, SELinux Enforcing |
-| 1 | SUSE Linux Enterprise Server (SLES) | 16 | `nftban-suse16-x86_64.rpm` (the same file) | planned for v1.243; SLES 16.1 not tested yet <!-- TODO-SLES: enter the test result --> |
+| 1 | SUSE Linux Enterprise Server (SLES) | 16 | `nftban-suse16-x86_64.rpm` (the same file) | not tested, no support claimed |
 
 x86_64 only. This is a test by the NFTBan project, not a certification by SUSE.
 
@@ -478,7 +478,7 @@ All packages under `internal/` are implementation details.
 ## Requirements
 
 - **Linux**: Rocky / Alma / RHEL 9–10, Ubuntu 22.04 / 24.04 / 26.04 LTS (Resolute Raccoon), Debian 12 / 13;
-  from v1.243 openSUSE Leap 16, and SLES 16 as planned (not tested yet) <!-- TODO-SLES: remove the words "as planned (not tested yet)" after the test -->
+  from v1.243 openSUSE Leap 16, not SLES 16 (not tested)
 - **nftables**: 1.0+
 - **Bash** and **systemd**: the versions shipped by the platforms listed above (the packages
   declare `bash >= 4.0`; a single cross-platform minimum for systemd is not verified)

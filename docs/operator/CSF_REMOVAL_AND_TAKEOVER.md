@@ -51,7 +51,7 @@ that and keeps the files. `da build remove_csf` deletes `/etc/csf` too, with
 
 ## openSUSE and SLES (from v1.243)
 
-firewalld is enabled by default on SLES 16.1. <!-- TODO-SLES: confirm the default on the SLES 16.1 test system -->
+firewalld is enabled by default on SLES 16.1.
 While firewalld runs, a new installation of NFTBan is completed, but NFTBan is
 **not active**. NFTBan never changes firewalld. `nftban health conflicts` prints
 the steps. Follow this page: switch firewalld off yourself, then run
@@ -73,8 +73,7 @@ when one starts, systemd stops the other. For this reason:
 Do not run `systemctl start nftables` or `systemctl enable nftables` yourself while
 you use firewalld.
 
-Tested in the lab on openSUSE Leap 16.1. SLES 16.1 is planned for v1.243 and is not
-tested yet. <!-- TODO-SLES: change this paragraph after the SLES 16.1 test -->
+Tested in the lab on openSUSE Leap 16.1. SLES 16.1 is not tested, so no support is claimed for it.
 
 ## Then
 
