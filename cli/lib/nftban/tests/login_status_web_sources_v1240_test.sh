@@ -135,6 +135,32 @@ has "not found on this server" "$out" && ! has "Monitoring:" "$out" && ok "W9d n
 out=$(status '{"mode":"classic"}')
 has "Roundcube webmail" "$out" && no "W9e block without data" "" || ok "W9e older nftband: no block"
 
+# W10 v1.243: quiet, broken, moved and changed format are four different texts; only a fault has a
+# sign. One status call with one row per case (each call runs the whole command).
+rows=""
+row() { printf -v r '{"source":"vsftpd_file","service":"vsftpd","path":"/%s.log","last_line":1798620000,"since":1798620000,"state":"%s","reason":"%s"%s}' "$1" "$2" "$3" "${4:-}"; rows+="${rows:+,}$r"; }
+row quiet QUIET ""; row broken BROKEN no_lines_delivered; row moved MOVED old_file_still_written ',"other":"/moved.log.1"'
+row form FORMAT_CHANGED unknown_form ',"unknown":4'
+for r in file_gone no_growth address_not_found settings_name_other no_line_yet not_checked_yet new_word; do row "u_$r" UNVERIFIED "$r" ',"other":"/n","unknown":12'; done
+row u_state NEW_STATE x
+row followed MOVED settings_name_other ',"other":"journal","other_read":true'; row lost MOVED settings_name_other ',"other":"/n"'
+w='"source":"web_access","service":"http-auth","last_line":1798620000'
+rows+=",{$w,\"path\":\"/a.log\",\"state\":\"QUIET\"},{$w,\"path\":\"/b.log\",\"state\":\"QUIET\"},{$w,\"path\":\"/c|\\n\\tx.log\",\"state\":\"BROKEN\",\"reason\":\"unreadable\"}"
+rows+=',{"source":"journal","service":"","state":"ACTIVE","last_line":1798620000}'
+all=$(status "{\"mode\":\"classic\",\"source_life\":[$rows]}" | sed -n '/Is each log source alive/,/^[^ ]/p' | grep -E '^    ')
+of() { grep -F "$1.log: " <<<"$all"; }
+o=$(of /quiet); has "/quiet.log: quiet. NFTBan reads it; nothing was written since 2026-" "$o" && has "This is not a fault." "$o" && ! has "⚠️" "$o" && ok "W10a quiet" || no "W10a" "$all"
+o=$(of /broken); has "⚠️  /broken.log: BROKEN. The log grows, but no line reaches NFTBan since 2026-" "$o" && ok "W10b broken" || no "W10b" "$o"
+o=$(of /moved); has "⚠️  /moved.log: MOVED." "$o" && has "still writes to the old file /moved.log.1." "$o" && ok "W10c moved" || no "W10c" "$o"
+o=$(of /form); has "⚠️  /form.log: CHANGED FORMAT. 4 login lines have a form that NFTBan does not know" "$o" && ok "W10d changed format" || no "W10d" "$o"
+o=$(grep -F "/u_" <<<"$all"); [[ $(grep -c ': not verified' <<<"$o") -eq 8 && $(wc -l <<<"$o") -eq 8 ]] && ! has "⚠️" "$o" \
+  && [[ $(sed 's/^[^:]*: //' <<<"$o" | sort -u | wc -l) -eq 7 ]] && ok "W10e what is not decided says so and why, without a warning sign" || no "W10e" "$o"
+o=$(of /followed); has "now name the system journal. NFTBan reads it there." "$o" && ! has "⚠️" "$o" && ok "W10f moved and followed: no warning" || no "W10f" "$o"
+o=$(of /lost); has "⚠️" "$o" && has "NFTBan does not read it there" "$o" && ok "W10g moved and not followed: warning" || no "W10g" "$o"
+has "2 web access logs (e.g. /a.log): quiet." "$all" && has "/c   x.log: BROKEN. NFTBan cannot open it" "$all" && has "system journal: read, last line 2026-" "$all" && [[ $(wc -l <<<"$all") -eq 17 ]] \
+  && ok "W10h web logs with one answer are one line; a hostile file name stays in its line" || no "W10h" "$all"
+out=$(status '{"mode":"classic"}'); has "Is each log source alive" "$out" && no "W10i block without data" "" || ok "W10i older nftband: no block"
+
 # W5 the ban rule states the 401 points
 has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
   && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"

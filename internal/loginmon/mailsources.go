@@ -334,6 +334,10 @@ func (m *Module) startWatcherOnce(ctx context.Context, service string, src detec
 		return
 	}
 	m.watchedPaths[path] = true
+	if m.readers == nil {
+		m.readers = make(map[string]*fileReader)
+	}
+	m.readers[path] = newFileReader(service, src)
 	m.mu.Unlock()
 	go m.runFileWatcher(ctx, service, src, path)
 }

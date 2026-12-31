@@ -205,6 +205,7 @@ nftban_login_cmd_status() {
         # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
         _nftban_login_input_sources_lines
         _nftban_login_activity_lines "$_lm_extra"
+        _nftban_login_life_lines "$_lm_extra"
         _nftban_login_coverage_lines "$_lm_extra"
         _nftban_login_roundcube_block "$_lm_extra"
         # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
@@ -460,9 +461,24 @@ _nftban_login_coverage_lines() {
             *)             word="not verified" ;;
         esac
         [[ "$alert" == "yes" && ( "$res" == "MONITORED" || "$res" == "PARTIAL" ) ]] && word+=", alert only"
-        echo "  $name: $word${why:+ ($why)}"
-    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
+        echo "  $name: $word${why:+ ($(_nftban_login_reason_words "$why"))}"
+    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // "")] | map(tostring | gsub("[[:cntrl:]|]"; " ")) | join("|")' <<<"$extra" 2>/dev/null)
     return 0
+}
+
+# v1.243: the reason codes of sourcelife.go in plain words; every other reason stays as it is.
+_nftban_login_reason_words() {
+    case "$1" in
+        watcher_down)           printf 'the reader has ended' ;;
+        no_lines_delivered)     printf 'the log grows, but no line reaches NFTBan' ;;
+        old_file_still_written) printf 'the program still writes to the old file' ;;
+        settings_name_other)    printf 'the program writes to another place' ;;
+        unreadable)             printf 'NFTBan cannot open the log' ;;
+        unknown_form)           printf 'the log has a form that NFTBan does not know' ;;
+        no_log_found)           printf 'no log was found' ;;
+        no_detector)            printf 'this NFTBan has no detector for it' ;;
+        *)                      printf '%s' "$1" ;;
+    esac
 }
 
 # v1.243 (owner GO 2026-12-30): Roundcube in one block (status extra.roundcube, computed by nftband;
@@ -547,6 +563,51 @@ _nftban_login_activity_lines() {
         [[ "$rej" =~ ^[0-9]+$ && "$rej" -gt 0 ]] && when+=", $rej login lines without a usable address"
         echo "    $s: $n lines, $e login events, $when"
     done < <(jq -r '.source_activity | to_entries | sort_by(.key)[] | [.key, .value.lines, .value.events, .value.rejected, (.value.last_event // 0)] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null)
+    return 0
+}
+
+# v1.243: is each log source alive (status extra.source_life, decided by nftband; nothing is decided
+# here)? Quiet, broken, moved and changed format have their own text; what the facts do not decide is
+# "not verified". Only a fault has a warning sign. Web logs with the same answer are one line.
+_nftban_login_life_lines() {
+    local extra="${1:-}" n="" name="" st="" why="" last="" since="" other="" oread="" k="" sign="" text=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    jq -e '.source_life' <<<"$extra" >/dev/null 2>&1 || return 0
+    echo "  Is each log source alive?"
+    while IFS='|' read -r n name st why last since other oread k; do
+        [[ -n "$name" ]] || continue
+        [[ "$name" == journal ]] && name="system journal"
+        [[ "$n" =~ ^[0-9]+$ && "$n" -gt 1 ]] && name="$n web access logs (e.g. $name)"
+        [[ "$other" == journal ]] && other="the system journal"
+        last=$(_nftban_login_when "$last"); since=$(_nftban_login_when "$since"); sign=""
+        case "$st:$why" in
+            ACTIVE:*)                       text="read, last line $last." ;;
+            QUIET:service_stopped)          text="quiet. The service is stopped, so nothing is written. This is not a fault." ;;
+            QUIET:rotated)                  text="quiet. The log was rotated and nothing was written since. This is not a fault." ;;
+            QUIET:*)                        text="quiet. NFTBan reads it; nothing was written since $last. This is not a fault." ;;
+            BROKEN:reader_ended)            sign=1; text="BROKEN. The reader of NFTBan has ended and is started again. Until then login failures are not counted. See: journalctl -u nftband -n 50" ;;
+            BROKEN:no_lines_delivered)      sign=1; text="BROKEN. The log grows, but no line reaches NFTBan since $since. Login failures are not counted. See: journalctl -u nftband -n 50" ;;
+            BROKEN:*)                       sign=1; text="BROKEN. NFTBan cannot open it: check its permissions and SELinux or AppArmor. Login failures are not counted." ;;
+            MOVED:old_file_still_written)   sign=1; text="MOVED. The log was replaced, but the program still writes to the old file $other. Reload or restart the program. Until then login failures are not counted." ;;
+            MOVED:*)
+                text="MOVED. The settings of the program now name $other."
+                if [[ "$oread" == true ]]; then text+=" NFTBan reads it there."
+                else sign=1; text+=" NFTBan does not read it there: login failures are not counted."; fi ;;
+            FORMAT_CHANGED:*)               sign=1; text="CHANGED FORMAT. $k login lines have a form that NFTBan does not know, and none was understood since. They are not counted. Please report the program and its version to NFTBan." ;;
+            UNVERIFIED:file_gone)           text="not verified. The file does not exist any more. Either the program creates it with its next line, or it writes to another place." ;;
+            UNVERIFIED:no_growth)           text="not verified. Nothing was written since $last. Either nothing happened, or the program writes to another place." ;;
+            UNVERIFIED:address_not_found)   text="not verified. $k login lines had no usable address, and none was understood since. Either the format changed, or a client sent such user names." ;;
+            UNVERIFIED:settings_name_other) text="not verified. The settings of the program name $other, but nothing newer was written there. Perhaps the program was not reloaded." ;;
+            UNVERIFIED:no_line_yet)         text="not verified. No line has arrived since nftband started." ;;
+            UNVERIFIED:not_checked_yet)     text="not verified yet. NFTBan has just started to read it; the next check is within 5 minutes." ;;
+            *)                              text="not verified." ;;
+        esac
+        echo "    ${sign:+⚠️  }$name: $text"
+    done < <(jq -r 'def clean: tostring | gsub("[[:cntrl:]|]"; " ");
+        [.source_life[]? | . + {name: (.path // .source)}]
+        | group_by(if .service == "http-auth" and .state != "MOVED" then [.source, .state, (.reason // "")] else [.source, .name] end)[]
+        | [length, .[0].name, .[0].state, (.[0].reason // ""), ([.[].last_line // 0] | max), ([.[].since // 0] | max), (.[0].other // ""), (.[0].other_read // false), (.[0].unknown // 0)]
+        | map(clean) | join("|")' <<<"$extra" 2>/dev/null)
     return 0
 }
 

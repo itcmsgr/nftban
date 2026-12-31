@@ -12,7 +12,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="A fake systemd answer and a fake stat give installed, running, stopped and missing services, a service installed later, no answer of systemd and a path that cannot be looked at. Web logs over the limit give PARTIAL with the numbers; a dead watcher, a dead journal and a failed self-test never give MONITORED; an installed service without a detector is NOT_SUPPORTED and counts against COMPLETE."
+// meta:description="A fake systemd answer and a fake stat give installed, running, stopped and missing services, a service installed later, no answer of systemd and a path that cannot be looked at. Web logs over the limit give PARTIAL with the numbers; a dead watcher, a dead journal and a failed self-test never give MONITORED; a log that grows without a line is not watched. an installed service without a detector is NOT_SUPPORTED and counts against COMPLETE."
 //
 // meta:inventory.files="coverage_v1243_test.go"
 // meta:inventory.binaries=""
@@ -261,5 +261,24 @@ func TestCoverage_PostfixFromTheJournal(t *testing.T) {
 	}
 	if c := covOf(t, m, "exim"); c.Result != CoverageNotMonitored { // no Exim format is known for the journal
 		t.Errorf("exim: %+v", c)
+	}
+}
+
+// A reader that runs is no proof: a log that grows without a line, or that moved, is not watched.
+func TestCoverage_LogWithoutLinesIsNotWatched(t *testing.T) {
+	m := covModule(t, map[string]unitState{"nginx": {covYes, covYes}, "vsftpd": {covYes, covYes}}, true)
+	m.scanUnits()
+	m.webSources = &WebSources{Read: []string{"/a", "/b"}, Limit: 64}
+	m.ftpLogs = map[string][]string{"vsftpd": {"/v"}}
+	m.life = map[string]fileLife{"/a": {state: LifeBroken, reason: lifeNoLines}, "/v": {state: LifeMoved, reason: lifeOldFile}}
+	if c := covOf(t, m, "http-auth"); c.Result != CoveragePartial || c.Reason != "1 of 2 logs read" {
+		t.Errorf("web: %+v", c)
+	}
+	if c := covOf(t, m, "vsftpd"); c.Result != CoverageNotMonitored || c.Reason != lifeOldFile {
+		t.Errorf("vsftpd: %+v", c)
+	}
+	m.life["/v"] = fileLife{state: LifeUnverified, reason: lifeFileGone} // not decided: no fault
+	if c := covOf(t, m, "vsftpd"); c.Result != CoverageMonitored {
+		t.Errorf("vsftpd not decided: %+v", c)
 	}
 }

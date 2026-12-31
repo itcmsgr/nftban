@@ -48,6 +48,7 @@ func (m *Module) scanFileSources(ctx context.Context) {
 	m.scanWebSources(ctx)
 	m.scanRoundcubeSources(ctx)
 	m.scanFTPSources(ctx)
+	m.scanLife(time.Now())
 }
 
 // recordScan stores what a scan found and writes the journal line only when it changed.
@@ -172,6 +173,8 @@ func (m *Module) endMissingWebWatchers(readable []string) {
 		delete(m.webWatchers, p)
 		m.mu.Lock()
 		delete(m.watchedPaths, p)
+		delete(m.readers, p)
+		delete(m.life, p)
 		m.mu.Unlock()
 		m.recordFileWatcherState("webauth", p, "")
 	}

@@ -360,15 +360,16 @@ func (m *Module) sourceCoverageLocked(id string, c *ServiceCoverage) {
 			set(CoverageNotMonitored, covNo, covNo, "no_log_found")
 			return
 		}
-		down := 0
+		down, why := 0, ""
 		for _, p := range paths {
-			if m.downWatchers[service][p] != "" {
+			if r := m.lostLocked(service, p); r != "" {
 				down++
+				why = r
 			}
 		}
 		switch {
 		case down == len(paths):
-			set(CoverageNotMonitored, covYes, covNo, "watcher_down")
+			set(CoverageNotMonitored, covYes, covNo, why)
 		case down > 0:
 			set(CoveragePartial, covYes, covYes, fmt.Sprintf("%d of %d logs read", len(paths)-down, len(paths)))
 		default:
@@ -409,7 +410,13 @@ func (m *Module) sourceCoverageLocked(id string, c *ServiceCoverage) {
 		}
 		switch st.State {
 		case RoundcubeActive, RoundcubeSourceEmpty:
-			set(CoverageMonitored, covYes, covYes, "")
+			var logs []string
+			for _, s := range st.Sources {
+				if s.Readable {
+					logs = append(logs, s.Path)
+				}
+			}
+			files(id, logs) // v1.243: a log that grows and gives no line is not watched
 		case RoundcubeUnsupportedFormat:
 			set(CoverageNotMonitored, covYes, covYes, st.State)
 		case RoundcubeSourceMissing:
@@ -430,8 +437,13 @@ func (m *Module) webCoverageLocked(set func(result, available, readable, reason 
 		set(CoverageUnverified, covUnverified, covUnverified, "not_scanned")
 		return
 	}
-	missed := ws.OverLimit + len(ws.NotRead) + len(m.downWatchers["webauth"])
-	read := len(ws.Read) - len(m.downWatchers["webauth"])
+	read := 0
+	for _, p := range ws.Read {
+		if m.lostLocked("webauth", p) == "" {
+			read++
+		}
+	}
+	missed := ws.OverLimit + len(ws.NotRead) + len(ws.Read) - read
 	switch {
 	case read <= 0 && missed == 0:
 		set(CoverageNotMonitored, covNo, covNo, "no_log_found")

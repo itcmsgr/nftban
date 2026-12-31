@@ -12,7 +12,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="Per input source: lines read, login events, rejected lines, and the time of the last line and the last event since the start of nftband. Two atomic writes per line, memory only, no file. Also the time of the last event per service."
+// meta:description="Per input source: lines read, login events, rejected lines, and the time of the last line and the last event since the start of nftband. Two atomic writes per line, memory only, no file. Login lines that were not understood since the last one that was. Also the time of the last event per service."
 //
 // meta:inventory.files="sourceactivity.go"
 // meta:inventory.binaries=""
@@ -44,6 +44,26 @@ type SourceActivity struct {
 
 type sourceCounters struct {
 	lines, events, rejected, lastLine, lastEvent atomic.Int64
+	// Since the last login that was understood: lines of an unknown form, and lines without a
+	// usable address.
+	unknownForm, noAddress atomic.Int64
+}
+
+// ownWriteGap: a line that follows another one within this many seconds can be a part of the same
+// write.
+const ownWriteGap = 2
+
+// formState fills l when login lines arrive and none is understood; false: nothing says so.
+func (c *sourceCounters) formState(l *SourceLife) bool {
+	if n := c.unknownForm.Load(); n >= lifeUnknownMin {
+		l.State, l.Reason, l.Unknown = LifeFormatChanged, lifeUnknownForm, n
+		return true
+	}
+	if n := c.noAddress.Load(); n >= lifeNoAddressMin {
+		l.State, l.Reason, l.Unknown = LifeUnverified, lifeNoAddress, n
+		return true
+	}
+	return false
 }
 
 // sourceActivityTable is ready to use as its zero value.
@@ -60,11 +80,13 @@ func (t *sourceActivityTable) record(src detector.Source, res detector.Result, n
 	}
 	c := &t.bySource[src]
 	c.lines.Add(1)
-	c.lastLine.Store(now.Unix())
+	before := c.lastLine.Swap(now.Unix())
 	switch {
 	case res.Matched:
 		c.events.Add(1)
 		c.lastEvent.Store(now.Unix())
+		c.unknownForm.Store(0)
+		c.noAddress.Store(0)
 		t.mu.Lock()
 		if t.service == nil {
 			t.service = make(map[string]int64)
@@ -73,7 +95,23 @@ func (t *sourceActivityTable) record(src detector.Source, res detector.Result, n
 		t.mu.Unlock()
 	case res.Reject != detector.RejectNone:
 		c.rejected.Add(1)
+		switch res.Reject {
+		case detector.RejectUnsupportedForm:
+			// A client that puts a line break into its user name can write whole false lines. They
+			// come in one write after the line of the program itself, so only a line with nothing
+			// before it counts as a changed format.
+			if now.Unix()-before >= ownWriteGap {
+				c.unknownForm.Add(1)
+			}
+		case detector.RejectAmbiguousPeer:
+			c.noAddress.Add(1)
+		}
 	}
+}
+
+// skipped notes a line that was too long to be parsed: what follows it can belong to it.
+func (t *sourceActivityTable) skipped(src detector.Source, now time.Time) {
+	t.bySource[src].lastLine.Store(now.Unix())
 }
 
 // snapshot returns the sources that gave at least one line; nil when none did.

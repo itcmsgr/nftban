@@ -173,6 +173,10 @@ type Module struct {
 	activity sourceActivityTable
 	// v1.242: file watchers that do not run, per input source and path. Guarded by mu.
 	downWatchers map[string]map[string]string
+	// v1.243: the reader of each watched file and what the scans saw of it (sourcelife.go).
+	// Guarded by mu.
+	readers map[string]*fileReader
+	life    map[string]fileLife
 	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
 	// (set and read only by the goroutine running the scan).
 	quietResolve bool
@@ -679,6 +683,8 @@ type LoginMonStatusExtra struct {
 	ServiceLastEvent map[string]int64 `json:"service_last_event,omitempty"`
 	// v1.243: is each login service of this server watched? (coverage.go)
 	Coverage *CoverageReport `json:"coverage,omitempty"`
+	// v1.243: is each log source quiet, broken, moved or changed? (sourcelife.go)
+	SourceLife []SourceLife `json:"source_life,omitempty"`
 	// v1.243: is Roundcube here, is it watched, what is to do. nil before the first scan.
 	Roundcube *RoundcubeStatus `json:"roundcube,omitempty"`
 }
@@ -770,6 +776,9 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if len(e.ServiceLastEvent) > 0 {
 		out["service_last_event"] = e.ServiceLastEvent
 	}
+	if len(e.SourceLife) > 0 {
+		out["source_life"] = e.SourceLife
+	}
 	if e.Coverage != nil {
 		out["coverage"] = e.Coverage
 	}
@@ -853,6 +862,7 @@ func (m *Module) Status() module.Status {
 	extra.SourceActivity = m.activity.snapshot()
 	extra.ServiceLastEvent = m.activity.services()
 	extra.Coverage = m.coverageReportLocked()
+	extra.SourceLife = m.sourceLifeLocked(time.Now())
 	extra.Roundcube = m.roundcubeStatusLocked()
 	status.Extra = extra.ToExtraInfo()
 
@@ -1383,7 +1393,7 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("Journal watcher %s", verb)))
 
-	err = readLogLines(ctx, stdout, m.processJournalEntry)
+	err = readLogLines(ctx, stdout, m.processJournalEntry, func() { m.activity.skipped(detector.SourceJournal, time.Now()) })
 	endWatcherChild(cmd)
 	if ctx.Err() != nil {
 		return nil
@@ -1399,8 +1409,8 @@ const maxLogLine = 64 * 1024
 
 // readLogLines gives every line of r to each, until the stream ends or ctx is cancelled. A line
 // longer than maxLogLine is skipped and counted (error_type="line_too_long"); reading goes on with
-// the next line (v1.242: before, such a line ended the reader).
-func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
+// the next line (v1.242: before, such a line ended the reader). tooLong is told about each one.
+func readLogLines(ctx context.Context, r io.Reader, each func([]byte), tooLong func()) error {
 	br := bufio.NewReaderSize(r, maxLogLine)
 	for {
 		line, more, err := br.ReadLine()
@@ -1418,6 +1428,7 @@ func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
 			_, more, err = br.ReadLine()
 		}
 		metrics.RecordError(ModuleName, errLineTooLong)
+		tooLong()
 	}
 }
 
@@ -1906,6 +1917,9 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 	}
 	m.registerWatcherCmd(cmd)
 	defer m.unregisterWatcherCmd(cmd)
+	reader := m.readerOf(service, src, logPath)
+	reader.started.Store(time.Now().Unix())
+	defer reader.started.Store(0)
 
 	verb := "started"
 	if attempt > 0 {
@@ -1914,7 +1928,8 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("File watcher %s: %s (%s)", verb, service, logPath)))
 
-	err = readLogLines(ctx, stdout, func(line []byte) { m.processLine(src, line) })
+	err = readLogLines(ctx, countedStream{stdout, &reader.bytes}, func(line []byte) { m.processLine(src, line) },
+		func() { m.activity.skipped(src, time.Now()) })
 	endWatcherChild(cmd) // waits for stderr too: msgs is complete
 	if ctx.Err() != nil {
 		return nil
