@@ -29,7 +29,7 @@ import (
 )
 
 func TestScorer_BasicCounting(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip := netip.MustParseAddr("192.168.1.100")
 
@@ -76,7 +76,7 @@ func TestScorer_BasicCounting(t *testing.T) {
 }
 
 func TestScorer_TempBanThreshold(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip := netip.MustParseAddr("10.0.0.1")
 
@@ -113,7 +113,7 @@ func TestScorer_TempBanThreshold(t *testing.T) {
 }
 
 func TestScorer_EscalationThreshold(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip := netip.MustParseAddr("10.0.0.2")
 
@@ -138,7 +138,7 @@ func TestScorer_EscalationThreshold(t *testing.T) {
 }
 
 func TestScorer_PermanentBanThreshold(t *testing.T) {
-	config := DefaultScorerConfig()
+	config := fixedLimits()
 	config.RecentBanWindow = 0 // Disable deduplication for rapid test bans
 	s := NewScorer(config)
 
@@ -167,7 +167,7 @@ func TestScorer_PermanentBanThreshold(t *testing.T) {
 }
 
 func TestScorer_MultipleIPs(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip1 := netip.MustParseAddr("192.168.1.1")
 	ip2 := netip.MustParseAddr("192.168.1.2")
@@ -214,7 +214,7 @@ func TestScorer_MultipleIPs(t *testing.T) {
 }
 
 func TestScorer_DecayScores(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip := netip.MustParseAddr("10.0.0.10")
 
@@ -246,7 +246,7 @@ func TestScorer_DecayScores(t *testing.T) {
 }
 
 func TestScorer_ReasonCounting(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ip := netip.MustParseAddr("10.0.0.20")
 
@@ -267,7 +267,7 @@ func TestScorer_ReasonCounting(t *testing.T) {
 }
 
 func TestScorer_IPv4IPv6Counting(t *testing.T) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	ipv4_1 := netip.MustParseAddr("192.168.1.1")
 	ipv4_2 := netip.MustParseAddr("10.0.0.1")
@@ -313,7 +313,7 @@ func TestScorer_IPv4IPv6Counting(t *testing.T) {
 }
 
 func TestScorer_BanCountingIPv4IPv6(t *testing.T) {
-	config := DefaultScorerConfig()
+	config := fixedLimits()
 	config.ThresholdTempBan = 20 // Lower threshold
 	s := NewScorer(config)
 
@@ -355,7 +355,7 @@ func TestScorer_BanCountingIPv4IPv6(t *testing.T) {
 }
 
 func TestScorer_BanEscalationLadder(t *testing.T) {
-	config := DefaultScorerConfig()
+	config := fixedLimits()
 	config.ThresholdTempBan = 10   // Lower threshold for testing
 	config.ThresholdEscalate = 20
 	config.ThresholdPermanent = 50
@@ -401,7 +401,7 @@ func TestScorer_BanEscalationLadder(t *testing.T) {
 // subnetTestConfig returns a ScorerConfig with low thresholds + short window
 // suitable for unit tests. Time-window tests use durations measured in ms.
 func subnetTestConfig() ScorerConfig {
-	c := DefaultScorerConfig()
+	c := fixedLimits()
 	c.RecentBanWindow = 0 // disable per-IP dedup so tests run rapidly
 	c.SubnetAggEnabled = true
 	c.SubnetAggMode = "enforce"
@@ -735,7 +735,7 @@ func TestSubnetAgg_PerIPPathStillWorks(t *testing.T) {
 }
 
 func BenchmarkScorer_RecordVerdict(b *testing.B) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	verdicts := []Verdict{
 		{IP: netip.MustParseAddr("192.168.1.1"), Reason: ReasonSSHFailedPassword, ScoreDelta: 10, Service: "ssh"},
@@ -751,7 +751,7 @@ func BenchmarkScorer_RecordVerdict(b *testing.B) {
 }
 
 func BenchmarkScorer_GetStats(b *testing.B) {
-	s := NewScorerDefault()
+	s := NewScorer(fixedLimits())
 
 	// Pre-populate with data
 	for i := 0; i < 1000; i++ {

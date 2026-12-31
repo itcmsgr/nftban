@@ -265,14 +265,15 @@ _nftban_login_ban_rule_lines() {
         echo "  unknown — the LoginMon configuration files cannot be read by this user"
         return 0
     fi
-    thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
+    thr="${thr:-70}"; dur="${dur:-15m}"; dec="${dec:-5}"
     echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
     echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
-    # v1.240 (owner 2026-12-09): mail logins get 5 attempts before the first ban (9 points
-    # each; internal/loginmon/detector/mail.go scoreDovecotFailure). SSH is unchanged.
+    # Points: internal/loginmon/detector (mail.go, webauth.go, panel.go). v1.243 (owner 2026-12-31):
+    # threshold 70, so mail logins get 8 attempts and WordPress 6 before the first ban.
     echo "  mail login failure 9, HTTP 401 naming the user tried 8 (a 401 with no user, the"
     echo "  browser's first request, adds 0); the score drops by ${dec} points every 5 minutes."
     # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
+    echo "  A wrong WordPress password adds 12, a wrong panel password 14."
     echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
     echo "  then it expires). Mail login bans never make a ban permanent."
     # v1.242 (QA3-077): measured, SSH counts log lines, not attempts. The points are not changed.
@@ -282,6 +283,7 @@ _nftban_login_ban_rule_lines() {
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
         [[ "$thr" -gt 50 ]] || echo "  So the first SSH ban can come at the first or second connection, also after one single attempt."
         echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
+        echo "  Example: $(( (thr + 11) / 12 )) wrong WordPress passwords from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
     return 0
@@ -1869,20 +1871,20 @@ BAN THRESHOLDS:
     attempt count. Each detected failure adds a fixed number of points to
     the source IP; the score decays over time. Settings are read from
     /etc/nftban/conf.d/login/scorer.conf (override in scorer.conf.local):
-      THRESHOLD_TEMP_BAN=45       # score for a temporary ban
-      THRESHOLD_ESCALATE=65       # score for escalated bans (by ban count:
+      THRESHOLD_TEMP_BAN=70       # score for a temporary ban
+      THRESHOLD_ESCALATE=100      # score for escalated bans (by ban count:
                                   #   2nd ban 4h, 3rd 12h, later 24h)
-      THRESHOLD_PERMANENT=100     # score for a permanent ban
+      THRESHOLD_PERMANENT=150     # score for a permanent ban
       TEMP_BAN_DURATION=15m       # length of the temporary ban
       SCORE_DECAY_INTERVAL=5m     # parsed but NOT applied: decay runs every 5m
       SCORE_DECAY_AMOUNT=5        # points removed per decay step
       IP_RETENTION_DURATION=24h   # how long an idle IP is remembered
-    Example: a failed wp-login.php POST adds 20 points, so 3 failures
-    before decay (60 points) reach THRESHOLD_TEMP_BAN.
+    Example: a failed wp-login.php POST adds 12 points, so 6 failures
+    before decay (72 points) reach THRESHOLD_TEMP_BAN.
     SSH: each log line counts, so one attempt counts more than once. One wrong
     password in a connection gives 30 points, three in one connection 50, and
     one with an unknown user 50 when the client closes the connection itself.
-    The first SSH ban can come at the first or second connection. Whitelist
+    The first SSH ban can come at the second connection. Whitelist
     your own address first: nftban whitelist add --static <address>
     Only login attempts count: lost-password, reset and register requests
     to wp-login.php do not. A confirmed successful login (WordPress, SSH,

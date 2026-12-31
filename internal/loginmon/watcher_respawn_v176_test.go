@@ -31,8 +31,16 @@ import (
 
 // newTestModule builds a Module with a live bus and fast (test) backoff so the
 // supervise loop respawns quickly.
+// fixedLimits: the tests count at 45/65/100, whatever the shipped limits are (detector/limits_v1243_test.go).
+func fixedLimits(m *Module) *Module {
+	m.config.ThresholdTempBan, m.config.ThresholdEscalate, m.config.ThresholdPermanent = 45, 65, 100
+	m.scorer = detector.NewScorer(m.buildScorerConfig())
+	return m
+}
+
 func newTestModule() *Module {
 	m := New()
+	fixedLimits(m)
 	m.bus = eventbus.New()
 	m.watcherBackoffMin = 2 * time.Millisecond
 	m.watcherBackoffMax = 8 * time.Millisecond

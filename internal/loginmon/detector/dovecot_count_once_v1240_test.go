@@ -139,7 +139,7 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 	}
 	for _, c := range journal {
 		t.Run("summary/"+c.name, func(t *testing.T) {
-			score, ban := run(t, NewRegistry(), NewScorerDefault(), c.lines)
+			score, ban := run(t, NewRegistry(), NewScorer(fixedLimits()), c.lines)
 			if score != c.want || (ban != nil) != c.ban {
 				t.Fatalf("score=%d ban=%v, want score=%d ban=%v", score, ban != nil, c.want, c.ban)
 			}
@@ -153,7 +153,7 @@ func TestDovecotOneFailureCountsOnce_OwnerTable(t *testing.T) {
 		t.Run("pam_only/"+c.name, func(t *testing.T) {
 			reg := NewRegistry()
 			reg.SetDovecotPamOnly(true)
-			score, ban := run(t, reg, NewScorerDefault(), c.lines)
+			score, ban := run(t, reg, NewScorer(fixedLimits()), c.lines)
 			if score != c.want || (ban != nil) != c.ban {
 				t.Fatalf("score=%d ban=%v, want score=%d ban=%v", score, ban != nil, c.want, c.ban)
 			}
@@ -191,7 +191,7 @@ func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			reg := NewRegistry()
 			reg.SetDovecotScoring(DovecotScorePamNotSummary)
-			score, ban := run(t, reg, NewScorerDefault(), c.lines)
+			score, ban := run(t, reg, NewScorer(fixedLimits()), c.lines)
 			if score != c.want || (ban != nil) != c.ban {
 				t.Fatalf("score=%d ban=%v, want score=%d ban=%v", score, ban != nil, c.want, c.ban)
 			}
@@ -201,7 +201,7 @@ func TestDovecotSettingsUnknown_PamScoresSummaryZero(t *testing.T) {
 
 // A 0-point verdict is a detection only: it never runs the ban decision.
 func TestScorer_ZeroPointVerdictNeverBans(t *testing.T) {
-	cfg := DefaultScorerConfig()
+	cfg := fixedLimits()
 	cfg.RecentBanWindow = 0
 	s := NewScorer(cfg)
 	ip := netip.MustParseAddr("203.0.113.10")

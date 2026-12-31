@@ -39,9 +39,8 @@ import (
 )
 
 // Score deltas (REST_401_SCORING_DECISION = CONSERVATIVE_DEFAULT, operator 2026-06-13).
-// wp-login failed-credential is a high-confidence auth attack → higher score. Ban threshold
-// (scorer TempBan=45) is unchanged: wp-login 20×3=60 → ~3 hits; http-401 8×6=48 → ~6 wrong
-// passwords.
+// v1.243 (owner decision 2026-12-31): the ban threshold is 70 (was 45): wp-login 12×6=72 → 6 wrong
+// passwords (was 3 and banned customers who mistyped); http-401 8×9=72 → 9 (was 6).
 //
 // v1.240 (BUG-LOGINMON-HTTP401-CHALLENGE-SCORED, owner spec 2026-12-08): a 401 scores
 // scoreHTTP401 ONLY when the access log names the user that was tried (the user field of the
@@ -53,7 +52,7 @@ import (
 // client. A line whose user field cannot be read (unknown format, a user containing a space
 // or a quote) also scores 0.
 const (
-	scoreWPLoginFail = 20 // POST /wp-login.php failed-credential
+	scoreWPLoginFail = 12 // POST /wp-login.php failed-credential
 	scoreHTTP401     = 8  // HTTP 401 with the tried user logged (wrong password)
 )
 
