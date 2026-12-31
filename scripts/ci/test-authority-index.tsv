@@ -456,6 +456,7 @@ metrics_remote_submission_wired_v1229_10_test	cli/lib/nftban/tests/metrics_remot
 metrics_status_verdict_paths_v1241_test	cli/lib/nftban/tests/metrics_status_verdict_paths_v1241_test.sh	cli	test	metrics	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 misc2_lane_truth_v1240_test	cli/lib/nftban/tests/misc2_lane_truth_v1240_test.sh	core	test	health	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 mode_plan_exclusivity_v1229_7_test	cli/lib/nftban/tests/mode_plan_exclusivity_v1229_7_test.sh	firewall	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	90		
+module_coverage_v1243_test	cli/lib/nftban/tests/module_coverage_v1243_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 module_depends_top_sort_v1241_test	cli/lib/nftban/tests/module_depends_top_sort_v1241_test.sh	cli	test	module-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_effective_config_v1228_7_test	cli/lib/nftban/tests/module_effective_config_v1228_7_test.sh	firewall	test	effective-config-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_enablement_vocabulary_test	cli/lib/nftban/tests/module_enablement_vocabulary_test.sh	core	test	module-enablement-vocabulary	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
@@ -734,6 +735,7 @@ suricata_profile_conf_read_as_data_v1239_test	cli/lib/nftban/tests/suricata_prof
 suricata_sbin_modes_agree_v1239_1_test	cli/lib/nftban/tests/suricata_sbin_modes_agree_v1239_1_test.sh	loginmon	test	suricata-binary-resolution	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 suricata_subcommand_authority_v1228_2_test	cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	cli	test	cli-command-correlation	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 suricata_usr2_guard_gateb_test	cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	suricata	test	suricata-logrotate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+suse_support_v1243_test	cli/lib/nftban/tests/suse_support_v1243_test.sh		test			unassigned									
 sweep_detector_integrity_v1231_test	cli/lib/nftban/tests/sweep_detector_integrity_v1231_test.sh	cross-cutting	test	shell-hygiene	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sync_help_partial_exit_code_v1240_test	cli/lib/nftban/tests/sync_help_partial_exit_code_v1240_test.sh	firewall	test	sync	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 sync_no_euid_gate_v1241_test	cli/lib/nftban/tests/sync_no_euid_gate_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		
