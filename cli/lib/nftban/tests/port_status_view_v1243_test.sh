@@ -120,9 +120,9 @@ f(){ grep -m1 -E "^$1 " <<<"$o" | grep -oE '(LISTENING|FILTERED|LOCAL ONLY) +[A-
 eq "V16 two origins" "$(f 22)" "SYSTEM+1"
 eq "V17 the panel" "$(f 21)" DIRECTADMIN
 eq "V18 no rule, no origin" "$(f 3306)" "-"
-printf '#!/bin/sh\n[ "$1 $2" = "ports inbound-floor" ] && echo ADMIN=3306\n' > "$SB/bin/core"; chmod 0755 "$SB/bin/core"
-o="$(run one 'NFTBAN_PORT_WIDTH=120' "NFTBAN_CORE_BIN=$SB/bin/core")"
-eq "V18b the web port floor is answered by nftban-core" "$(f 3306)" "ADMIN"
+printf '#!/bin/sh\n[ "$1 $2" = "ports inbound-floor" ] && echo ADMIN=21\n' > "$SB/bin/core"; chmod 0755 "$SB/bin/core"
+o="$(run one "NFTBAN_PORT_WIDTH=120; NFTBAN_CORE_BIN='$SB/bin/core'")"
+eq "V18b the web port floor is answered by nftban-core" "$(f 21)" "DIRECTADMIN+1"
 o="$(run one 'NFTBAN_PORT_WIDTH=120')"
 o="$(run one 'NFTBAN_PORT_FULL=1')"
 [[ "$(grep -E '^7000 ' <<<"$o")" == *UNKNOWN* && "$(grep -E '^8099 ' <<<"$o")" == *ADMIN* ]] && ok "V19 ADMIN from the file; a port in no file is UNKNOWN" || no "V19" "$(grep -E '^(7000|8099) ' <<<"$o" || true)"
