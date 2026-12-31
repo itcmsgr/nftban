@@ -443,7 +443,7 @@ func (m *Module) fileLifeLocked(path string, r *fileReader, now time.Time) Sourc
 	case m.downWatchers[r.input][path] != "":
 		l.State, l.Reason = LifeBroken, lifeReaderEnded
 	case found(LifeBroken):
-	case m.units[l.Service].running == covNo:
+	case m.units[l.Service].running == covNo && m.units[l.Service].installed == covYes: // Roundcube is no service
 		l.State, l.Reason = LifeQuiet, lifeServiceStopped
 	case found(LifeMoved):
 		if l.Other = o.other; o.reason == lifeOldFile {

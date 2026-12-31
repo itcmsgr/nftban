@@ -257,6 +257,15 @@ func TestLife_Quiet(t *testing.T) {
 	l.want("the reader has just started", LifeUnverified, lifeNotChecked)
 	l.m.units = map[string]unitState{"vsftpd": {covYes, covNo}}
 	l.want("stopped", LifeQuiet, lifeServiceStopped)
+	l.age(10 * time.Minute)
+	l.scan()
+	l.r.started.Store(l.now.Add(-time.Hour).Unix())
+	l.r.src = detector.SourceRoundcubeErrors // found by its log only: there is no service that could be stopped
+	l.m.units["roundcube"] = unitState{covNo, covNo}
+	if got := lifeOf(t, l.m, l.p, l.now); got.Reason == lifeServiceStopped || got.State == LifeBroken {
+		t.Errorf("Roundcube without a service: %+v", got)
+	}
+	l.r.src = detector.SourceVsftpdFile
 	l.m.units["vsftpd"] = unitState{covNo, covNo}
 	if got := lifeOf(t, l.m, l.p, l.now); got.State != "" {
 		t.Errorf("a removed service is listed: %+v", got)
