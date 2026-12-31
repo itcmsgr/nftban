@@ -973,7 +973,7 @@ _collect_posture_info() {
         local risky_nopasswd=0
         for sfile in "$sudoers_dir"/*; do
             [[ -f "$sfile" ]] || continue
-            [[ "$(basename "$sfile")" == "nftban" ]] && continue  # Skip NFTBan's own
+            [[ "${sfile##*/}" == "nftban" ]] && continue  # Skip NFTBan's own
             if grep -qE "NOPASSWD:\s*ALL" "$sfile" 2>/dev/null; then
                 # v1.19.20 FIX
                 ((risky_nopasswd++)) || true
@@ -990,26 +990,29 @@ _collect_posture_info() {
     # Deduplicate across unit dirs — same basename may exist in /etc and /lib
     local systemd_hardened=0
     local systemd_total=0
+    local -a _unit_files=()
     declare -A _seen_units
     for unit_dir in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
         [[ -d "$unit_dir" ]] || continue
         for svc in "$unit_dir"/nftban*.service; do
             [[ -f "$svc" ]] || continue
-            local _unit_name
-            _unit_name=$(basename "$svc")
+            local _unit_name="${svc##*/}"
             # Skip duplicates (same unit in multiple dirs)
             [[ -n "${_seen_units[$_unit_name]:-}" ]] && continue
             _seen_units[$_unit_name]=1
             # Skip template units (e.g. nftban-alert@.service)
             [[ "$_unit_name" == *@.service ]] && continue
             ((systemd_total++)) || true
-            # systemd accepts both "true" and "yes" for boolean directives
-            if grep -qE "^NoNewPrivileges\s*=\s*(true|yes)" "$svc" 2>/dev/null; then
-                ((systemd_hardened++)) || true
-            fi
+            _unit_files+=("$svc")
         done
     done
     unset _seen_units
+    # systemd accepts both "true" and "yes" for boolean directives. One grep names the files that match.
+    if [[ $systemd_total -gt 0 ]]; then
+        while IFS= read -r svc; do
+            ((systemd_hardened++)) || true
+        done < <(grep -lE "^NoNewPrivileges\s*=\s*(true|yes)" "${_unit_files[@]}" 2>/dev/null || true)
+    fi
     if [[ $systemd_total -gt 0 && $systemd_hardened -lt $systemd_total ]]; then
         ((warnings++)) || true
         posture_details+="Systemd: ${systemd_hardened}/${systemd_total} hardened; "
