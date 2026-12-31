@@ -132,6 +132,11 @@ Suricata integration: dormant. `nftban suricata status` says so and ends with ex
 detection can read alerts of an external Suricata, with a known limitation
 (see [Known limitations](#known-limitations)).
 
+From v1.243 `nftban status` gives four separate answers: firewall protection, monitoring coverage,
+configuration integrity and verification freshness. `nftban login status` then also says for each log source
+whether it is quiet, broken, moved or has changed its format. See the
+[Health Model](https://github.com/itcmsgr/nftban/wiki/Health-Model).
+
 See the [Architecture Overview](https://github.com/itcmsgr/nftban/wiki/Architecture-Overview)
 for the full protection-domain / evidence / runtime taxonomy.
 

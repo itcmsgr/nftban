@@ -57,6 +57,25 @@ It reports **Config, Structure, Runtime, Effective** axes for the `botguard`, `d
 **1.84.0** and warns on a mismatch. (This `schema_version` is the validator's JSON contract version —
 it is not the `nft(8)` binary version.)
 
+### Four separate answers (from v1.243)
+
+From v1.243 `nftban status` and `nftban health` begin with four answers. On a baseline host:
+
+| Answer | Baseline | Also no fault |
+|---|---|---|
+| Firewall protection | `PROTECTED` | `INACTIVE`: switched off by the administrator |
+| Monitoring coverage | `COMPLETE` | `PARTIAL` when only a service without a detector is missing; `NONE` when nothing is in use |
+| Configuration integrity | `CLEAN` | `REVIEW` when it says "To look at, no fault" |
+| Verification freshness | `FRESH` | `UNVERIFIED` when only the daily health check has not run yet |
+
+No answer changes another, and the exit code does not depend on the last three. In JSON (`--json`) they are in the
+object `dimensions`; `attention: true` marks an answer that an administrator should look at. The schema of
+`nftban health --json` is then **1.85.0**; the document of `nftban validate --json` stays at **1.84.0**.
+
+`nftban status` also has the block "Confirmed now". "Not confirmed" for DDoS, PortScan and BotGuard is normal
+on a quiet server: the rules are in place, but nothing has happened yet that shows it. All words and what to do:
+[Health Model](https://github.com/itcmsgr/nftban/wiki/Health-Model).
+
 ## 3. Status and validate
 
 ```bash
