@@ -1551,7 +1551,7 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          for f in parity/parity-rpm-el9/*.txt parity/parity-rpm-el10/*.txt; do
+          for f in parity/parity-rpm-el9/*.txt parity/parity-rpm-el10/*.txt parity/parity-rpm-suse16/*.txt; do
             [[ -f "$f" ]] || continue
             echo "=== Asserting expected against $f ==="
             cat "$f"

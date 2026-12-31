@@ -572,11 +572,11 @@ nftban_system_status() {
     # v1.52.0: Login monitor runs inside nftband — check config + daemon
     local login_status="inactive"
     if systemctl is-active nftband >/dev/null 2>&1; then
-        local _lm_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login/main.conf"
-        local _lm_en="false"
-        [[ -f "${_lm_conf}.local" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_MONITOR_ENABLED=' "${_lm_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_conf" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_MONITOR_ENABLED=' "$_lm_conf" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" == "true" ]] && login_status="active" || true
+        # v1.243: LOGIN_ENABLED, the key that nftband reads. The key read before exists in no file, so
+        # this always said inactive.
+        # shellcheck source=/dev/null
+        declare -F nftban_module_effective_enabled >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" || true
+        if nftban_module_effective_enabled login LOGIN_ENABLED 2>/dev/null; then login_status="active"; fi
     fi
 
     # JSON output mode

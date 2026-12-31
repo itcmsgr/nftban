@@ -74,7 +74,7 @@ fi
 # Portscan so the effective-config snapshot picks up either form (Strategy C).
 readonly -a _DOCTOR_SECURITY_KEYS=(
     TCP_PORTS_IN UDP_PORTS_IN SSH_PORT
-    DDOS_ENABLED NFTBAN_DDOS_ENABLED NFTBAN_DDOS_SYNPROXY_ENABLED
+    DDOS_ENABLED NFTBAN_DDOS_ENABLED DDOS_SYNPROXY_ENABLED NFTBAN_DDOS_SYNPROXY_ENABLED
     DDOS_SYN_RATE DDOS_CONN_LIMIT_SSH DDOS_CONN_LIMIT_HTTP DDOS_CONN_LIMIT_MAIL
     PORTSCAN_ENABLED NFTBAN_PORTSCAN_ENABLED PORTSCAN_BAN_THRESHOLD
     NFTBAN_LOGIN_MONITOR_ENABLED LOGIN_BAN_THRESHOLD LOGIN_BAN_DURATION
@@ -94,12 +94,12 @@ declare -g -A _DOCTOR_MODULES=(
     ["portscan"]="PORTSCAN_ENABLED|portscan_detection|"
     ["ddos"]="DDOS_ENABLED|ddos_protection|"
     ["botguard"]="HTTP_BOTGUARD_ENABLED|http_bot_guard|http_bot_suspect"
-    ["login"]="NFTBAN_LOGIN_MONITOR_ENABLED||"
+    ["login"]="LOGIN_ENABLED||"  # conf.d/login/main.conf, the key that nftband reads
     ["feeds"]="NFTBAN_FEEDS_ENABLED||blacklist_ipv4"
     ["geoip"]="NFTBAN_GEOIP_ENABLED||"
-    ["geoban"]="GEOBAN_ENABLED||"
+    ["geoban"]="GEOBAN_ENABLED||blacklist_ipv4"
     ["suricata"]="NFTBAN_SURICATA_ENABLED||"
-    ["synproxy"]="NFTBAN_DDOS_SYNPROXY_ENABLED||"
+    ["synproxy"]="DDOS_SYNPROXY_ENABLED||"
 )
 
 # v1.103 PR-C3-C: canonical-key -> compatibility-alias-key map.
@@ -707,6 +707,17 @@ _doctor_module_audit() {
         fi
     fi
 
+    # v1.243: GeoBan is off only by an explicit off value, as for the daemon and the rule set.
+    local geoban_countries=-1
+    if [[ "$mod_name" == geoban ]]; then
+        # shellcheck source=/dev/null
+        declare -F nftban_geoban_switched_off >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" || true
+        if declare -F nftban_geoban_switched_off >/dev/null; then
+            if nftban_geoban_switched_off; then l1_enabled=false; else l1_enabled=true; fi
+        fi
+        geoban_countries=$(find "${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d" -maxdepth 1 -name '50-ban-*.conf' -type f 2>/dev/null | wc -l) || geoban_countries=0
+    fi
+
     # --- L2: Kernel artifacts exist? ---
     if [[ -n "$chain_artifact" ]]; then
         _doctor_nft_chain_exists "$chain_artifact" "ip" && l2_materialized=true
@@ -891,6 +902,9 @@ _doctor_module_audit() {
                     l4_detail="SYN rate limit ${_cfg_syn_rate} matches kernel"
                 fi
                 ;;
+            geoban)
+                l4_detail="$geoban_countries countries listed; the set is shared with the feeds. Per country: nftban health"
+                ;;
             *)
                 l4_detail=""
                 ;;
@@ -898,7 +912,22 @@ _doctor_module_audit() {
     fi
 
     # --- State Matrix ---
-    if [[ "$l1_enabled" == "true" ]]; then
+    if [[ "$geoban_countries" -eq 0 ]]; then
+        # On with no country listed is the state of a new installation: there is nothing to load.
+        # The set is shared with the feeds, so its addresses say nothing about GeoBan here.
+        l2_materialized=false; l3_referenced=false; l2_artifacts=""
+        if [[ "$l1_enabled" == "true" ]]; then
+            state_label="NO-COUNTRY"
+            _doctor_finding "$_SEV_OK" "module_no_country" "$mod_name: ON, no country listed, no country is blocked" "config" "$mod_name"
+        else
+            state_label="DISABLED"
+            _doctor_finding "$_SEV_OK" "module_disabled" "$mod_name: DISABLED" "config" "$mod_name"
+        fi
+    elif [[ "$mod_name" == geoban && "$l1_enabled" == "false" ]]; then
+        l2_materialized=false; l3_referenced=false; l2_artifacts=""
+        state_label="DISABLED"
+        _doctor_finding "$_SEV_OK" "module_disabled" "$mod_name: DISABLED" "config" "$mod_name"
+    elif [[ "$l1_enabled" == "true" ]]; then
         if [[ "$l2_materialized" == "true" ]]; then
             if [[ "$l3_referenced" == "true" ]]; then
                 if [[ "$l4_effective" == "true" ]]; then
