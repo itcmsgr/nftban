@@ -203,6 +203,10 @@ func TestAttribution_PostfixSASL(t *testing.T) {
 	cs = append(cs,
 		attrCase{"submission-ipv6", SourceJournal, "postfix/submission/smtpd[5]: warning: unknown[" + attrP6 + "]: SASL PLAIN authentication failed: UGFzc3dvcmQ6, sasl_username=[" + attrS + "]", attrP6, 0, ReasonPostfixSASL},
 		attrCase{"postlog-file", SourcePostfixFile, "Dec  2 12:45:28 lab2 postfix/smtpd[1]: warning: unknown[" + attrP + "]: SASL LOGIN authentication failed: x, sasl_username=[" + attrS + "]", attrP, 0, ReasonPostfixSASL},
+		// v1.243: smtpd_client_port_logging = yes writes host[address]:port.
+		attrCase{"client-port-logging", SourceJournal, "postfix/smtpd[5]: warning: unknown[" + attrP + "]:41234: SASL LOGIN authentication failed: x, sasl_username=[" + attrS + "]:1: SASL ", attrP, 0, ReasonPostfixSASL},
+		attrCase{"client-port-logging-ipv6", SourceJournal, "postfix/smtpd[5]: warning: h.example.net[" + attrP6 + "]:41234: SASL PLAIN authentication failed: x", attrP6, 0, ReasonPostfixSASL},
+		attrCase{"client-port-not-a-number", SourceJournal, "postfix/smtpd[5]: warning: unknown[" + attrP + "]:4a: SASL LOGIN authentication failed: x", "", RejectAmbiguousPeer, 0},
 		attrCase{"ambiguous-host", SourceJournal, "postfix/smtpd[5]: warning: unknown[notanip]: SASL LOGIN authentication failed: x", "", RejectAmbiguousPeer, 0},
 	)
 	runAttr(t, cs)
