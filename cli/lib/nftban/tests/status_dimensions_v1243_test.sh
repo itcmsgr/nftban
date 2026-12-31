@@ -39,7 +39,7 @@ LIB="$REPO/cli/lib/nftban"
 [[ -r "$LIB/cli/cmd_status.sh" ]] || { echo "NOT_EXECUTED: subject missing: $LIB" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "NOT_EXECUTED: jq not installed" >&2; exit 2; }
 PASS=0; FAIL=0; ok(){ PASS=$((PASS+1)); echo "  ok   $1"; }; no(){ FAIL=$((FAIL+1)); echo "  FAIL $1${2:+ — $2}"; }
-W=$(mktemp -d); trap 'chmod -R u+rwX "$W" 2>/dev/null; rm -rf "${W:?}"' EXIT
+W=$(mktemp -d); trap 'find "$W" -type d -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "${W:?}"' EXIT
 mkdir -p "$W/lib/bin" "$W/data/botscan" "$W/cache/health" "$W/run" "$W/stub"
 for d in "$LIB"/*; do [[ "${d##*/}" == bin ]] || ln -s "$d" "$W/lib/${d##*/}"; done
 printf '#!/bin/bash\n[[ "$1 $2 $3" == "feeds status --json" ]] || exit 1\necho x >> "%s/core.calls"\ncat "%s/feeds.json"\n' "$W" "$W" > "$W/lib/bin/nftban-core"
@@ -62,7 +62,7 @@ L_OK='{"overall":"COMPLETE","checked":@SEC@,"services":[{"id":"ssh","name":"SSH"
 B_OK='true|both|active|OK_NEW_LINES_HARMLESS|184s|3|present|0|false'
 good(){
     V=. ; L=. ; F=. ; B="$B_OK"; OFF=0; NOBAN=""; VRC=0
-    chmod -R u+rwX "$C" 2>/dev/null; rm -rf "$C"; mkdir -p "$C/conf.d"/{botscan,ddos,portscan,botguard,geoban,login} "$C/whitelist.d"
+    find "$C" -type d -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "$C"; mkdir -p "$C/conf.d"/{botscan,ddos,portscan,botguard,geoban,login} "$C/whitelist.d"
     printf 'DDOS_ENABLED="true"\nPORTSCAN_ENABLED="true"\n' > "$C/conf.d/ddos/main.conf.local"
     printf '192.0.2.10 # the office (main\n' > "$C/whitelist.d/admin.conf.local"
     echo PROTECTED > "$W/cache/health/health_status.cache"

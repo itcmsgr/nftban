@@ -117,15 +117,15 @@ func (t *sourceActivityTable) skipped(src detector.Source, now time.Time) {
 // snapshot returns the sources that gave at least one line; nil when none did.
 func (t *sourceActivityTable) snapshot() map[string]SourceActivity {
 	var out map[string]SourceActivity
-	for i := range t.bySource {
-		c := &t.bySource[i]
+	for src := detector.Source(0); src < detector.SourceCount; src++ {
+		c := &t.bySource[src]
 		if c.lines.Load() == 0 {
 			continue
 		}
 		if out == nil {
 			out = make(map[string]SourceActivity)
 		}
-		out[detector.Source(i).String()] = SourceActivity{ // #nosec G115 -- i < SourceCount
+		out[src.String()] = SourceActivity{
 			Lines: c.lines.Load(), Events: c.events.Load(), Rejected: c.rejected.Load(),
 			LastLine: c.lastLine.Load(), LastEvent: c.lastEvent.Load(),
 		}
