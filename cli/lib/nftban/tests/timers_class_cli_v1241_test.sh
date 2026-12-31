@@ -49,7 +49,9 @@ printf '%s\n' "$*" >> "$ST/calls"
 args=("$@"); unit=""
 for a in "${args[@]}"; do [[ "$a" == *.timer || "$a" == *.service ]] && unit="$a"; done
 case "$1" in
-    list-unit-files) [[ "$unit" == *.timer ]] && { echo "$unit enabled enabled"; exit 0; }; exit 1 ;;
+    list-unit-files) # one line per named timer, as systemd answers
+        [[ "$unit" == *.timer ]] || exit 1
+        for a in "${args[@]:1}"; do [[ "$a" != *.timer ]] || echo "$a enabled enabled"; done; exit 0 ;;
     is-enabled|is-active)
         rc=0; q=0
         for a in "${args[@]:1}"; do

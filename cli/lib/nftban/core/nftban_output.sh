@@ -408,10 +408,14 @@ _nftban_banner_own_verdict() {
 
 # The words for an administrator in place of the validator's module state (JSON keeps the state).
 # nftban_module_words <module> <state>
+# _NFTBAN_PORTSCAN_WORDS: its answer for portscan:observing, set by a command that prints it in
+# several places of one run (each question loads the PortScan code and resolves its mode again).
+declare -g _NFTBAN_PORTSCAN_WORDS=""
 nftban_module_words() {
     local ab
     case "$1:$2" in
         portscan:observing)
+            if [[ -n "${_NFTBAN_PORTSCAN_WORDS:-}" ]]; then printf '%s' "$_NFTBAN_PORTSCAN_WORDS"; return 0; fi
             # The state says that scan traffic reaches the detector; the ban is a separate step, so
             # the validator cannot see it. Whether it bans: the detector's own answer.
             ab=$(

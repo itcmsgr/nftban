@@ -32,7 +32,9 @@
 # v1.241 (R4/R7 count readers) LOWERED 86 -> 80: element counts that were read
 # with untyped `nft list set` calls now go through the canonical count reader,
 # which removes six untyped probes. Tightened in the same change, per the rule above.
-UNTYPED_PROBE_COUNT=80
+# v1.243 LOWERED 80 -> 72: the validators of lib/nft_schema.sh asked nft once per set and
+# chain; they now read each table once (_nftban_nft_table_facts), which removes eight probes.
+UNTYPED_PROBE_COUNT=72
 
 # -----------------------------------------------------------------------------
 # G-2a ALLOWLIST — failure-to-mutation sites that PRE-DATE PR-3

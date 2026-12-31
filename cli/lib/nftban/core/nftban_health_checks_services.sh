@@ -932,9 +932,12 @@ nftban_health_check_hung_processes() {
     local line
     while IFS= read -r line; do
         local pid elapsed cmd
-        pid=$(echo "$line" | awk '{print $1}')
-        elapsed=$(echo "$line" | awk '{print $2}')
-        cmd=$(echo "$line" | awk '{$1=$2=""; print $0}' | sed 's/^ *//')
+        local -a words=()
+        IFS=$' \t' read -r -a words <<< "$line"
+        pid="${words[0]:-}"
+        elapsed="${words[1]:-}"
+        printf -v cmd '%s ' "${words[@]:2}"
+        cmd="${cmd% }"
 
         # Skip long-running services and internal mechanisms
         [[ "$cmd" == *nftband* ]] && continue            # Go daemon (always running)

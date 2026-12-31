@@ -83,8 +83,8 @@ nftban_health_check_config() {
             if [[ -d "$subdir" ]]; then
                 for conf_file in "$subdir"/*.conf; do
                     if [[ -f "$conf_file" ]]; then
-                        local filename; filename=$(basename "$conf_file")
-                        local relative_path; relative_path="$(basename "$subdir")/$filename"
+                        local filename="${conf_file##*/}"
+                        local relative_path="${subdir##*/}/$filename"
 
                         # All files must be readable
                         if [[ ! -r "$conf_file" ]]; then

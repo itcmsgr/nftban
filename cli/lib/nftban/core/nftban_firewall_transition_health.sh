@@ -51,18 +51,33 @@ set -Eeuo pipefail
 # PURE helpers (no I/O — unit-testable)
 # -----------------------------------------------------------------------------
 
-# _fth_norm: normalize a port list (stdin) to sorted-unique CSV.
-_fth_norm() {
+# _fth_norm_text <text>: normalize a port list to sorted-unique CSV, in _FTH_NORM.
+# v1.243: no processes (it was a pipeline of six, run 24 times by every check). An indexed array
+# keeps its indexes sorted and unique; the first spelling of a port stays, as with sort -n -u.
+_fth_norm_text() {
     # ⛔ AN EMPTY PORT LIST IS AN ANSWER, NOT AN ERROR. This library is sourced into
-    # `set -Eeuo pipefail` callers. With pipefail, a `grep` that matches nothing makes
-    # the WHOLE pipeline return 1, and since this pipeline is the function body, the
-    # caller's errexit kills the entire gather mid-way — silently, with every
-    # remaining FTH_* fact left unset.
+    # `set -Eeuo pipefail` callers: a non-zero return here would let the caller's errexit
+    # kill the entire gather mid-way — silently, with every remaining FTH_* fact left unset.
     #
     # Measured: lab2 (Ubuntu) passed only because its port sets happened to be
     # non-empty; lab4 (EL9) has an empty udp_ports_in and the gather died there. The
     # difference between the two hosts was DATA, not code.
-    tr -cd '0-9,\n ' | tr ',\n ' '\n\n\n' | { grep -E '^[0-9]+$' || true; } | sort -n -u | paste -sd,
+    local IFS=$', \n' p
+    local -a ports=()
+    for p in ${1//[!0-9, $'\n']/}; do
+        [[ -z "$p" || -n "${ports[10#$p]:-}" ]] || ports[10#$p]="$p"
+    done
+    IFS=,
+    _FTH_NORM="${ports[*]}"
+    return 0
+}
+
+# _fth_norm: the same for a port list on stdin; prints it.
+_fth_norm() {
+    local text=""
+    IFS= read -r -d '' text || true
+    _fth_norm_text "$text"
+    printf '%s\n' "$_FTH_NORM"
     return 0
 }
 
@@ -70,8 +85,8 @@ _fth_norm() {
 # effective but absent from live (a service-port breach is any non-empty result).
 _fth_missing() {
     local eff live p out=""
-    eff=$(printf '%s' "${1:-}" | _fth_norm)
-    live=",$(printf '%s' "${2:-}" | _fth_norm),"
+    _fth_norm_text "${1:-}"; eff="$_FTH_NORM"
+    _fth_norm_text "${2:-}"; live=",$_FTH_NORM,"
     local IFS=,
     for p in $eff; do
         [[ -z "$p" ]] && continue
@@ -152,18 +167,19 @@ _fth_ssh_ports() {
 
 _fth_live_set() { # <family ip|ip6> <setname>  (collapse newlines: nft wraps long lists)
     # Same rule as _fth_norm: an ABSENT set and an EMPTY set are both answers.
-    # `nft list set` fails for a set that does not exist and the `grep` matches
-    # nothing for a set with no elements — neither is a reason to abort the caller.
-    "$FTH_NFT" list set "$1" nftban "$2" 2>/dev/null | tr '\n' ' ' \
-        | { grep -oE 'elements = \{[^}]*\}' || true; } | _fth_norm
+    # `nft list set` fails for a set that does not exist and prints no elements
+    # for an empty one — neither is a reason to abort the caller.
+    local out="" re='elements = \{[^}]*\}'
+    out=$("$FTH_NFT" list set "$1" nftban "$2" 2>/dev/null) || true
+    _FTH_NORM=""
+    [[ "${out//$'\n'/ }" =~ $re ]] && _fth_norm_text "${BASH_REMATCH[0]}"
+    printf '%s\n' "$_FTH_NORM"
     return 0
 }
 
 _fth_floor_present() { # <family ip|ip6> -> Y/N
     local c; c=$("$FTH_NFT" list chain "$1" nftban input 2>/dev/null)
-    if printf '%s' "$c" | grep >/dev/null 'iif "lo"' \
-        && printf '%s' "$c" | grep >/dev/null 'established,related' \
-        && printf '%s' "$c" | grep >/dev/null 'ssh_ports'; then echo Y; else echo N; fi
+    if [[ "$c" == *'iif "lo"'* && "$c" == *'established,related'* && "$c" == *'ssh_ports'* ]]; then echo Y; else echo N; fi
 }
 
 # shellcheck disable=SC2034  # FTH_EFF_*/FTH_LIVE_* are consumed via INDIRECT
@@ -177,10 +193,16 @@ _fth_gather() {
     else
         eff=""
     fi
-    FTH_EFF_TCPIN=$(sed -n 's/^NFTBAN_SVC_TCP_IN=//p'  <<<"$eff")
-    FTH_EFF_TCPOUT=$(sed -n 's/^NFTBAN_SVC_TCP_OUT=//p' <<<"$eff")
-    FTH_EFF_UDPIN=$(sed -n 's/^NFTBAN_SVC_UDP_IN=//p'  <<<"$eff")
-    FTH_EFF_UDPOUT=$(sed -n 's/^NFTBAN_SVC_UDP_OUT=//p' <<<"$eff")
+    FTH_EFF_TCPIN=""; FTH_EFF_TCPOUT=""; FTH_EFF_UDPIN=""; FTH_EFF_UDPOUT=""
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            NFTBAN_SVC_TCP_IN=*)  FTH_EFF_TCPIN="${line#*=}" ;;
+            NFTBAN_SVC_TCP_OUT=*) FTH_EFF_TCPOUT="${line#*=}" ;;
+            NFTBAN_SVC_UDP_IN=*)  FTH_EFF_UDPIN="${line#*=}" ;;
+            NFTBAN_SVC_UDP_OUT=*) FTH_EFF_UDPOUT="${line#*=}" ;;
+        esac
+    done <<<"$eff"
 
     FTH_LIVE_TCPIN_4=$(_fth_live_set ip  tcp_ports_in)
     FTH_LIVE_TCPIN_6=$(_fth_live_set ip6 tcp_ports_in)

@@ -176,7 +176,6 @@ product	cli/lib/nftban/cli/cmd_stats.sh	a531b3ecf447784b	1	head	C	n/a	UNVERIFIED
 product	cli/lib/nftban/cli/cmd_stats.sh	e1d0783cf54dbeff	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	0699027ed8cbd126	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	159c8fe9f6a2aa49	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_status.sh	1a0334522329a28c	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	36dc40cb9ceb2b16	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	3f046e5de85c2631	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	44faed496b505360	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
@@ -185,12 +184,10 @@ product	cli/lib/nftban/cli/cmd_status.sh	4a5cfccadd9b3a81	1	head	E	n/a	UNVERIFIE
 product	cli/lib/nftban/cli/cmd_status.sh	518f20ed6fa25ff8	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	7bb5e25323de2708	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	7e28ddcfc833ade5	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_status.sh	8246aeba97093831	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	90864b7a4c96a2f1	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	917d1151000ee6e6	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	925c97db9643d092	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	98c6ea61ad1fe862	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
-product	cli/lib/nftban/cli/cmd_status.sh	9c8d680e1e18a3fb	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/cli/cmd_status.sh	b007fde924ac8a01	1	head	A	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; security_or_count_surface=YES; INFERRED ~65024; depends on tree size
 product	cli/lib/nftban/cli/cmd_status.sh	bed9d4604f71bfc4	1	head	E	n/a	UNVERIFIED	fn=_nftban_prefetch_unit_states; needs a producer-size probe on a representative host
 product	cli/lib/nftban/cli/cmd_status.sh	bf3b60d567526ead	2	grep-q	B	n/a	UNVERIFIED	-
@@ -285,13 +282,9 @@ product	cli/lib/nftban/core/nftban_health_checks_modules.sh	047c567f8692bc0f	1	h
 product	cli/lib/nftban/core/nftban_health_checks_modules.sh	18f37556069cebe4	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_modules; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_health_checks_modules.sh	1c090933a83f6045	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_modules; needs a producer-size probe on a representative host
 product	cli/lib/nftban/core/nftban_health_checks_modules.sh	b045a6d379f4ecbc	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_modules; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_health_checks_security.sh	0785a260ac38f092	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/core/nftban_health_checks_security.sh	4f1a8cdf9c05d3a0	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_security.sh	835ec1038f3d6505	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_security.sh	9969d0a0399dc558	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_nftables_security; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_health_checks_security.sh	c9fd15dcf8d24f0f	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_security.sh	df5b964fd55eaa8b	1	head	E	n/a	UNVERIFIED	fn=nftban_health_check_nftables_security; needs a producer-size probe on a representative host
-product	cli/lib/nftban/core/nftban_health_checks_security.sh	e28b3bb970f23508	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_services.sh	521b5104190c1e11	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_services.sh	5f113954e0d871fb	1	head	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/core/nftban_health_checks_services.sh	ee27cbe30bfebed8	1	grep-q	B	n/a	UNVERIFIED	-
@@ -374,15 +367,6 @@ product	cli/lib/nftban/lib/derived_state_reconcile.sh	77c182092b10fadc	1	head	E	
 product	cli/lib/nftban/lib/nft_fragment.sh	073347e00ca97f95	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nft_fragment.sh	0855bc4fef8b3f5f	8	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nft_fragment.sh	89c1596daef6b3bc	1	head	UNCLASSIFIED	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nft_schema.sh	131cdcabfa88a5b5	2	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_set_flags; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	1490ca09ea3564a1	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nft_schema.sh	32200274a7f759de	1	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_set_flags; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	4d9bb730b465b4b0	1	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_rule_order; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	4fad16f982f6402c	1	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_rule_order; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	a3f7110a01bb9791	1	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_chains; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	cddc0ef20a8cfdc9	1	head	C	n/a	UNVERIFIED	-
-product	cli/lib/nftban/lib/nft_schema.sh	d9f9f4940f9b6009	1	head	E	n/a	UNVERIFIED	fn=nftban_nft_validate_rule_order; needs a producer-size probe on a representative host
-product	cli/lib/nftban/lib/nft_schema.sh	f92cd79089755491	1	head	C	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_checks.sh	1a0334522329a28c	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_checks.sh	606f4fa55d75b555	1	grep-q	B	n/a	UNVERIFIED	-
 product	cli/lib/nftban/lib/nftban_checks.sh	7ce76904506ce5f8	1	grep-q	B	n/a	UNVERIFIED	-

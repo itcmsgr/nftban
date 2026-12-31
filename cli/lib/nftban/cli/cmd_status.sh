@@ -1361,8 +1361,11 @@ _status_section_system() {
         [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
         [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
         # Loaded here: the function below loads it only for its own subshell.
-        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load && [[ -n "$(_status_conflict_names)" ]]; then
-            printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
+        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load; then
+            # Kept for the authority section of this run: the check asks systemd 14 times.
+            _STATUS_CONFLICTS_RC=0
+            _STATUS_CONFLICTS="$(_status_conflict_names)" || _STATUS_CONFLICTS_RC=1
+            [[ -z "$_STATUS_CONFLICTS" ]] || printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
         fi
         _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
@@ -1634,8 +1637,10 @@ _status_section_authority() {
         fi
     else
         # v1.242: EXCLUSIVE needs a look at the host now, the record is only about the last install.
-        local _live
-        if ! _live="$(_status_conflict_names)"; then
+        local _live="" _live_rc=0
+        if [[ "${_STATUS_CONFLICTS_RC:-}" == 0 ]]; then _live="$_STATUS_CONFLICTS"
+        else _live="$(_status_conflict_names)" || _live_rc=1; fi
+        if [[ $_live_rc -ne 0 ]]; then
             nftban_kv "Firewall authority" "GRANTED ($authority); other firewalls were not checked"
             [[ -z "$conflicts" ]] || nftban_kv "Recorded conflicts" "$conflicts"
         elif [[ -n "$_live" ]]; then
@@ -2433,7 +2438,7 @@ _status_section_protection() {
         metrics_db_status="Prometheus (running)"
     elif [[ "$vm_running" == "true" ]]; then
         metrics_db_status="VictoriaMetrics (running)"
-    elif systemctl list-unit-files 2>/dev/null | grep -qE "^(${prometheus_service}|${victoriametrics_service}).service"; then
+    elif systemctl list-unit-files "${prometheus_service}.service" "${victoriametrics_service}.service" --no-legend 2>/dev/null | grep -E >/dev/null "^(${prometheus_service}|${victoriametrics_service}).service"; then
         metrics_db_status="INSTALLED (stopped)"
     fi
     printf "  %-20s %s\n" "Metrics DB.........." "$metrics_db_status"
@@ -2443,7 +2448,7 @@ _status_section_protection() {
     if _unit_is_active nftban-unified-exporter.timer || \
        _unit_is_active nftban-unified-exporter.service; then
         metrics_exp_status="ACTIVE"
-    elif systemctl list-unit-files 2>/dev/null | grep -q "nftban-unified-exporter"; then
+    elif systemctl list-unit-files 'nftban-unified-exporter*' --no-legend 2>/dev/null | grep >/dev/null "nftban-unified-exporter"; then
         metrics_exp_status="INACTIVE"
     fi
     printf "  %-20s %s\n" "Metrics Exporter...." "$metrics_exp_status"
@@ -2890,8 +2895,26 @@ _status_section_timers() {
         source "${NFTBAN_LIB_DIR}/cli/cmd_timers.sh" >/dev/null 2>&1 || true
     fi
 
+    # One question to systemd for all timers: which are installed, and when each runs next.
+    local -A _t_installed=() _t_next=()
+    local _t_line _t_id="" _t_when=""
+    while IFS= read -r _t_line; do
+        _t_line="${_t_line%%[[:space:]]*}"
+        [[ -n "$_t_line" ]] && _t_installed["$_t_line"]=1
+    done < <(systemctl list-unit-files "${!timer_desc[@]}" --no-legend 2>/dev/null || true)
+    if [[ ${#_t_installed[@]} -gt 0 ]]; then
+        # One block per timer, an empty line between them; the order of the lines is systemd's.
+        while IFS= read -r _t_line; do
+            case "$_t_line" in
+                Id=*) _t_id="${_t_line#Id=}" ;;
+                NextElapseUSecRealtime=*) _t_when="${_t_line#*=}" ;;
+                "") [[ -n "$_t_id" ]] && _t_next["$_t_id"]="$_t_when"; _t_id=""; _t_when="" ;;
+            esac
+        done < <(systemctl show "${!_t_installed[@]}" --property=Id --property=NextElapseUSecRealtime 2>/dev/null || true; echo "")
+    fi
+
     for timer in "${!timer_desc[@]}"; do
-        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "$timer"; then
+        if [[ -n "${_t_installed[$timer]:-}" ]]; then
             timer_count=$((timer_count + 1))
             local status_text="INACTIVE"
             local next_run=""
@@ -2908,13 +2931,12 @@ _status_section_timers() {
                 [[ $_is_core -eq 1 ]] && core_active=$((core_active + 1))
 
                 # Get time left until next trigger
-                # systemctl show gives seconds until next elapse (reliable, locale-independent)
-                local next_usec
-                next_usec=$(systemctl show "$timer" --property=NextElapseUSecRealtime --value 2>/dev/null || true)
+                # systemctl show gives the time of the next elapse (reliable, locale-independent)
+                local next_usec="${_t_next[$timer]:-}"
                 if [[ -n "$next_usec" ]] && [[ "$next_usec" != "n/a" ]] && [[ "$next_usec" != "0" ]]; then
                     local next_epoch now_epoch
                     next_epoch=$(date -d "$next_usec" +%s 2>/dev/null || true)
-                    now_epoch=$(date +%s)
+                    printf -v now_epoch '%(%s)T' -1
                     if [[ -n "$next_epoch" ]] && [[ "$next_epoch" -gt "$now_epoch" ]]; then
                         local secs_left=$((next_epoch - now_epoch))
                         if [[ $secs_left -ge 86400 ]]; then
@@ -3096,10 +3118,16 @@ _status_section_requirements() {
     echo "───────────────────────────────────────────────────────────────"
 
     # Check DNS
+    # v1.243: one question (address), by one tool. Without a working DNS server `host` waited for three
+    # record types and nslookup then repeated the wait: the longest pause of the command, near its end.
     local dns_status="NOT WORKING"
-    if host google.com >/dev/null 2>&1 || nslookup google.com >/dev/null 2>&1; then
+    ! declare -F nftban_progress_start >/dev/null 2>&1 || nftban_progress_start "DNS check" || true
+    if command -v host >/dev/null 2>&1; then
+        ! host -t A google.com >/dev/null 2>&1 || dns_status="AVAILABLE"
+    elif nslookup google.com >/dev/null 2>&1; then
         dns_status="AVAILABLE"
     fi
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
     printf "  %-20s %s\n" "DNS................." "$dns_status"
 
     # Check Email capability
@@ -3159,6 +3187,7 @@ output_terminal() {
     # readers), so the text and JSON verdicts cannot disagree. The State word stays the
     # host enforcement axis; a module that needs action is named next to it.
     local _mod_lines _mod_verdict _mod_head="" _STATUS_FEEDS_JSON _STATUS_BOTSCAN_FACTS _STATUS_BOTSCAN_RUN _STATUS_PORTSCAN_WORDS
+    local _STATUS_CONFLICTS="" _STATUS_CONFLICTS_RC=""
     _status_verdict_prefetch
     _mod_lines="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
     if _status_switched_off; then _mod_verdict=INACTIVE; else _mod_verdict=$(_status_verdict_aggregate <<<"$_mod_lines"); fi
@@ -3285,6 +3314,10 @@ _status_verdict_prefetch() {
     _STATUS_BOTSCAN_FACTS="${b%%$'\n'*}"
     _STATUS_BOTSCAN_RUN=""
     [[ "$b" != *$'\n'* ]] || _STATUS_BOTSCAN_RUN="${b#*$'\n'}"
+    # Printed in several rows: resolved once for this run (nftban_module_words).
+    if [[ -z "${_NFTBAN_PORTSCAN_WORDS:-}" && "${_NFTBAN_VALIDATOR_CACHE:-}" == *'"observing"'* ]] && declare -F nftban_module_words >/dev/null 2>&1; then
+        _NFTBAN_PORTSCAN_WORDS="$(nftban_module_words portscan observing)" || _NFTBAN_PORTSCAN_WORDS=""
+    fi
 }
 
 # Args: VALIDATOR_JSON. Four-axis modules + GeoBan.
