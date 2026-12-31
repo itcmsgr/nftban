@@ -2,7 +2,7 @@
 
 **Version:** 1.2
 **Last Updated:** 2026-12-30
-**Scope:** As of v1.242.1.
+**Scope:** As of v1.243.0.
 **Authors:** NFTBan Security Team
 
 ---

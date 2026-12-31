@@ -28,11 +28,13 @@ package loginmon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -313,6 +315,12 @@ func TestLife_Broken(t *testing.T) {
 		l.scan()
 		l.want("no permission", LifeBroken, lifeUnreadable)
 	}
+	// A pipe without a writer must not stop the scan.
+	if err := errors.Join(os.Remove(l.p), syscall.Mkfifo(l.p, 0o600), openForRead(l.p)); err != nil {
+		t.Fatal(err)
+	}
+	l.scan()
+	l.want("a pipe in place of the log", LifeBroken, lifeUnreadable)
 }
 
 func TestLife_MovedAfterARotation(t *testing.T) {

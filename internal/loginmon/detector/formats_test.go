@@ -169,7 +169,8 @@ func TestFormats_LinesOutsideTheTable(t *testing.T) {
 		{SourceJournal, "sshd[1]: Failed none for invalid user x from 203.0.113.10 port 22 ssh2", RejectNone},
 		{SourceJournal, "sshd[1]: Failed keyboard-interactive/pam for invalid user x from 203.0.113.10 port 22 ssh2", RejectNone},
 		{SourceJournal, "sshd[1]: Connection closed by invalid user x 203.0.113.10 port 22 [preauth]", RejectNone},
-		{SourcePleskPanel, "[2026-12-02 12:54:28.323] 1:2 ERR [panel] Invalid request from IP 203.0.113.10", RejectUnsupportedForm},
+		{SourcePleskPanel, "[2026-12-02 12:54:28.323] 1:2 ERR [panel] Invalid request from IP 203.0.113.10", RejectNone},
+		{SourcePleskPanel, "[2026-12-02 12:54:28.323] 1:2 ERR [panel] Invalid login from IP 203.0.113.10", RejectUnsupportedForm},
 	} {
 		if res := r.DetectFrom(c.src, []byte(c.line)); res.Matched || res.Reject != c.reject {
 			t.Errorf("%+v, want reject %d\n  %s", res, c.reject, c.line)

@@ -245,6 +245,9 @@ func (m *Module) scanLife(now time.Time) {
 // look compares the file and its reader with the last look.
 func (o *fileLife) look(path string, r *fileReader, now time.Time) {
 	fi, err := os.Stat(path)
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errors.New("not a regular file")
+	}
 	if err == nil {
 		err = openForRead(path)
 	}

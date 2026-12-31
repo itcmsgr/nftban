@@ -1631,7 +1631,9 @@ func queryEximLogPath() (string, error) {
 	}
 	// #nosec G204 -- exim path comes from PATH lookup, not user input.
 	// Arguments are hard-coded constants. This is a system tool query, not user dispatch.
-	cmd := procenv.Command(exim, "-bP", "log_file_path")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := procenv.CommandContext(ctx, exim, "-bP", "log_file_path")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("exim -bP failed: %w", err)
@@ -1663,7 +1665,9 @@ func queryPostfixMaillogPath() (string, error) {
 	}
 	// #nosec G204 -- postconf path comes from PATH lookup, not user input.
 	// Arguments are hard-coded constants. This is a system tool query, not user dispatch.
-	cmd := procenv.Command(postconf, "-h", "maillog_file")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := procenv.CommandContext(ctx, postconf, "-h", "maillog_file")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("postconf -h maillog_file failed: %w", err)
@@ -1965,7 +1969,8 @@ func (t *tailMessages) Write(p []byte) (int, error) {
 		}
 		line := t.last[:i]
 		t.last = t.last[i+1:]
-		if t.blind == "" && bytes.Contains(line, []byte("cannot watch")) {
+		// "cannot watch parent directory of ...": tail polls the file then, and that works too.
+		if t.blind == "" && bytes.Contains(line, []byte("cannot watch")) && !bytes.Contains(line, []byte("cannot watch parent directory")) {
 			t.blind = string(line)
 			_ = t.cmd.Process.Kill()
 		}

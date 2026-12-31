@@ -51,6 +51,9 @@ func TestFileWatcher_TailThatCannotWatchIsDown(t *testing.T) {
 	if err, _ := run("tail: inotify resources exhausted\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
 		t.Errorf("a polling tail was ended: %v", err)
 	}
+	if err, _ := run("tail: cannot watch parent directory of '"+log+"': Permission denied\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
+		t.Errorf("a tail that polls because of the directory was ended: %v", err)
+	}
 }
 
 func TestFileWatcher_BlindTailIsShown(t *testing.T) {

@@ -195,6 +195,9 @@ func (d *PanelDetector) detectPlesk(line []byte) Result {
 	if !hasFailure {
 		return Result{}
 	}
+	if !bytes.Contains(low, []byte("login")) && !bytes.Contains(low, []byte("log in")) && !bytes.Contains(low, []byte("authentic")) && !bytes.Contains(low, []byte("password")) {
+		return Result{} // v1.243: another error of the panel says nothing about the form of its login lines
+	}
 	t := bytes.TrimRight(line, " \r\n")
 	fi := bytes.LastIndex(t, panelFromIP)
 	if fi >= 0 {
