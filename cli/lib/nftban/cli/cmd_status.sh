@@ -3114,10 +3114,16 @@ _status_section_requirements() {
     echo "───────────────────────────────────────────────────────────────"
 
     # Check DNS
+    # v1.243: one question (address), by one tool. Without a working DNS server `host` waited for three
+    # record types and nslookup then repeated the wait: the longest pause of the command, near its end.
     local dns_status="NOT WORKING"
-    if host google.com >/dev/null 2>&1 || nslookup google.com >/dev/null 2>&1; then
+    ! declare -F nftban_progress_start >/dev/null 2>&1 || nftban_progress_start "DNS check" || true
+    if command -v host >/dev/null 2>&1; then
+        ! host -t A google.com >/dev/null 2>&1 || dns_status="AVAILABLE"
+    elif nslookup google.com >/dev/null 2>&1; then
         dns_status="AVAILABLE"
     fi
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
     printf "  %-20s %s\n" "DNS................." "$dns_status"
 
     # Check Email capability
