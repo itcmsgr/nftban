@@ -1023,6 +1023,9 @@ nftban_health_check_nft_schema() {
     fi
 
     local errors=0
+    # One read of the two tables for the set, chain and flag checks below.
+    local _NFTBAN_NFT_FACTS
+    _NFTBAN_NFT_FACTS=$(_nftban_nft_table_facts)
 
     # 1. Validate tables exist
     if output=$(nftban_nft_validate_tables 2>&1); then
