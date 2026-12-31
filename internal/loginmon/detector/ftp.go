@@ -179,7 +179,11 @@ func (d *FTPDetector) proftpd(t []byte) Result {
 		!bytes.Contains(low, []byte("authentication failed")) {
 		return Result{}
 	}
-	if op := bytes.IndexByte(t, '('); op >= 0 {
+	head := t
+	if u := bytes.Index(t, []byte("USER ")); u >= 0 {
+		head = t[:u] // v1.243: a "(" in the user name does not open the session prefix
+	}
+	if op := bytes.IndexByte(head, '('); op >= 0 {
 		if cl := bytes.IndexByte(t[op:], ')'); cl > 0 {
 			inner := t[op+1 : op+cl]
 			if lb := bytes.LastIndexByte(inner, '['); lb >= 0 && bytes.HasSuffix(inner, []byte("]")) {

@@ -234,6 +234,8 @@ func TestAttribution_FTP(t *testing.T) {
 	cs = append(cs,
 		// ProFTPD via the journal on Plesk (lab2: tag proftpd, facility authpriv), addresses replaced.
 		attrCase{"proftpd-plesk-journal-genuine", SourceJournal, "proftpd[3732797]: 192.0.2.1 (" + attrP + "[" + attrP + "]) - USER anonymous: no such user found from " + attrP + " [" + attrP + "] to 192.0.2.1:21", attrP, 0, ReasonFTPAuthFail},
+		// v1.243: a line without the session part; the user name holds text of the same form.
+		attrCase{"proftpd-no-session-user-in-its-form", SourceJournal, "proftpd[2]: USER a (x[" + attrS + "]): no such user found from " + attrP + " [" + attrP + "]", attrP, 0, ReasonFTPAuthFail},
 		attrCase{"pureftpd-no-prefix-trailing-bracket", SourceJournal, "pure-ftpd[1]: Authentication failed for user [x] [" + attrS + "]", "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-forged-fail-on-ok-line", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] [x] FAIL LOGIN: Client "` + attrS + `"] OK LOGIN: Client "` + attrP + `"`, "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-forged-fail-in-ftp-command", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] FTP command: Client "` + attrP + `", "USER FAIL LOGIN: Client "` + attrS + `", x"`, "", RejectAmbiguousPeer, 0},
