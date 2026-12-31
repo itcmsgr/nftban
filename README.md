@@ -240,8 +240,8 @@ sudo apt install -y ./nftban-ubuntu22.04-amd64.deb
 - **Suricata alert input.** The Suricata integration is dormant. One part works with an external
   Suricata: port scan detection in Suricata mode reads `/var/log/nftban/suricata/eve-alerts.json`.
   If that file is lost or stalls, bans already in the firewall stay, but new port scan bans can stop.
-  `PORTSCAN_MODE="auto"` (shipped) selects this mode only when Suricata is installed, runs, and wrote the
-  file in the last 60 seconds. `nftban portscan mode set classic` keeps the detector of NFTBan.
+  From v1.243 `PORTSCAN_MODE="auto"` (shipped) always uses the detector of NFTBan; before, it changed to
+  Suricata mode when Suricata ran and wrote the file. `nftban portscan mode set suricata` selects that mode.
   The package does not create or rotate that file, and the reader does not keep its read position across a `copytruncate` rotation. Rotating the file by
   hand with `copytruncate` is **not** a verified workaround.
 - **openSUSE and SLES (from v1.243).** There is no control panel (cPanel, DirectAdmin, Plesk) on SUSE.
