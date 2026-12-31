@@ -1361,8 +1361,11 @@ _status_section_system() {
         [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
         [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
         # Loaded here: the function below loads it only for its own subshell.
-        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load && [[ -n "$(_status_conflict_names)" ]]; then
-            printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
+        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load; then
+            # Kept for the authority section of this run: the check asks systemd 14 times.
+            _STATUS_CONFLICTS_RC=0
+            _STATUS_CONFLICTS="$(_status_conflict_names)" || _STATUS_CONFLICTS_RC=1
+            [[ -z "$_STATUS_CONFLICTS" ]] || printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
         fi
         _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
@@ -1634,8 +1637,10 @@ _status_section_authority() {
         fi
     else
         # v1.242: EXCLUSIVE needs a look at the host now, the record is only about the last install.
-        local _live
-        if ! _live="$(_status_conflict_names)"; then
+        local _live="" _live_rc=0
+        if [[ "${_STATUS_CONFLICTS_RC:-}" == 0 ]]; then _live="$_STATUS_CONFLICTS"
+        else _live="$(_status_conflict_names)" || _live_rc=1; fi
+        if [[ $_live_rc -ne 0 ]]; then
             nftban_kv "Firewall authority" "GRANTED ($authority); other firewalls were not checked"
             [[ -z "$conflicts" ]] || nftban_kv "Recorded conflicts" "$conflicts"
         elif [[ -n "$_live" ]]; then
@@ -3172,6 +3177,7 @@ output_terminal() {
     # readers), so the text and JSON verdicts cannot disagree. The State word stays the
     # host enforcement axis; a module that needs action is named next to it.
     local _mod_lines _mod_verdict _mod_head="" _STATUS_FEEDS_JSON _STATUS_BOTSCAN_FACTS _STATUS_BOTSCAN_RUN _STATUS_PORTSCAN_WORDS
+    local _STATUS_CONFLICTS="" _STATUS_CONFLICTS_RC=""
     _status_verdict_prefetch
     _mod_lines="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
     if _status_switched_off; then _mod_verdict=INACTIVE; else _mod_verdict=$(_status_verdict_aggregate <<<"$_mod_lines"); fi
