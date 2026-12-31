@@ -40,6 +40,10 @@ current version is the [`VERSION`](VERSION) file; see [GitHub Releases](https://
 
 **Recommendation:** Always run the latest stable release for security and correctness fixes.
 
+**v1.243 is in development and is not released.** Test packages of v1.243 get no support and are not for
+production servers. When v1.243 is released, [`VERSION`](VERSION) names it and the table above applies: v1.243 is then the
+current release and the last v1.242 release is the preceding one.
+
 ### Supported Platforms by Tier
 
 Security fixes are prioritized for Tier 0 platforms first.
@@ -223,6 +227,20 @@ an unconditional whole-system guarantee.
 - **Rules persist:** nftables rules are loaded into kernel memory and survive daemon restarts
 - **Managed lifecycle:** systemd manages service lifecycle with proper dependency ordering
 - **Continuity:** daemon restart does not normally remove the already-loaded nftables ruleset; ruleset rebuild and synchronization paths use transactional and validation controls to minimize enforcement gaps.
+
+### What an administrator can check (from v1.243)
+
+A working firewall does not prove that every login log is read. From v1.243 `nftban status` and `nftban health`
+therefore give four separate answers: firewall protection, monitoring coverage, configuration integrity
+and verification freshness. No answer changes another.
+
+- `nftban login status` says for each log source whether it is quiet, broken, moved or has changed its format.
+  It also names a login service that was watched before and is not watched now.
+- A login line can add to the score of an address only when NFTBan has a written rule for its format. Other
+  lines are counted and never lead to a ban.
+- "Not confirmed" means that there is no proof at this moment. It is not a sign of an attack.
+
+The meaning of each word: [Health Model](https://github.com/itcmsgr/nftban/wiki/Health-Model).
 
 ### Rule Modification Atomicity
 
@@ -494,7 +512,8 @@ and release workflows — not uniformly "on every commit."
 
 **SBOM scope (as of v1.240.0).** `release.yml` runs syft (pinned v1.42.3) over the
 assembled release directory before upload: the five `.deb` packages, the two `.rpm`
-packages and `nftband-linux-amd64`. It does not cover:
+packages and `nftband-linux-amd64`. From v1.243 there are three `.rpm` packages, with the one for openSUSE. It
+does not cover:
 
 - `nftban-core-linux-amd64`, which the SLSA builder job produces later in the same run;
 - a guaranteed file-by-file list of each package's payload: syft records what its
