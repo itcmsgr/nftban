@@ -110,6 +110,14 @@ nftban_cmd_config_local_validate() {
     return $rc
 }
 
+# Split one line of a settings file into _CL_KEY and _CL_VAL; rc 1 = it is no KEY=VALUE line.
+_config_local_split() {
+    if [[ ! "$1" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then return 1; fi
+    _CL_KEY="${BASH_REMATCH[1]}"; _CL_VAL="${BASH_REMATCH[2]}"
+    _CL_VAL="${_CL_VAL%%#*}"; _CL_VAL="${_CL_VAL%"${_CL_VAL##*[![:space:]]}"}"   # strip trailing comment/space
+    _CL_VAL="${_CL_VAL#[\"\']}"; _CL_VAL="${_CL_VAL%[\"\']}"                 # strip one layer of quotes
+}
+
 # Classify one KEY=VALUE against config-schema.json via the canonical validator.
 # echoes "OK|UNKNOWN_KEY|DEPRECATED_KEY|BAD_VALUE<TAB>message"; always returns 0.
 _config_local_classify_kv() {
@@ -148,10 +156,8 @@ nftban_cmd_config_local_doctor() {
         # parse ONLY simple KEY=VALUE assignments — never source/execute
         while IFS= read -r line || [[ -n "$line" ]]; do
             ln=$((ln + 1))
-            if [[ ! "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then continue; fi
-            key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
-            val="${val%%#*}"; val="${val%"${val##*[![:space:]]}"}"   # strip trailing comment/space
-            val="${val#[\"\']}"; val="${val%[\"\']}"                 # strip one layer of quotes
+            _config_local_split "$line" || continue
+            key="$_CL_KEY"; val="$_CL_VAL"
             IFS=$'\t' read -r cls msg <<<"$(_config_local_classify_kv "$key" "$val")"
             if [[ "$cls" != "OK" ]]; then rc=1; fi
             if [[ $json -eq 1 ]]; then
@@ -170,6 +176,52 @@ nftban_cmd_config_local_doctor() {
     if [[ $json -eq 1 ]]; then printf '%s\n' "$arr" | jq .
     elif [[ -z "$files" ]]; then echo "No *.conf.local overrides to check."; fi
     return $rc
+}
+
+# v1.243: the same questions as `config local doctor`, for all settings at once (one schema read), as one JSON
+# object for nftban status and nftban health. Names only, no value. rc 1 = it could not be worked out.
+#   files, settings: how many were read         syntax: files that bash cannot read
+#   invalid: the value is not allowed           review: not in the schema, deprecated or renamed
+#   not_applied: port settings that the firewall does not read   not_read: this account may not read them
+nftban_config_local_summary() {
+    local cd="${NFTBAN_CONFIG_DIR:-/etc/nftban}" d f line pairs="" seen="" base rows="" ports
+    if [[ ! -d "$cd" ]]; then return 1; fi
+    for d in "$cd" "$cd"/conf.d "$cd"/conf.d/*/; do
+        if [[ -d "$d" && ! ( -r "$d" && -x "$d" ) ]]; then rows+="not_read"$'\t'"${d#"$cd"/}"$'\n'; fi
+    done
+    while IFS= read -r f; do
+        # whitelist.d and blacklist.d hold addresses, not settings.
+        case "$f" in ""|"$cd"/whitelist.d/*|"$cd"/blacklist.d/*) continue ;; esac
+        if [[ ! -r "$f" ]]; then rows+="not_read"$'\t'"${f#"$cd"/}"$'\n'; continue; fi
+        if ! _config_local_bashn "$f" >/dev/null; then
+            # A list in a format of its own is no fault: its shipped file does not pass either.
+            base="${f%.local}"
+            if [[ -r "$base" ]] && ! _config_local_bashn "$base" >/dev/null; then continue; fi
+            rows+="syntax"$'\t'"${f#"$cd"/}"$'\n'
+        fi
+        rows+="file"$'\t'"${f#"$cd"/}"$'\n'
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            _config_local_split "$line" || continue
+            pairs+="${f#"$cd"/}"$'\t'"$_CL_KEY"$'\t'"${_CL_VAL//$'\t'/ }"$'\n'
+            seen+="set"$'\t'"${f#"$cd"/}"$'\t'"$_CL_KEY"$'\n'
+        done < "$f"
+    done <<<"$(_config_local_inventory)"
+    # shellcheck source=/dev/null
+    ports=$(source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_panel_common.sh" >/dev/null 2>&1; nftban_panel_custom_ports_ignored 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        if [[ -n "$line" ]]; then rows+="port"$'\t'"${line%%=*}"$'\n'; fi
+    done <<<"$ports"
+    # One object per file, in the order of the names, so that a wrong value is also found where another file has the
+    # same setting.
+    printf '%s' "$pairs" | jq -cRn '[inputs | split("\t")] | group_by(.[0])[] | map({(.[1]): .[2]}) | add' | nftban_config_check_keys \
+        | jq -cse --arg rows "$rows$seen" '
+            ($rows | split("\n") | map(select(length > 0) | split("\t"))) as $r
+            | def of($t): [$r[] | select(.[0] == $t) | .[1]] | unique;
+              ([., of("set")] | transpose | map(.[1] as $f | .[0].keys[] | {key, status, file: $f})) as $k
+            | def named($s): [$k[] | select(.status | IN($s[])) | {key, file}];
+            {files: (of("file") | length), settings: ([$r[] | select(.[0] == "set") | .[2]] | unique | length),
+             syntax: of("syntax"), invalid: named(["error", "bad_type"]), review: named(["warning", "unknown", "notice"]),
+             not_applied: of("port"), not_read: of("not_read")}' 2>/dev/null
 }
 
 # Dispatch: nftban config local <list|validate|doctor> [opts]
