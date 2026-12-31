@@ -12,7 +12,7 @@
 // meta:package="loginmon"
 // meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 // meta:created_date="2026-12-30"
-// meta:description="A fake systemd answer and a fake stat give installed, running, stopped and missing services, a service installed later, no answer of systemd and a path that cannot be looked at. Web logs over the limit give PARTIAL with the numbers; a dead watcher, a dead journal and a failed self-test never give MONITORED; a log that grows without a line is not watched. an installed service without a detector is NOT_SUPPORTED and counts against COMPLETE."
+// meta:description="A fake systemd answer and a fake stat give installed, running, stopped and missing services, a service installed later, no answer of systemd and a path that cannot be looked at. Web logs over the limit give PARTIAL with the numbers; a dead watcher, a dead journal and a failed self-test never give MONITORED; a log that grows without a line is not watched. The baseline: written only on change, a loss is named after two scans with day, reason and version and survives a restart; no file, a damaged file, a stopped or removed service, a restart and a hostile line are no loss; an installed service without a detector is NOT_SUPPORTED and counts against COMPLETE."
 //
 // meta:inventory.files="coverage_v1243_test.go"
 // meta:inventory.binaries=""
@@ -26,11 +26,16 @@
 package loginmon
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/itcmsgr/nftban/internal/loginmon/detector"
+	"github.com/itcmsgr/nftban/pkg/version"
 )
 
 func covModule(t *testing.T, units map[string]unitState, ok bool, paths ...string) *Module {
@@ -280,5 +285,214 @@ func TestCoverage_LogWithoutLinesIsNotWatched(t *testing.T) {
 	m.life["/v"] = fileLife{state: LifeUnverified, reason: lifeFileGone} // not decided: no fault
 	if c := covOf(t, m, "vsftpd"); c.Result != CoverageMonitored {
 		t.Errorf("vsftpd not decided: %+v", c)
+	}
+}
+
+// baseModule watches SSH in the journal and keeps its baseline in path.
+func baseModule(t *testing.T, path string, units map[string]unitState) *Module {
+	t.Helper()
+	m := covModule(t, units, true)
+	m.baseline.path = path
+	m.scanUnits()
+	return m
+}
+
+func journalLine(m *Module, now time.Time) {
+	m.activity.record(detector.SourceJournal, detector.Result{}, now)
+}
+
+func lostOf(t *testing.T, m *Module, id string) *Lost { t.Helper(); return covOf(t, m, id).Lost }
+
+func TestBaseline_WrittenOnlyOnChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", coverageBaselineName)
+	m := baseModule(t, path, map[string]unitState{"ssh": {covYes, covYes}})
+	now := time.Now()
+	m.updateBaseline(now)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("no line has arrived: nothing is confirmed")
+	}
+	if o := overall(m); o.Baseline != baselineNew || o.Lost != 0 {
+		t.Errorf("no file is no loss: %+v", o)
+	}
+	journalLine(m, now)
+	m.updateBaseline(now)
+	first, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Mode().Perm() != 0o640 {
+		t.Errorf("mode %o", first.Mode().Perm())
+	}
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{`"schema": 1`, `"ssh"`, `"MONITORED"`, `"journal"`, now.Format(baselineDay)} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s is missing in %s", want, data)
+		}
+	}
+	for i := 0; i < 5000; i++ { // an attack writes many lines
+		journalLine(m, now)
+	}
+	for i := 0; i < 20; i++ {
+		m.updateBaseline(now)
+	}
+	if same, _ := os.Stat(path); !os.SameFile(first, same) {
+		t.Error("written again without a change")
+	}
+	next := now.AddDate(0, 0, 1)
+	journalLine(m, next)
+	m.updateBaseline(next)
+	if day, _ := os.Stat(path); os.SameFile(first, day) {
+		t.Error("the last day was not kept")
+	}
+	if e := m.baseline.file.Services["ssh"]; e.Confirmed != now.Format(baselineDay) || e.LastConfirmed != next.Format(baselineDay) {
+		t.Errorf("days: %+v", e)
+	}
+}
+
+func TestBaseline_LossIsNamedAndSurvivesARestart(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	version.Version = "1.242.1"
+	path := filepath.Join(t.TempDir(), coverageBaselineName)
+	ssh := map[string]unitState{"ssh": {covYes, covYes}}
+	now := time.Now()
+	m := baseModule(t, path, ssh)
+	journalLine(m, now)
+	m.updateBaseline(now)
+
+	version.Version = "1.243.0"
+	m = baseModule(t, path, ssh) // the update
+	m.updateBaseline(now)
+	if o := overall(m); o.Baseline != baselineOK || o.Lost != 0 {
+		t.Fatalf("a restart without a line is no loss: %+v", o)
+	}
+	m.inputSources["journal"] = inputStateWatcherDown
+	m.updateBaseline(now)
+	if l := lostOf(t, m, "ssh"); l != nil {
+		t.Fatalf("one scan is not enough: %+v", l)
+	}
+	m.updateBaseline(now.Add(5 * time.Minute))
+	l := lostOf(t, m, "ssh")
+	if l == nil || l.Since != now.Unix() || l.Reason != "journal:"+inputStateWatcherDown || l.LastConfirmed != now.Format(baselineDay) ||
+		l.VersionBefore != "1.242.1" || l.Version != "1.243.0" {
+		t.Fatalf("loss: %+v", l)
+	}
+
+	m = baseModule(t, path, ssh) // another restart, not proven yet
+	m.updateBaseline(now)
+	if lostOf(t, m, "ssh") == nil || overall(m).Lost != 1 {
+		t.Fatal("the loss is forgotten after a restart")
+	}
+	journalLine(m, now)
+	m.updateBaseline(now)
+	if lostOf(t, m, "ssh") != nil {
+		t.Error("confirmed again, and still called lost")
+	}
+}
+
+func TestBaseline_StoppedAndRemovedAreNoLoss(t *testing.T) {
+	path := filepath.Join(t.TempDir(), coverageBaselineName)
+	m := baseModule(t, path, map[string]unitState{"ssh": {covYes, covYes}})
+	now := time.Now()
+	journalLine(m, now)
+	m.updateBaseline(now)
+	for _, st := range []unitState{{covYes, covNo}, {covUnverified, covUnverified}, {covNo, covNo}} {
+		m.units["ssh"] = st
+		m.updateBaseline(now)
+		if l := lostOf(t, m, "ssh"); l != nil {
+			t.Errorf("%+v is called a loss: %+v", st, l)
+		}
+	}
+	if m.baseline.file.Services["ssh"] == nil {
+		t.Error("removed after one scan: a package is missing for a moment during an update")
+	}
+	m.updateBaseline(now)
+	if f, state := loadBaseline(path); state != baselineOK || f.Services["ssh"] != nil {
+		t.Errorf("a removed service stays: %s %+v", state, f.Services["ssh"])
+	}
+}
+
+func TestBaseline_DamagedFile(t *testing.T) {
+	for name, tc := range map[string]struct{ content, state string }{
+		"empty":        {"", baselineDamaged},
+		"cut":          {`{"schema":1,"services":{"ssh":{"result":"MONI`, baselineDamaged},
+		"null entry":   {`{"schema":1,"services":{"ssh":null}}`, baselineDamaged},
+		"wrong result": {`{"schema":1,"services":{"ssh":{"result":"X","last_confirmed":"2026-12-30"}}}`, baselineDamaged},
+		"wrong day":    {`{"schema":1,"services":{"ssh":{"result":"MONITORED","last_confirmed":"y"}}}`, baselineDamaged},
+		"too large":    {strings.Repeat(" ", coverageBaselineMax+1), baselineDamaged},
+		"newer":        {`{"schema":2,"services":{}}`, baselineUnreadable},
+	} {
+		path := filepath.Join(t.TempDir(), coverageBaselineName)
+		if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m := baseModule(t, path, map[string]unitState{"ssh": {covYes, covYes}})
+		m.inputSources["journal"] = inputStateWatcherDown
+		now := time.Now()
+		m.updateBaseline(now)
+		m.updateBaseline(now)
+		if o := overall(m); o.Baseline != tc.state || o.Lost != 0 {
+			t.Errorf("%s: %+v", name, o)
+		}
+		m.inputSources["journal"] = inputStateOK
+		journalLine(m, now)
+		m.updateBaseline(now)
+		data, _ := os.ReadFile(path)
+		if _, state := loadBaseline(path); (tc.state == baselineDamaged) != (state == baselineOK) || tc.state == baselineUnreadable && string(data) != tc.content {
+			t.Errorf("%s: afterwards %s: %s", name, state, data)
+		}
+	}
+}
+
+func TestBaseline_FewerLogsAndAHostileLine(t *testing.T) {
+	d := t.TempDir()
+	m := baseModule(t, filepath.Join(d, coverageBaselineName), map[string]unitState{"nginx": {covYes, covYes}})
+	now := time.Now()
+	var logs []string
+	for i := 0; i < 7; i++ {
+		logs = append(logs, lifeLog(t, m, "webauth", detector.SourceWebAccess, filepath.Join(d, fmt.Sprintf("s%d.log", i)), now))
+	}
+	rc := lifeLog(t, m, "roundcube", detector.SourceRoundcubeErrors, filepath.Join(d, "errors.log"), now)
+	m.webSources = &WebSources{Read: logs, Limit: 64}
+	m.roundcube = &roundcubeScan{installPath: d, sources: []RoundcubeSource{{Path: rc, Kind: roundcubeKindErrors, Readable: true}}}
+	m.scanLife(now)
+	m.updateBaseline(now)
+	if e := m.baseline.file.Services["http-auth"]; e == nil || e.Logs != 7 || len(e.Places) != baselinePlaces {
+		t.Fatalf("web: %+v", e)
+	}
+	if e := m.baseline.file.Services["roundcube"]; e == nil || e.Places[0] != rc {
+		t.Fatalf("roundcube: %+v", e)
+	}
+	m.processLine(detector.SourceRoundcubeErrors, []byte("[d]: <s> IMAP Error: Login failed: new words"))
+	m.webSources.OverLimit = 3
+	m.updateBaseline(now)
+	m.updateBaseline(now)
+	if l := lostOf(t, m, "roundcube"); l != nil {
+		t.Errorf("one line that a client can write is called a loss: %+v", l)
+	}
+	if l := lostOf(t, m, "http-auth"); l == nil || l.Reason != "7 of 10 logs read" {
+		t.Errorf("web: %+v", l)
+	}
+}
+
+func TestBaseline_CannotBeWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), coverageBaselineName)
+	m := baseModule(t, path, map[string]unitState{"ssh": {covYes, covYes}})
+	now := time.Now()
+	m.updateBaseline(now) // loads: no file
+	if err := os.Symlink("/nowhere", path); err != nil {
+		t.Fatal(err)
+	}
+	journalLine(m, now)
+	m.updateBaseline(now)
+	if !m.baseline.dirty || m.baseline.reported == "" {
+		t.Error("the failure is not kept for the next scan")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m.updateBaseline(now)
+	if _, state := loadBaseline(path); state != baselineOK || m.baseline.dirty {
+		t.Errorf("not written at the next scan: %s", state)
 	}
 }

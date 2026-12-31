@@ -161,6 +161,16 @@ has "2 web access logs (e.g. /a.log): quiet." "$all" && has "/c   x.log: BROKEN.
   && ok "W10h web logs with one answer are one line; a hostile file name stays in its line" || no "W10h" "$all"
 out=$(status '{"mode":"classic"}'); has "Is each log source alive" "$out" && no "W10i block without data" "" || ok "W10i older nftband: no block"
 
+# W11 v1.243: coverage that was there and is lost
+svc='"name":"Exim","result":"NOT_MONITORED","installed":"yes","alert_only":"no","reason":"no_lines_delivered","last_confirmed":"2026-12-30"'
+cov='"overall":"NONE","monitored":0,"relevant":1'
+lost='"lost":{"since":1798620000,"reason":"no_lines_delivered","last_confirmed":"2026-12-30","version_before":"1.242.1","version":"1.243.0"}'
+out=$(status "{\"mode\":\"classic\",\"coverage\":{$cov,\"lost\":1,\"baseline\":\"ok\",\"services\":[{$svc,$lost}]}}")
+has "Exim: NOT watched (the log grows, but no line reaches NFTBan)" "$out" && has "COVERAGE LOST: watched until 2026-12-30, not as before since 2026-" "$out" && has "Reason: the log grows" "$out" \
+  && has "NFTBan was updated in between: 1.242.1 to 1.243.0." "$out" && ok "W11a a loss has its day, reason and update" || no "W11a" "$(grep -A4 'Login services on' <<<"$out")"
+out=$(status "{\"mode\":\"classic\",\"coverage\":{$cov,\"baseline\":\"damaged\",\"services\":[{$svc}]}}")
+has "COVERAGE LOST" "$out" && no "W11b a loss without evidence" "" || { has "was damaged and starts again" "$out" && ok "W11b damaged record: said, and no loss" || no "W11b" "$out"; }
+
 # W5 the ban rule states the 401 points
 has "HTTP 401 naming the user tried 8 (a 401 with no user, the" "$out" && has "browser's first request, adds 0)" "$out" \
   && ok "W5 ban rule: HTTP 401 with a user 8, without a user 0" || no "W5" "$(grep -A2 -m1 'Each failure adds' <<<"$out")"

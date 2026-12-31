@@ -177,6 +177,8 @@ type Module struct {
 	// Guarded by mu.
 	readers map[string]*fileReader
 	life    map[string]fileLife
+	// v1.243: what was confirmed per login service, on disk (coveragebaseline.go).
+	baseline coverageBaseline
 	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
 	// (set and read only by the goroutine running the scan).
 	quietResolve bool
@@ -271,6 +273,7 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 	m.status.Enabled = m.config.Enabled
 
 	m.followBanOutcome(bus)
+	m.baseline.path = filepath.Join(nftbanconf.MustLoad().DataDir, "state", coverageBaselineName)
 
 	// v1.80 Phase E: subscribe to ban events for the pipeline aggregator.
 	// When a ban is issued by the legacy scorer, the pipeline records it so

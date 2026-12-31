@@ -49,6 +49,7 @@ func (m *Module) scanFileSources(ctx context.Context) {
 	m.scanRoundcubeSources(ctx)
 	m.scanFTPSources(ctx)
 	m.scanLife(time.Now())
+	m.updateBaseline(time.Now())
 }
 
 // recordScan stores what a scan found and writes the journal line only when it changed.

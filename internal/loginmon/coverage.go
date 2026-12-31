@@ -113,6 +113,9 @@ type ServiceCoverage struct {
 	AlertOnly   string `json:"alert_only"`
 	Enforcement string `json:"enforcement_enabled"`
 	LastEvent   int64  `json:"last_event,omitempty"`
+	// v1.243 (coveragebaseline.go): the last day with a proof, and the loss since then.
+	LastConfirmed string `json:"last_confirmed,omitempty"`
+	Lost          *Lost  `json:"lost,omitempty"`
 }
 
 // CoverageReport is the coverage of login services. Relevant are the services that run here (or
@@ -124,6 +127,9 @@ type CoverageReport struct {
 	NotSupported int               `json:"not_supported"`
 	Checked      int64             `json:"checked"` // Unix seconds of the scan
 	Services     []ServiceCoverage `json:"services"`
+	// Baseline is the state of the file that Lost is compared with: ok, new, damaged, unreadable.
+	Baseline string `json:"baseline,omitempty"`
+	Lost     int    `json:"lost"` // services that were watched and are not any more
 }
 
 // unitState is what the last scan found.
@@ -243,10 +249,13 @@ func (m *Module) coverageReportLocked() *CoverageReport {
 		return nil
 	}
 	last := m.activity.services()
-	rep := &CoverageReport{Checked: m.unitsAt}
+	rep := &CoverageReport{Checked: m.unitsAt, Baseline: m.baseline.state}
 	unverified := 0
 	for _, s := range loginServices {
 		c := m.serviceCoverageLocked(s, last[s.ID])
+		if c.LastConfirmed, c.Lost = m.regressionLocked(c); c.Lost != nil {
+			rep.Lost++
+		}
 		rep.Services = append(rep.Services, c)
 		switch c.Result {
 		case CoverageMonitored:

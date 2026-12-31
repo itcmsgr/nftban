@@ -445,12 +445,13 @@ _nftban_login_web_lines() {
 # not here is not listed. This is information; it changes no health state.
 _nftban_login_coverage_lines() {
     local extra="${1:-}" name="" res="" why="" alert="" o="" m="" n="" word=""
+    local day="" since="" reason="" before="" now="" base=""
     [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
     IFS='|' read -r o m n < <(jq -r '.coverage // empty | [.overall, .monitored, .relevant] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null) || true
     [[ -n "$o" ]] || return 0
     echo ""
     echo "Login services on this server: $o ($m of $n fully watched)"
-    while IFS='|' read -r name res alert why; do
+    while IFS='|' read -r name res alert why day since reason before now; do
         [[ -n "$name" ]] || continue
         case "$res" in
             MONITORED)     word="watched" ;;
@@ -462,7 +463,17 @@ _nftban_login_coverage_lines() {
         esac
         [[ "$alert" == "yes" && ( "$res" == "MONITORED" || "$res" == "PARTIAL" ) ]] && word+=", alert only"
         echo "  $name: $word${why:+ ($(_nftban_login_reason_words "$why"))}"
-    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // "")] | map(tostring | gsub("[[:cntrl:]|]"; " ")) | join("|")' <<<"$extra" 2>/dev/null)
+        # v1.243: it was confirmed before and is not any more (coveragebaseline.go).
+        if [[ -n "$since" ]]; then
+            echo "     ⚠️  COVERAGE LOST: watched until $day, not as before since $(_nftban_login_when "$since"). Reason: $(_nftban_login_reason_words "$reason")."
+            [[ -z "$before" || "$before" == "$now" ]] || echo "        NFTBan was updated in between: $before to $now."
+        fi
+    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // ""), (.last_confirmed // ""), (.lost.since // ""), (.lost.reason // ""), (.lost.version_before // ""), (.lost.version // "")] | map(tostring | gsub("[[:cntrl:]|]"; " ")) | join("|")' <<<"$extra" 2>/dev/null)
+    base=$(jq -r '.coverage.baseline // ""' <<<"$extra" 2>/dev/null) || base=""
+    case "$base" in
+        damaged)    echo "  The record of earlier coverage was damaged and starts again: a loss before today cannot be named." ;;
+        unreadable) echo "  The record of earlier coverage cannot be read: a loss of coverage cannot be named." ;;
+    esac
     return 0
 }
 
