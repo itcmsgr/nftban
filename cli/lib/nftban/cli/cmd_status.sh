@@ -3542,7 +3542,7 @@ _status_module_coverage() {
         | def clean: tostring | gsub("[|\n]"; " ");
           def sentence: clean | if test("[.!?]$") then . else . + "." end;
           def rows: split("\n") | map(select(length > 0) | split("|"));
-          def age: tonumber | if . < 120 then "\(.) s" elif . < 7200 then "\(. / 60 | floor) min" else "\(. / 3600 | floor) h" end;
+          def age: tonumber | if 120 > . then "\(.) s" elif 7200 > . then "\(. / 60 | floor) min" else "\(. / 3600 | floor) h" end;
           def found($p): [($v.findings // [])[] | select((.code // "") | startswith($p)) | .message // ""] | first // "";
           def ans($r; $why): {result: $r, reason: ($why | sentence)};
           def seen: {source_available: "yes", source_readable: "yes", monitoring_operational: "yes"};
@@ -3758,8 +3758,8 @@ _status_dimensions() {
         input as $v | input as $cov | input as $login | input as $cfg
         | def clean: tostring | gsub("[|\n]"; " ") | sub("[. ]+$"; "");
           def list: join(", ");
-          def age: if . < 5 then "now" elif . < 120 then "\(.) s ago" elif . < 7200 then "\(. / 60 | floor) min ago"
-                   elif . < 172800 then "\(. / 3600 | floor) h ago" else "\(. / 86400 | floor) days ago" end;
+          def age: if 5 > . then "now" elif 120 > . then "\(.) s ago" elif 7200 > . then "\(. / 60 | floor) min ago"
+                   elif 172800 > . then "\(. / 3600 | floor) h ago" else "\(. / 86400 | floor) days ago" end;
           def ans($r; $why; $next; $att): {result: $r, reason: $why, next: $next, attention: $att};
         ($lines | split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: {st: .[1], why: (.[2] // ""), next: (.[3] // "-")}})
             | from_entries) as $vd
