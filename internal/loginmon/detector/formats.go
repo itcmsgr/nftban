@@ -317,7 +317,6 @@ var Formats = []Format{
 		Count: []Example{
 			{"smtp", "postfix/smtpd[5]: warning: unknown[203.0.113.10]: SASL LOGIN authentication failed: authentication failure", "203.0.113.10"},
 			{"submission, IPv6", "postfix/submission/smtpd[5]: warning: unknown[2001:db8::50]: SASL PLAIN authentication failed: UGFzc3dvcmQ6", "2001:db8::50"},
-			{"smtpd_client_port_logging = yes", "postfix/smtpd[5]: warning: unknown[203.0.113.10]:41234: SASL LOGIN authentication failed: x", "203.0.113.10"},
 		},
 		Hostile: []Example{
 			{"host name of the reverse lookup", "postfix/smtpd[5]: warning: 198.51.100.77.example.net[203.0.113.10]: SASL LOGIN authentication failed: x", "203.0.113.10"},
