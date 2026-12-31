@@ -70,8 +70,9 @@ p5_scan(){
   # selinux_loginmon_dovecot_config_v1240_test.sh P4. v1.240 (owner GO 2026-12-08): the third is
   # the web server access log (httpd_log_t:file { open read watch }, the webauth tail -F watch),
   # derived from the recorded AVCs (evidence_hold_v1240/FIX_http401_selinux). Every other file
-  # watch stays forbidden.
-  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+(exim_log_t|dovecot_var_log_t):file[[:space:]]' | grep -vxE '[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+httpd_log_t:file[[:space:]]+\{ open read watch \};')"
+  # watch stays forbidden. v1.243 (owner GO 2026-12-31): two more, each as the exact statement: logs of
+  # the type var_log_t (panel, Exim on DirectAdmin and cPanel, Roundcube), watch only, and FTP logs.
+  stmts="$(grep -vE '^[[:space:]]*#' "$f" | grep -vE '^[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+(exim_log_t|dovecot_var_log_t):file[[:space:]]' | grep -vxE '[[:space:]]*allow[[:space:]]+nftband_t[[:space:]]+httpd_log_t:file[[:space:]]+\{ open read watch \};' | grep -vxE '[[:space:]]*allow nftband_t (var_log_t:file watch|xferlog_t:file \{ getattr open read watch \});')"
   for re in "${FORBIDDEN_RE[@]}"; do
     grep -qE "$re" <<<"$stmts" && { echo "      forbidden: $re"; hit=1; }
   done
@@ -102,7 +103,8 @@ done
 for inj in 'logging_watch_all_log_dirs_path(nftband_t)' 'logging_watch_audit_log_dirs(nftband_t)' \
            'logging_watch_audit_log_files(nftband_t)' 'logging_watch_generic_log_files(nftband_t)' \
            'allow nftband_t var_log_t:dir watch;' 'allow nftband_t logfile:dir { search watch };' \
-           'allow nftband_t var_log_t:file { read watch };' 'allow nftband_t maillog_t:file { read watch };'; do
+           'allow nftband_t var_log_t:file { read watch };' 'allow nftband_t var_log_t:file { watch write };' \
+           'allow nftband_t xferlog_t:file { getattr open read watch write };' 'allow nftband_t maillog_t:file { read watch };'; do
   { cat "$TE"; echo "$inj"; } > "$_g/e.te"
   p5_scan "$_g/e.te" >/dev/null && no "C4 P5 blind to injected grant: $inj" || ok "C4 P5 detects injected: $inj"
 done

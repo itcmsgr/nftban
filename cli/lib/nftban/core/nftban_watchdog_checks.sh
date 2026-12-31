@@ -442,7 +442,7 @@ nftban_watchdog_check_conntrack() {
             _warns=$(printf '%s\n' "$_risk" | grep -c '^WARN|' || true)
             case "$_warns" in ''|*[!0-9]*) _warns=0 ;; esac
             WATCHDOG_RESULTS[sysctl_risk_warnings]="$_warns"
-            if printf '%s\n' "$_risk" | grep -q 'dead-socket risk'; then
+            if printf '%s\n' "$_risk" | grep >/dev/null 'dead-socket risk'; then
                 if watchdog_should_alert "sysctl_conntrack"; then
                     watchdog_alert "WARNING" "$(printf '%s\n' "$_risk" | grep 'dead-socket risk' | head -1 | cut -d'|' -f3)"
                 fi

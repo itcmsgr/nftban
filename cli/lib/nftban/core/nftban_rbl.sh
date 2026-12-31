@@ -1051,7 +1051,7 @@ nftban_rbl_dns_lookup() {
         # a genuine resolver/network failure (= ERROR). dig REFUSED/SERVFAIL were
         # already handled above via dns_status.
         if [[ "$resolver" == "host" ]] && \
-           printf '%s' "$dns_result" | grep -qi "not found\|NXDOMAIN\|has no .* record"; then
+           printf '%s' "$dns_result" | grep -i >/dev/null "not found\|NXDOMAIN\|has no .* record"; then
             # v1.240: same test-point trust rule as the rc 0 NXDOMAIN path below.
             _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
             echo "CLEAN"
@@ -1063,7 +1063,7 @@ nftban_rbl_dns_lookup() {
             _nftban_rbl_negative_trusted "$rbl_domain" || { echo "RESOLVER_BLOCKED"; return 0; }
             echo "CLEAN"
         elif [[ "$resolver" == "host" ]] && \
-             printf '%s' "$dns_result" | grep -qi "REFUSED"; then
+             printf '%s' "$dns_result" | grep -i >/dev/null "REFUSED"; then
             echo "RESOLVER_BLOCKED"
         else
             echo "ERROR"

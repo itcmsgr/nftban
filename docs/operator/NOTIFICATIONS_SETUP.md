@@ -60,8 +60,11 @@ A local MTA (Postfix/Exim/Sendmail) is **not required**. If `nftban health` adds
                        Note:   no local mail transport — 'mail setup' can use SMTP (curl); no local MTA required.
 ```
 
-then configure an SMTP relay in `mail.conf.local` (host, port, credentials). NFTBan sends over SMTP
+then configure an SMTP relay in `mail.conf.local` (`NFTBAN_SMTP_HOST`, port, credentials). NFTBan sends over SMTP
 directly with `curl`; no mail daemon needs to run on the host.
+
+In v1.242 the alerts of the NFTBan services need `NFTBAN_SMTP_HOST` also when a mail server runs on the
+same host: the services cannot use it. See *Known limitations* in the [CHANGELOG](../../CHANGELOG.md).
 
 ## Disk-only reports — no action required
 

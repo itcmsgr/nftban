@@ -111,7 +111,7 @@ _nft_ipc_json_error() {
 _nft_ipc_check_socat() {
     if ! command -v socat &>/dev/null; then
         echo "ERROR: socat is required for IPC communication" >&2
-        echo "Install with: dnf install socat  OR  apt install socat" >&2
+        echo "Install with: dnf, apt or zypper install socat" >&2
         return 1
     fi
     return 0

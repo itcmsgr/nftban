@@ -418,6 +418,10 @@ jobs:
           - distro: el10
             container: almalinux:10
             name_suffix: el10
+          # v1.243: one package for openSUSE Leap 16 and SLES 16
+          - distro: suse16
+            container: opensuse/leap:16.1
+            name_suffix: suse16
 
     steps:
       - name: Checkout code
@@ -440,7 +444,16 @@ jobs:
             # v1.221.1: jq is a mandatory Mode-3 (--use-prebuilt) manifest-verification
             #   dependency; file is used by the DEB/RPM parity checks. Mirrors the
             #   proven prerequisites in build-packages.yml (which already runs Mode 3).
-            dnf -y install --allowerasing rpm-build rpmdevtools tar gzip systemd-rpm-macros make curl selinux-policy-devel jq file
+            if command -v zypper >/dev/null; then
+              sed -i s,http://cdn.opensuse.org,https://cdn.opensuse.org, /etc/zypp/repos.d/*.repo /usr/share/zypp/local/service/openSUSE/repo/*.xml || true
+              for n in 1 2 3; do
+                zypper --non-interactive install rpm-build tar gzip systemd-rpm-macros make curl selinux-policy-devel jq file findutils diffutils gawk && break
+                [ \$n -lt 3 ] || exit 1
+                sleep 20; zypper --non-interactive refresh --force || true
+              done
+            else
+              dnf -y install --allowerasing rpm-build rpmdevtools tar gzip systemd-rpm-macros make curl selinux-policy-devel jq file
+            fi
 
             # Build RPM
             chmod +x packaging/build_nftban.sh
@@ -817,6 +830,7 @@ jobs:
           ASSETS_TO_REPLACE=(
             "nftban-el9-x86_64.rpm"
             "nftban-el10-x86_64.rpm"
+            "nftban-suse16-x86_64.rpm"
             "nftban-ubuntu22.04-amd64.deb"
             "nftban-ubuntu24.04-amd64.deb"
             "nftban-ubuntu26.04-amd64.deb"
@@ -895,6 +909,9 @@ jobs:
             nftban-el9-x86_64.rpm      Rocky / Alma / RHEL / CentOS Stream 9
             nftban-el10-x86_64.rpm     Rocky / Alma / RHEL / CentOS Stream 10
 
+          RPM Package (SUSE):
+            nftban-suse16-x86_64.rpm   openSUSE Leap 16 / SUSE Linux Enterprise Server 16
+
           DEB Packages (Ubuntu + Debian):
             nftban-ubuntu24.04-amd64.deb   Ubuntu 24.04 (Noble) - Tier 0
             nftban-ubuntu26.04-amd64.deb   Ubuntu 26.04 (Resolute) - Tier 0
@@ -934,6 +951,9 @@ jobs:
 
              # Rocky / Alma / RHEL / CentOS Stream 10
              wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-el10-x86_64.rpm
+
+             # openSUSE Leap 16 / SUSE Linux Enterprise Server 16
+             wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-suse16-x86_64.rpm
 
              # Ubuntu 24.04 (Noble) - Tier 0
              wget https://github.com/itcmsgr/nftban/releases/latest/download/nftban-ubuntu24.04-amd64.deb
@@ -1008,6 +1028,9 @@ jobs:
 
              # Rocky / Alma / RHEL
              sudo dnf install -y nftban-<distro>-x86_64.rpm
+
+             # openSUSE Leap (the checksum above is the check; the RPM has no signature)
+             sudo zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm
 
              # Ubuntu / Debian (apt-get update required on fresh servers)
              sudo apt-get update
@@ -1203,6 +1226,7 @@ jobs:
           |--------------|---------|------|
           | Rocky / Alma / RHEL 9 | `nftban-el9-x86_64.rpm` | Tier 0 |
           | Rocky / Alma / RHEL 10 | `nftban-el10-x86_64.rpm` | Tier 1 |
+          | openSUSE Leap 16 | `nftban-suse16-x86_64.rpm` | Tier 1 |
 
           ### DEB (amd64)
           | Distribution | Package | Tier |
@@ -1221,7 +1245,7 @@ jobs:
           cat dist/packages/RELEASE_NOTES.md
 
       # v1.221.1: assert the assembled release directory (runs on every path; the
-      # authoritative dry-run evidence). Proves 7 packages + binary + supply-chain
+      # authoritative dry-run evidence). Proves 8 packages + binary + supply-chain
       # files exist and that the DEB and RPM package byte-identical daemons.
       - name: Verify assembled release directory
         # Verifies the PRE-SLSA asset set that this workflow (Release Packages) owns.
@@ -1373,6 +1397,7 @@ jobs:
           EXPECTED_ASSETS=(
             "nftban-el9-x86_64.rpm"
             "nftban-el10-x86_64.rpm"
+            "nftban-suse16-x86_64.rpm"
             "nftban-debian12-amd64.deb"
             "nftban-debian13-amd64.deb"
             "nftban-ubuntu22.04-amd64.deb"
@@ -1566,6 +1591,10 @@ jobs:
             "rpm2cpio /tmp/release-verify/nftban-el10-x86_64.rpm | cpio -idm 2>/dev/null" || \
             GATE2_FAILURES=$((GATE2_FAILURES + 1))
 
+          check_package "nftban-suse16-x86_64.rpm" \
+            "rpm2cpio /tmp/release-verify/nftban-suse16-x86_64.rpm | cpio -idm 2>/dev/null" || \
+            GATE2_FAILURES=$((GATE2_FAILURES + 1))
+
           # Check all DEBs
           check_package "nftban-debian12-amd64.deb" \
             "dpkg-deb -x /tmp/release-verify/nftban-debian12-amd64.deb ." || \
@@ -1597,7 +1626,7 @@ jobs:
           fi
 
           echo ""
-          echo "GATE 2 PASSED: All 6 packages contain identical nftband binary"
+          echo "GATE 2 PASSED: All packages contain identical nftband binary"
           echo "Reference hash: $REFERENCE_HASH"
 
       # =====================================================================

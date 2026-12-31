@@ -374,6 +374,8 @@ USAGE:
 PROTECTION TRUTH (default):
     (no args), check, truth [--json] [--cache-status]
                             Show protection state from Go validator (default)
+                            Four separate answers: firewall protection, monitoring coverage,
+                            configuration integrity, verification freshness (--json: dimensions)
                             Four-axis truth table: config, structural, runtime, effective
                             Read-only: never repairs anything
                             --json: output frozen schema JSON
@@ -572,6 +574,21 @@ _nftban_health_forward_findings() {
     ) | jq -cs . 2>/dev/null || printf '[]'
 }
 
+# v1.243: the four dimensions, from the one function that nftban status uses (cli/cmd_status.sh). Arg: the
+# validator document. In a subshell: nothing of cmd_status.sh stays in this command. No output = not known.
+_nftban_health_dimensions() (
+    set +eE; trap - ERR
+    declare -F _status_dimensions_from_validator >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/cli/cmd_status.sh" >/dev/null 2>&1 || exit 1
+    set +eE; trap - ERR
+    ! declare -F nftban_progress_start >/dev/null 2>&1 || nftban_progress_start "coverage and settings checks" || true
+    d=$(_status_dimensions_from_validator "$1") || d=""
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
+    if [[ "${2:-}" == text ]]; then _status_dimensions_text "$d"
+    elif [[ -n "$d" ]]; then printf '%s\n' "$d"
+    else exit 1; fi
+)
+
 nftban_health_cmd_truth() {
     # V127 UX-1 item 1.2: 2nd arg is verbose_mode (default false). When false (default),
     # INFO-severity findings are filtered from the rendered text output to avoid the
@@ -634,21 +651,23 @@ nftban_health_cmd_truth() {
     local _validator_doc_ok=0
     [[ -n "$output" ]] && jq -e . >/dev/null 2>&1 <<<"$output" && _validator_doc_ok=1
     if (( validator_rc >= 3 || _validator_doc_ok == 0 )); then
-        local summary_err="${validator_err:0:500}"
+        local summary_err="${validator_err:0:500}" _dims=""
         if [[ "$json_mode" == "true" ]]; then
-            jq -n \
+            _dims=$(_nftban_health_dimensions "") || _dims=""
+            jq -n --argjson dims "${_dims:-null}" \
                 --arg bin "$validator_bin" \
                 --argjson rc "$validator_rc" \
                 --arg err "$summary_err" \
                 '{
-                    schema_version: "1.84.0",
+                    schema_version: "1.85.0",
                     status: "down",
                     truth: "failed",
-                    validator: { binary: $bin, exit_code: $rc, stderr: $err }
+                    validator: { binary: $bin, exit_code: $rc, stderr: $err },
+                    dimensions: $dims
                 }'
         else
             echo ""
-            echo "NFTBan Health — Four-Axis Truth Table"
+            echo "NFTBan Health — result of this check"
             echo "═══════════════════════════════════════════════════════════════"
             echo ""
             printf "  %-14s %s\n" "Overall:" "DOWN"
@@ -661,6 +680,7 @@ nftban_health_cmd_truth() {
                 printf '%s\n' "$summary_err" | sed 's/^/    /'
             fi
             echo ""
+            _nftban_health_dimensions "" text || true
         fi
         return 2
     fi
@@ -672,6 +692,8 @@ nftban_health_cmd_truth() {
     if [[ -n "$_schema_version" && "$_schema_version" != "$_expected_schema" ]]; then
         echo "WARNING: validator schema $_schema_version does not match expected $_expected_schema" >&2
     fi
+
+    local _validator_doc="$output"   # for the four dimensions: without what the next lines add
 
     # v1.242: the forward checks join the validator findings (text and JSON; the verdict and the exit
     # code stay the validator's; the block below is the one exception).
@@ -707,15 +729,20 @@ nftban_health_cmd_truth() {
         # v1.239.1 O1 (v1.239.0 RC R1): `findings` was not projected, so `health json` showed
         # status "degraded" with no reason (e.g. VAL-FEEDS-001, empty feed sets). Additive key;
         # the validator always emits it (an array, possibly empty).
-        local _json_rc=0
+        # v1.243: "dimensions" is new, so this document is 1.85.0; the validator document stays 1.84.0.
+        local _json_rc=0 _dims=""
+        _dims=$(_nftban_health_dimensions "$_validator_doc") || _dims=""
         echo "$output" | jq '{schema_version, status, service_state, modules, consistency, counters_phase, findings}
-            + ({counters, nft} | with_entries(select(.value != null)))' 2>/dev/null || _json_rc=$?
+            + ({counters, nft} | with_entries(select(.value != null))) + {dimensions: $dims}
+            | if .schema_version == "1.84.0" then .schema_version = "1.85.0" else . end' --argjson dims "${_dims:-null}" 2>/dev/null || _json_rc=$?
         (( _json_rc != 0 )) && return "$_json_rc"
         # The verdict is the exit code (0/1/2), as on the text path below.
         return "$validator_rc"
     fi
 
     # Text mode: render four-axis table
+    # Used by the coverage lines and by the table below: resolved once.
+    [[ "$output" != *'"observing"'* ]] || _NFTBAN_PORTSCAN_WORDS="$(nftban_module_words portscan observing)" || _NFTBAN_PORTSCAN_WORDS=""
     local status
     status=$(echo "$output" | jq -r '.status' 2>/dev/null)
     local nftband_state
@@ -736,7 +763,7 @@ nftban_health_cmd_truth() {
     fi
 
     echo ""
-    echo "NFTBan Health — Four-Axis Truth Table"
+    echo "NFTBan Health — result of this check"
     echo "═══════════════════════════════════════════════════════════════"
     echo ""
     # v1.242: switched off by the administrator (validator finding VAL-INACTIVE-001), not broken.
@@ -752,6 +779,7 @@ nftban_health_cmd_truth() {
     if nftban_fw_guide_load && [[ -n "$(nftban_fw_conflict_names 2>/dev/null)" ]]; then
         printf "  %-14s %s\n" "Conflict:" "$(nftban_fw_conflict_summary 2>/dev/null)"
     fi
+    printf '\n%s\n' "$(_nftban_health_dimensions "$_validator_doc" text)"
 
     # v1.198.2 PR-B (BUG-HEALTH-VERDICT-IGNORES-FW-TRANSITION-CRITICAL): compute
     # firewall-transition health ONCE here, BEFORE the readiness verdict, so an
@@ -855,16 +883,14 @@ nftban_health_cmd_truth() {
     fi
 
     echo ""
-    echo "  Module       Config     Structure  Runtime    Effective"
+    echo "  Module       Config     Structure  Runtime    Now"
     echo "  ───────────  ─────────  ─────────  ─────────  ─────────"
 
     # Render each standard module
     for mod in botguard ddos portscan loginmon; do
         local config structural runtime effective
-        config=$(echo "$output" | jq -r ".modules.${mod}.config // \"-\"" 2>/dev/null)
-        structural=$(echo "$output" | jq -r ".modules.${mod}.structural // \"-\"" 2>/dev/null)
-        runtime=$(echo "$output" | jq -r ".modules.${mod}.runtime // \"-\"" 2>/dev/null)
-        effective=$(echo "$output" | jq -r ".modules.${mod}.effective // \"-\"" 2>/dev/null)
+        { IFS= read -r config; IFS= read -r structural; IFS= read -r runtime; IFS= read -r effective; } \
+            < <(jq -r --arg m "$mod" '.modules[$m] | .config // "-", .structural // "-", .runtime // "-", .effective // "-"' <<<"$output" 2>/dev/null) || true
 
         # Fix null rendering
         [[ "$config" == "null" ]] && config="-"
@@ -872,7 +898,7 @@ nftban_health_cmd_truth() {
         [[ "$runtime" == "null" ]] && runtime="-"
         [[ "$effective" == "null" ]] && effective="-"
 
-        printf "  %-11s  %-9s  %-9s  %-9s  %s\n" "$mod" "$config" "$structural" "$runtime" "$effective"
+        printf "  %-11s  %-9s  %-9s  %-9s  %s\n" "$mod" "$config" "$structural" "$runtime" "$(nftban_module_words "$mod" "$effective")"
     done
 
     # v1.219.0 — HTTP Exploit Scanner (BotScan) health block. Shell-side, CHEAP-READ ONLY
@@ -888,14 +914,14 @@ nftban_health_cmd_truth() {
     echo "  ───────────  ─────────  ───────"
     for sub in manual feeds geoban; do
         local state entries
-        state=$(echo "$output" | jq -r ".modules.blacklist.${sub}.state // \"-\"" 2>/dev/null)
         # v1.235 (BUG-STATS-COUNTERS-MIXED-BASES): an ABSENT entries field is NOT
         # zero. The validator never counts feeds/geoban per source — both load into
         # the shared blacklist_ipv4/_ipv6 interval set (internal/validator/
         # module_health.go, "Feeds share blacklist_ipv4 with geoban") — and the
         # field is `omitempty`, so `// 0` rendered "feeds loaded 0" next to a
         # stats page reporting 1,396 feed entries. Only manual idle is a true 0.
-        entries=$(echo "$output" | jq -r ".modules.blacklist.${sub}.entries // \"\"" 2>/dev/null) || entries=""
+        { IFS= read -r state; IFS= read -r entries; } \
+            < <(jq -r --arg s "$sub" '.modules.blacklist[$s] | .state // "-", .entries // ""' <<<"$output" 2>/dev/null) || true
         [[ "$state" == "null" ]] && state="-"
         [[ "$entries" == "null" ]] && entries=""
         if [[ -z "$entries" ]]; then
@@ -1020,6 +1046,7 @@ nftban_health_cmd_truth() {
 
 export -f _nftban_health_ban_persistence_dirs
 export -f _nftban_health_forward_findings
+export -f _nftban_health_dimensions
 export -f nftban_health_cmd_truth
 export -f nftban_cmd_health
 

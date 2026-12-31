@@ -126,7 +126,12 @@ _nftban_module_enable_var() {
 _nftban_module_read_key() {
     local file="$1" key="$2"
     [[ -f "$file" ]] || return 0
-    grep -oP "^[[:space:]]*${key}=\"?\K[^\"]+" "$file" 2>/dev/null | tail -1
+    local out rc=0
+    out=$(grep -oP "^[[:space:]]*${key}=\"?\K[^\"]+" "$file" 2>/dev/null) || rc=$?
+    [[ -z "$out" ]] || printf '%s\n' "${out##*$'\n'}"
+    # The exit code of `grep | tail -1`, which this was: grep's own only with pipefail.
+    [[ -o pipefail ]] || rc=0
+    return "$rc"
 }
 
 # nftban_module_effective_enabled <module> [KEY]
@@ -670,6 +675,10 @@ nftban_module_resolve_plan() {
                     # of auto. Unavailable keeps its own basis (below).
                     if nftban_module_mode_unadmitted "$module" suricata >/dev/null; then
                         effective="classic"; basis="auto_suricata_mode_not_admitted"
+                    elif [[ "$module" == portscan ]]; then
+                        # v1.243 (owner decision 2026-12-31): the Suricata integration is dormant, so auto
+                        # never leaves the detector of NFTBan. PORTSCAN_MODE="suricata" still selects it.
+                        effective="classic"; basis="auto_suricata_integration_dormant"
                     else
                         effective="suricata"; basis="auto_suricata_available"
                     fi

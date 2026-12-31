@@ -44,10 +44,10 @@
 //     add it (mirroring DA's readConfiguredPort path).
 //
 //  2. TCP 8447 (Plesk Updater) is intentionally NOT control-plane.
-//     8443 is the panel surface; 8447 is the auto-installer/repository
-//     channel and may be absent on a panel that has been updated and
-//     since stopped serving 8447. Conf.d declares 8447 as part of the
-//     full TCP_IN surface; the adapter probes 8443 only.
+//     8443 is the panel surface; 8447 is the web page of the Plesk
+//     Installer. It is OPTIONAL and closed by default (owner decision
+//     2026-12-30): conf.d does not declare it, and an administrator who
+//     opened it keeps it. The adapter probes 8443 only.
 //
 // Fail-closed contract (matches DA):
 //   - Missing conf.d main.conf → RequiredPorts returns error →
@@ -272,10 +272,9 @@ func (a *adapter) RequiredPorts(ctx context.Context, exec executor.Executor) ([]
 // full-surface reachability probing is intentionally out of scope here
 // and remains the broader rebuild/validate path's responsibility.
 //
-// Note: TCP 8447 (Plesk Updater / auto-installer) is part of the
-// conf.d-declared full surface but is NOT the control plane; a
-// well-functioning Plesk host may have 8447 closed without affecting
-// panel reachability. Probing 8443 only is the correct scope.
+// Note: TCP 8447 (web page of the Plesk Installer) is optional, not
+// declared in conf.d and NOT the control plane; a well-functioning
+// Plesk host has it closed without affecting panel reachability. Probing 8443 only is the correct scope.
 func (a *adapter) ValidateReachability(ctx context.Context, exec executor.Executor) error {
 	port := defaultPort
 	if portInListenState(exec, port) {

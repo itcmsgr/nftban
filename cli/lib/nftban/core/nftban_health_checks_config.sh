@@ -83,8 +83,8 @@ nftban_health_check_config() {
             if [[ -d "$subdir" ]]; then
                 for conf_file in "$subdir"/*.conf; do
                     if [[ -f "$conf_file" ]]; then
-                        local filename; filename=$(basename "$conf_file")
-                        local relative_path; relative_path="$(basename "$subdir")/$filename"
+                        local filename="${conf_file##*/}"
+                        local relative_path="${subdir##*/}/$filename"
 
                         # All files must be readable
                         if [[ ! -r "$conf_file" ]]; then
@@ -194,6 +194,17 @@ nftban_health_check_config() {
                 [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
             fi
         fi
+    fi
+
+    # v1.243 (owner 2026-12-30): port settings that the firewall does not apply
+    # The library is loaded only inside the process substitution: it changes nothing in this shell.
+    local _cpi _cpl="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_panel_common.sh"
+    if [[ -r "$_cpl" ]]; then
+        while IFS= read -r _cpi; do
+            [[ -n "$_cpi" ]] || continue
+            config_issues+=("Port setting NOT applied by the firewall: ${_cpi}. Use: nftban port add <port> tcp in, then empty the setting")
+            [[ $status -lt $HEALTH_WARNING ]] && status=$HEALTH_WARNING
+        done < <(set +eEu; trap - ERR EXIT; source "$_cpl" >/dev/null 2>&1; nftban_panel_custom_ports_ignored 2>/dev/null)
     fi
 
     # v1.240 (owner 2026-12-07): firewall backups whose provenance is unverified
@@ -414,7 +425,7 @@ nftban_health_check_bash_completion() {
        [[ ! -f /etc/bash_completion ]]; then
         completion_issues+=("bash-completion package not installed")
         completion_issues+=("Tab completion for nftban command will not work")
-        completion_issues+=("FIX: Install bash-completion package (dnf/apt/yum install bash-completion)")
+        completion_issues+=("FIX: Install bash-completion package (dnf/apt/yum/zypper install bash-completion)")
         status=$HEALTH_WARNING
     else
         # Check if NFTBAN completion file is installed
@@ -487,14 +498,15 @@ nftban_health_check_cli_errors() {
 
     if [[ -n "$cutoff_time" ]]; then
         # Count errors in last 24 hours
-        while IFS= read -r line; do
-            if [[ "$line" =~ ERROR:\ ([0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}) ]]; then
-                local error_time="${BASH_REMATCH[1]}"
-                if [[ "$error_time" > "$cutoff_time" ]]; then
-                    ((recent_errors++)) || true
-                fi
-            fi
-        done < "$cli_error_log"
+        # v1.243: one awk pass. The shell loop took 21 s for a log of 23 MB (415000 lines), and
+        # brief, diagnostics, status and status --json all waited for it.
+        recent_errors=$(LC_ALL=C awk -v c="$cutoff_time" '
+            match($0, /ERROR: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) {
+                if ((substr($0, RSTART + 7, 19) "") > (c "")) n++
+            }
+            END { print n + 0 }' "$cli_error_log" 2>/dev/null) || recent_errors=""
+        # Not readable is not "no errors".
+        [[ "$recent_errors" =~ ^[0-9]+$ ]] || { recent_errors=-1; status=$HEALTH_WARNING; cli_issues+=("CLI error log could not be read: $cli_error_log"); }
     else
         # Fallback: count all ERROR lines
         recent_errors=$(grep -c "^ERROR:" "$cli_error_log" 2>/dev/null || true)
@@ -502,7 +514,9 @@ nftban_health_check_cli_errors() {
     fi
 
     # Evaluate error count
-    if [[ $recent_errors -eq 0 ]]; then
+    if [[ $recent_errors -lt 0 ]]; then
+        :   # said above
+    elif [[ $recent_errors -eq 0 ]]; then
         cli_issues+=("✓ No recent CLI errors")
     elif [[ $recent_errors -lt 5 ]]; then
         cli_issues+=("Found $recent_errors CLI error(s) in last 24 hours")

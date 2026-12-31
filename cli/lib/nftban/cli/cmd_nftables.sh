@@ -396,10 +396,18 @@ _nftban_nftables_converge() {
     return 0
 }
 
+# _nftban_nftables_unit_start: starts nftables.service where that does no harm; see
+# nftban_nftables_leave_alone in lib/service_control.sh. rc 1 = refused or failed, already explained.
+_nftban_nftables_unit_start() {
+    # shellcheck source=/dev/null
+    declare -F nftban_nftables_start >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" || return 1
+    nftban_nftables_start
+}
+
 _nftban_nftables_cmd_start() {
     echo "Starting nftables service..."
     local result=0
-    systemctl start "${NFTABLES_SERVICE}" || result=$?
+    _nftban_nftables_unit_start || result=$?
     if [[ $result -ne 0 ]]; then
         echo "ERROR: Failed to start nftables service" >&2
         return $result
@@ -407,7 +415,8 @@ _nftban_nftables_cmd_start() {
     # The unit loaded the boot projection; converge to the current effective
     # configuration (persisted bans, whitelist, modules) before claiming success.
     _nftban_nftables_converge start || return $?
-    echo "✓ nftables service started and NFTBan state converged"
+    if systemctl is-active --quiet "${NFTABLES_SERVICE}" 2>/dev/null; then echo "✓ nftables service started and NFTBan state converged"
+    else echo "✓ NFTBan rules loaded and converged"; fi
 }
 
 _nftban_nftables_cmd_stop() {
@@ -433,7 +442,10 @@ _nftban_nftables_restart_or_reload() {
     echo "Converging NFTBan firewall (nftables ${verb})..."
     if ! systemctl is-active --quiet "${NFTABLES_SERVICE}" 2>/dev/null; then
         echo "  ${NFTABLES_SERVICE} is not active — starting it first..."
-        systemctl start "${NFTABLES_SERVICE}" || result=$?
+        _nftban_nftables_unit_start || result=$?
+        # Beside another firewall the NFTBan rules still converge; only the unit is left alone.
+        # shellcheck disable=SC2310
+        if [[ $result -ne 0 && -n "$(nftban_nftables_conflict_units)" ]]; then result=0; fi
         if [[ $result -ne 0 ]]; then
             echo "ERROR: Failed to start ${NFTABLES_SERVICE}" >&2
             return $result
@@ -456,6 +468,13 @@ _nftban_nftables_cmd_reload() {
 
 _nftban_nftables_cmd_enable() {
     echo "Enabling nftables service at boot..."
+    # shellcheck source=/dev/null
+    declare -F nftban_nftables_conflict_units >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" || return 1
+    if [[ -n "$(nftban_nftables_conflict_units)" ]]; then
+        echo "${NFTABLES_SERVICE} was not enabled: on this system that keeps firewalld from starting at boot, also after NFTBan is removed." >&2
+        echo "  It is not needed: nftban-boot-content.service starts it at boot while NFTBan is on." >&2
+        return 1
+    fi
     systemctl enable "${NFTABLES_SERVICE}"
     local result=$?
 
@@ -521,7 +540,7 @@ _nftban_nftables_cmd_check() {
     # Check if nft binary exists
     if ! command -v nft &>/dev/null; then
         echo "ERROR: nft binary not found" >&2
-        echo "Install nftables (as root): dnf install nftables   (Debian/Ubuntu: apt install nftables)" >&2
+        echo "Install nftables (as root): dnf install nftables   (Debian/Ubuntu: apt install nftables, SUSE: zypper install nftables)" >&2
         return 1
     fi
 
@@ -652,8 +671,8 @@ nftban_cmd_nftables() {
                 || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/service_control.sh" >/dev/null 2>&1 || true
             local _loader=""
             if declare -F nftban_rules_boot_loader >/dev/null 2>&1; then _loader="$(nftban_rules_boot_loader disabled)"; fi
-            if [[ "$_loader" == nftband.service ]]; then
-                _boot="The next boot still loads them: nftband.service starts nftables.service."
+            if [[ "$_loader" == *.service ]]; then
+                _boot="The next boot still loads them: $_loader starts nftables.service."
             elif [[ "$_loader" == unknown ]]; then
                 _boot="UNKNOWN whether the next boot loads them."
             fi

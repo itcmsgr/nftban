@@ -720,7 +720,7 @@ _firewall_set_elements() {
     if ! command -v perl >/dev/null 2>&1; then
         echo "ERROR: required runtime dependency 'perl' is unavailable — service-port" >&2
         echo "  element rendering cannot be completed. Existing firewall preserved." >&2
-        echo "  Install it (EL: dnf install perl-interpreter) then retry: nftban firewall rebuild" >&2
+        echo "  Install it (EL: dnf install perl-interpreter, SUSE: zypper install perl) then retry: nftban firewall rebuild" >&2
         return 1
     fi
     csv="${csv#"${csv%%[![:space:]]*}"}"; csv="${csv%"${csv##*[![:space:]]}"}"  # trim
@@ -3169,6 +3169,9 @@ _fw_too_many_entries() {
     _FW_TOO_MANY=1
     local again="dpkg --configure -a"
     command -v dpkg >/dev/null 2>&1 || again="dnf reinstall <the nftban .rpm file>"
+    if ! command -v dpkg >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1 && [[ -x /usr/bin/zypper ]]; then
+        again="zypper install --allow-unsigned-rpm --force <the nftban .rpm file>"
+    fi
     echo "Too many entries for one load: ${BASH_REMATCH[1]}, the limit is ${BASH_REMATCH[2]} (bans, feeds and countries together)."
     echo "The old rules stay active. Do not restart the server first: after a restart the lists are empty until this is repaired."
     echo "What helps: use fewer countries (nftban geoban) or feeds (nftban feeds), then: nftban firewall rebuild"
@@ -4695,7 +4698,7 @@ _firewall_rebuild_core() {
             if command -v perl >/dev/null 2>&1; then
                 echo "  Fix: ensure ${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core is present and SSH port is detectable, then retry: nftban firewall rebuild" >&2
             else
-                echo "  Fix: install the missing 'perl' interpreter (EL: dnf install perl-interpreter), then retry: nftban firewall rebuild" >&2
+                echo "  Fix: install the missing 'perl' interpreter (EL: dnf install perl-interpreter, SUSE: zypper install perl), then retry: nftban firewall rebuild" >&2
             fi
             # PREVALIDATION_FAILED-class: no kernel mutation, no recovery marker.
             rm -f "$tmp_conf"
@@ -6134,7 +6137,7 @@ firewall_record() {
 
     # Ensure jq is available (required for JSON generation)
     if ! command -v jq &>/dev/null; then
-        echo "ERROR: jq is required for schema recording. Install with: apt install jq" >&2
+        echo "ERROR: jq is required for schema recording. Install the package jq (apt, dnf or zypper install jq)" >&2
         return 1
     fi
 
@@ -6160,10 +6163,10 @@ firewall_record() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null || true)
     local table_arr=()
-    if echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then
+    if echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV4}$"; then
         table_arr+=("\"${NFTBAN_TABLE_IPV4}\"")
     fi
-    if echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV6}$"; then
+    if echo "$existing_tables" | grep >/dev/null "^table ${NFTBAN_TABLE_IPV6}$"; then
         table_arr+=("\"${NFTBAN_TABLE_IPV6}\"")
     fi
     if [[ ${#table_arr[@]} -gt 0 ]]; then
@@ -6467,7 +6470,7 @@ _firewall_record_diff() {
     fi
 
     if ! command -v jq &>/dev/null; then
-        echo "ERROR: jq is required for schema diff. Install with: apt install jq" >&2
+        echo "ERROR: jq is required for schema diff. Install the package jq (apt, dnf or zypper install jq)" >&2
         return 1
     fi
 

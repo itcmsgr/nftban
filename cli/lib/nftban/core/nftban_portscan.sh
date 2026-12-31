@@ -255,13 +255,7 @@ _nftban_portscan_detect_mode() {
         return 0
     fi
 
-    # Auto-detect: check if Suricata is available
-    if _nftban_portscan_suricata_is_available; then
-        echo "suricata"
-        return 0
-    fi
-
-    # Fall back to classic
+    # v1.243: auto is classic, also with Suricata running (lib/module_authority.sh decides the same)
     echo "classic"
 }
 
@@ -1573,10 +1567,9 @@ nftban_portscan_status() {
     echo "  hybrid    - LEGACY, NOT SUPPORTED: resolves to unknown and refuses."
     echo "              Running both pipelines at once is an invalid state."
     echo "              Set an explicit mode to migrate."
-    echo "              Maximum coverage with redundant detection"
     echo ""
-    echo "  auto      - Auto-selects based on Suricata availability"
-    echo "              Uses suricata if available, otherwise classic"
+    echo "  auto      - Uses classic, also when Suricata runs"
+    echo "              (the Suricata integration is dormant; set suricata to choose it)"
     echo ""
 
     # ==========================================================================

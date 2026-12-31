@@ -9501,7 +9501,7 @@
     "THRESHOLD_TEMP_BAN": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "45",
+      "default": "70",
       "description": "Login scorer threshold temp ban",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9511,7 +9511,7 @@
     "THRESHOLD_ESCALATE": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "65",
+      "default": "100",
       "description": "Login scorer threshold escalate",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9521,7 +9521,7 @@
     "THRESHOLD_PERMANENT": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "100",
+      "default": "150",
       "description": "Login scorer threshold permanent",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9661,7 +9661,7 @@
     "DIRECTADMIN_LOGIN_SCORE": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "20",
+      "default": "14",
       "description": "Login scorer directadmin login score — as of v1.238 parsed but NOT applied: the detectors use fixed scores (see scorer.conf)",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9671,7 +9671,7 @@
     "CPANEL_LOGIN_SCORE": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "20",
+      "default": "14",
       "description": "Login scorer cpanel login score — as of v1.238 parsed but NOT applied: the detectors use fixed scores (see scorer.conf)",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9681,7 +9681,7 @@
     "PLESK_LOGIN_SCORE": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "20",
+      "default": "14",
       "description": "Login scorer plesk login score — as of v1.238 parsed but NOT applied: the detectors use fixed scores (see scorer.conf)",
       "introduced_in": "1.0.29",
       "category": "detection",
@@ -9701,7 +9701,7 @@
     "WORDPRESS_WPLOGIN_SCORE": {
       "type": "string",
       "$ref": "#/definitions/positive_integer",
-      "default": "20",
+      "default": "12",
       "description": "Login scorer wordpress wplogin score — as of v1.238 parsed but NOT applied: the detectors use fixed scores (see scorer.conf)",
       "introduced_in": "1.0.29",
       "category": "detection",

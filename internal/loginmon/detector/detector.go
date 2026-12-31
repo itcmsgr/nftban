@@ -88,6 +88,10 @@ type Verdict struct {
 	User       string     // Optional: username involved (empty if not extracted)
 	Service    string     // Service name (ssh, dovecot, etc.)
 
+	// Format is the message format of a failure (v1.243). Registry.DetectFrom lets it pass only
+	// when Formats has its rule for the source of the line.
+	Format FormatID
+
 	// Success marks a CONFIRMED successful login (v1.238, owner 2026-11-21: a good login must
 	// be heard, so one later typo cannot escalate). A success verdict carries no score; the
 	// scorer clears the IP's accumulated score (at most once per IP per window) and NEVER

@@ -177,7 +177,7 @@ _mail_setup_show() {
     echo "  Enabled:   ${NFTBAN_MAIL_ENABLED:-NO}"
     echo "  Recipient: ${NFTBAN_MAIL_RECIPIENT:-(not set)}"
     echo "  Method:    ${NFTBAN_MAIL_METHOD:-auto-detect}"
-    echo "  Sender:    ${NFTBAN_SENDER:-nftban@$(hostname -f)}"
+    echo "  Sender:    ${NFTBAN_SENDER:-nftban@$(timeout 2 hostname -f 2>/dev/null || hostname)}"
     echo ""
     echo "Automatic Email:"
     echo "  Daily report: $(_mail_daily_report_state)"

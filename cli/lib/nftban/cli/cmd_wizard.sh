@@ -78,10 +78,10 @@ _wizard_detect_env() {
     local open_ports
     open_ports=$(ss -lnt 2>/dev/null | awk 'NR>1 {print $4}' | sed 's/.*://' | sort -u)
 
-    echo "$open_ports" | grep -qE '^22$' && ROLE_SSH=1
-    echo "$open_ports" | grep -qE '^(80|443)$' && ROLE_WEB=1
-    echo "$open_ports" | grep -qE '^(25|465|587|993|995)$' && ROLE_MAIL=1
-    echo "$open_ports" | grep -qE '^(3306|5432|27017|6379)$' && ROLE_DB=1
+    echo "$open_ports" | grep -E >/dev/null '^22$' && ROLE_SSH=1
+    echo "$open_ports" | grep -E >/dev/null '^(80|443)$' && ROLE_WEB=1
+    echo "$open_ports" | grep -E >/dev/null '^(25|465|587|993|995)$' && ROLE_MAIL=1
+    echo "$open_ports" | grep -E >/dev/null '^(3306|5432|27017|6379)$' && ROLE_DB=1
 
     # Build detected ports strings
     SSH_PORTS="22"

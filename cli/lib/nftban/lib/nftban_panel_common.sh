@@ -154,7 +154,7 @@ _nftban_panel_check_port_in_set() {
     if [[ -n "$output" ]]; then
         # Match port as standalone number or in a list (e.g., "22, 80, 443" or "elements = { 22 }")
         # Port can appear as: standalone, comma-separated, or with spaces
-        if echo "$output" | grep -qE "(^|[^0-9])${port}([^0-9]|$)"; then
+        if echo "$output" | grep -E >/dev/null "(^|[^0-9])${port}([^0-9]|$)"; then
             return 0
         fi
     fi
@@ -278,7 +278,7 @@ _nftban_panel_check_cloudflare() {
     fi
     # Fallback: check legacy cloudflare command
     status_output=$(nftban cloudflare status 2>/dev/null) || true
-    echo "$status_output" | grep -q 'Master switch: true'
+    echo "$status_output" | grep >/dev/null 'Master switch: true'
 }
 
 # =============================================================================
@@ -306,7 +306,7 @@ _get_panel_info() {
         # Plesk (dedicated module)
         plesk_name)        echo "Plesk" ;;
         plesk_path)        echo "/usr/local/psa" ;;
-        plesk_ports)       echo "8443,8447,8880" ;;
+        plesk_ports)       echo "8443,8880" ;;  # 8447 is optional, see nftban_panel_plesk.sh
         plesk_var)         echo "PLESK" ;;
         # CWP (generic functions)
         cwp_name)          echo "CentOS Web Panel (CWP)" ;;
@@ -323,9 +323,14 @@ _get_panel_info() {
         interworx_path)    echo "/usr/local/interworx" ;;
         interworx_ports)   echo "2080,2443" ;;
         interworx_var)     echo "INTERWORX" ;;
+        # HestiaCP (v1.243: detected as "hestia"; shares the vesta port file and state name)
+        hestia_name)       echo "HestiaCP" ;;
+        hestia_path)       echo "/usr/local/hestia" ;;
+        hestia_ports)      echo "8083" ;;
+        hestia_var)        echo "VESTA" ;;
         # VestaCP/HestiaCP (generic functions)
         vesta_name)        echo "VestaCP / HestiaCP" ;;
-        vesta_path)        echo "/usr/local/vesta" ;;
+        vesta_path)        if [[ -d /usr/local/hestia ]]; then echo "/usr/local/hestia"; else echo "/usr/local/vesta"; fi ;;
         vesta_ports)       echo "8083" ;;
         vesta_var)         echo "VESTA" ;;
         # Generic server (reference config)
@@ -335,6 +340,39 @@ _get_panel_info() {
         generic_var)       echo "GENERIC" ;;
         *)                 echo "" ;;
     esac
+}
+
+# =============================================================================
+# CUSTOM PORT SETTINGS THAT ARE NOT APPLIED
+# =============================================================================
+
+# v1.243 (owner decision 2026-12-30): the firewall load (nftband, nftban sync) has never read the NFTBAN_<PANEL>_CUSTOM_* port
+# settings. They stay without effect, because applying them now could open ports on an upgrade.
+# The administrator who filled one in is told. Read as text: nothing is sourced or changed.
+# Prints "NAME=value (file)" for each filled setting, nothing otherwise.
+nftban_panel_custom_ports_ignored() {
+    local d="${NFTBAN_CONFIG_DIR:-/etc/nftban}" f line
+    for f in "$d"/conf.d/panels/*/main.conf "$d"/conf.d/panels/*/main.conf.local "$d"/nftban.conf.local; do
+        [[ -r "$f" ]] || continue
+        while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
+            if [[ "$line" =~ ^(NFTBAN_[A-Z]+_CUSTOM_(TCP|UDP)6?_(IN|OUT))=[\"\']?([0-9][0-9,:\ -]*) ]]; then
+                printf '%s=%s (%s)\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[4]% }" "${f#"$d"/}"
+            fi
+        done < "$f"
+    done
+    return 0
+}
+
+# The same as lines for the panel status. Usage: _nftban_panel_custom_ports_lines
+_nftban_panel_custom_ports_lines() {
+    local out; out="$(nftban_panel_custom_ports_ignored)"
+    [[ -n "$out" ]] || return 0
+    echo "WARNING: these port settings are NOT applied by the firewall:"
+    while IFS= read -r out; do echo "  $out"; done <<<"$out"
+    echo "  Open a port with: nftban port add <port> tcp in"
+    echo "  Then empty the setting, so that this warning ends."
+    echo ""
 }
 
 # =============================================================================
@@ -619,6 +657,7 @@ _nftban_panel_simple_status() {
         echo "  Config: NOT FOUND"
     fi
     echo ""
+    _nftban_panel_custom_ports_lines
 }
 
 # =============================================================================
@@ -746,6 +785,7 @@ export -f _nftban_panel_check_port_direction
 export -f _nftban_panel_check_port_proto
 export -f _nftban_panel_check_cloudflare
 export -f _get_panel_info
+export -f nftban_panel_custom_ports_ignored _nftban_panel_custom_ports_lines
 export -f nftban_panel_simple_help
 export -f _nftban_panel_simple_enable
 export -f _nftban_panel_simple_disable

@@ -95,6 +95,15 @@ nftban_system_enable() {
         nftables)
             local _start_rc=0
             echo "Enabling nftables management..."
+            # SUSE: the start would stop a running firewalld. Said before the setting is written.
+            if declare -F nftban_nftables_leave_alone >/dev/null; then
+                local _why _why_rc=0
+                _why=$(nftban_nftables_leave_alone) || _why_rc=$?
+                if [[ $_why_rc -eq 1 ]]; then
+                    echo "ERROR: nothing was changed: $_why" >&2
+                    return 1
+                fi
+            fi
             if declare -f _nftban_set_config &>/dev/null; then
                 _nftban_set_config "NFTABLES_ENABLED" "true"
             fi
@@ -112,20 +121,22 @@ nftban_system_enable() {
             ;;
         suricata)
             echo "Enabling Suricata IDS..."
+            # v1.243: checked first. The setting was written as "true" and the exit code was 0 without Suricata.
+            if ! command -v suricata &>/dev/null; then
+                echo "ERROR: Suricata is not installed; nothing was changed." >&2
+                echo "  Install the package suricata, then run: nftban enable suricata" >&2
+                echo "  openSUSE Leap 16.1: it is not in the main repository, only in server:monitoring." >&2
+                return 1
+            fi
             if declare -f _nftban_set_config &>/dev/null; then
                 _nftban_set_config "SURICATA_ENABLED" "true"
             fi
-            if command -v suricata &>/dev/null; then
-                systemctl enable suricata.service 2>/dev/null || true
-                if ! systemctl start suricata.service 2>/dev/null; then
-                    echo "ERROR: suricata.service was not started. See: systemctl status suricata.service" >&2
-                    return 1
-                fi
-                echo "  Suricata management enabled"
-            else
-                echo "  WARNING: Suricata not installed"
-                echo "  Install the suricata package from your distribution, then run: nftban enable suricata"
+            systemctl enable suricata.service 2>/dev/null || true
+            if ! systemctl start suricata.service 2>/dev/null; then
+                echo "ERROR: suricata.service was not started. See: systemctl status suricata.service" >&2
+                return 1
             fi
+            echo "  Suricata management enabled"
             ;;
         login)
             echo "Enabling login monitoring..."
@@ -561,11 +572,11 @@ nftban_system_status() {
     # v1.52.0: Login monitor runs inside nftband — check config + daemon
     local login_status="inactive"
     if systemctl is-active nftband >/dev/null 2>&1; then
-        local _lm_conf="${NFTBAN_CONFIG_DIR:-/etc/nftban}/conf.d/login/main.conf"
-        local _lm_en="false"
-        [[ -f "${_lm_conf}.local" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_MONITOR_ENABLED=' "${_lm_conf}.local" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" != "true" ]] && [[ -f "$_lm_conf" ]] && _lm_en=$(grep -m1 '^NFTBAN_LOGIN_MONITOR_ENABLED=' "$_lm_conf" 2>/dev/null | cut -d'"' -f2 || echo "false")
-        [[ "$_lm_en" == "true" ]] && login_status="active" || true
+        # v1.243: LOGIN_ENABLED, the key that nftband reads. The key read before exists in no file, so
+        # this always said inactive.
+        # shellcheck source=/dev/null
+        declare -F nftban_module_effective_enabled >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" || true
+        if nftban_module_effective_enabled login LOGIN_ENABLED 2>/dev/null; then login_status="active"; fi
     fi
 
     # JSON output mode

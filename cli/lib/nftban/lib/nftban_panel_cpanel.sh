@@ -36,7 +36,6 @@ Usage:
 Actions:
   enable              - Enable cPanel/WHM ports in firewall
                         • Opens all required TCP/UDP ports
-                        • Prompts for cPanel license server whitelist
                         • Creates firewall rules for IPv4 and IPv6
 
   disable             - Disable cPanel/WHM ports in firewall
@@ -46,12 +45,10 @@ Actions:
 
   status              - Show current cPanel/WHM configuration
                         • Lists enabled/disabled ports
-                        • Shows license server whitelist status
                         • Displays panel detection status
 
   report              - Generate comprehensive diagnostic report
                         • All ports (enabled/disabled)
-                        • cPanel license server whitelist status
                         • cPanel/WHM installation details
                         • Recommended security improvements
                         • Configuration file locations
@@ -59,18 +56,16 @@ Actions:
   repair              - Fix cPanel/WHM configuration issues
                         • Updates configuration files
                         • Fixes missing port rules
-                        • Re-enables license server whitelist if needed
                         • Validates all settings
 
   test                - Test cPanel/WHM connectivity and configuration
                         • Tests panel ports (2082/2083, 2086/2087)
-                        • Verifies license server whitelist
                         • Tests mail ports (SMTP, IMAP, POP3)
                         • Tests webmail ports
                         • Reports any issues found
 
 cPanel/WHM Ports Configured:
-  TCP INPUT:  20,21,25,53,80,110,143,443,465,587,993,995,2077-2080,2082,2083,2086,2087,2095,2096,8443
+  TCP INPUT:  20,21,25,53,80,110,143,443,465,587,993,995,4190,2077-2080,2082,2083,2086,2087,2095,2096,8443
   TCP OUTPUT: 20,21,25,37,43,53,80,110,113,443,587,873,993,995,2086,2087,2089,2703
   UDP INPUT:  20,21,53,80,443
   UDP OUTPUT: 20,21,53,113,123,873,6277,24441
@@ -83,9 +78,10 @@ Key Ports:
   25/587/465  - SMTP/Submission
   20/21       - FTP
 
-⚠️  cPanel License Server Whitelist:
-  cPanel licensing servers must be whitelisted for licensing to work.
-  You can enable automatic license server whitelisting during setup.
+cPanel license servers:
+  NFTBan does not whitelist them. If licensing fails, look up the current
+  addresses in the documentation of cPanel and add them yourself:
+    nftban whitelist add --static <ip>
 
 Configuration Files:
   /etc/nftban/conf.d/panels/cpanel/main.conf       - Main configuration
@@ -221,59 +217,15 @@ EOF
         return 1
     fi
 
-    # IMPORTANT WARNING: License server whitelist
-    echo "╔═══════════════════════════════════════════════════════════════════╗"
-    echo "║ ⚠️  IMPORTANT: cPanel License Server Whitelist                    ║"
-    echo "╚═══════════════════════════════════════════════════════════════════╝"
-    echo ""
-    echo "cPanel licensing servers must be whitelisted for licensing to work."
-    echo ""
-
-    # Handle license server whitelist based on configuration
-    local license_mode="${NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST:-ASK}"
-    local enable_license_whitelist="no"
-
-    case "$license_mode" in
-        YES|yes|Y|y)
-            enable_license_whitelist="yes"
-            echo "→ License server whitelist: AUTO-ENABLE (configured)"
-            ;;
-        NO|no|N|n)
-            enable_license_whitelist="no"
-            echo "→ License server whitelist: DISABLED (configured)"
-            echo "  ⚠️  WARNING: You must manually whitelist cPanel license servers!"
-            ;;
-        ASK|ask|A|a|*)
-            # Non-interactive (no TTY): default YES — cPanel licensing needs whitelist
-            if [[ ! -t 0 ]]; then
-                enable_license_whitelist="yes"
-                echo "→ License server whitelist: AUTO-ENABLE (non-interactive mode)"
-            else
-                echo "Do you want to enable cPanel license server whitelist?"
-                echo -n "Enable license server whitelist? [Y/n]: "
-                read -r response
-                case "$response" in
-                    n|N|no|NO)
-                        enable_license_whitelist="no"
-                        echo "  ⚠️  WARNING: License server whitelist NOT enabled!"
-                        echo "     cPanel licensing may fail!"
-                        ;;
-                    *)
-                        enable_license_whitelist="yes"
-                        echo "  ✓ License server whitelist will be enabled"
-                        ;;
-                esac
-            fi
-            ;;
-    esac
-    echo ""
-
-    # Enable license server whitelist if requested (placeholder for now)
-    if [[ "$enable_license_whitelist" == "yes" ]]; then
-        echo "Enabling cPanel license server whitelist..."
-        echo "  ℹ️  Note: License server whitelist implementation pending"
-        echo ""
+    # v1.243: NFTBan has never whitelisted license servers. The question that promised it is
+    # removed; NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST stays in the configuration without effect.
+    echo "cPanel license servers: NFTBan does not whitelist them."
+    echo "  If licensing fails, look up the current addresses in the documentation of cPanel"
+    echo "  and add them: nftban whitelist add --static <ip>"
+    if [[ "${NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST:-ASK}" == [Yy]* ]]; then
+        echo "  NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST is set to yes: this setting has no effect."
     fi
+    echo ""
 
     # Mark cPanel panel as enabled in state file
     echo "Enabling cPanel/WHM panel in NFTBan..."
@@ -522,6 +474,7 @@ nftban_panel_cpanel_status() {
         echo "  Config: ✗ NOT FOUND"
     fi
     echo ""
+    _nftban_panel_custom_ports_lines
 }
 
 # =============================================================================

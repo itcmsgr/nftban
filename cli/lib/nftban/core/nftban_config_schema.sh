@@ -163,7 +163,8 @@ nftban_get_effective_mode() {
 
     # If auto, detect based on suricata availability
     if [[ "$mode" == "auto" ]]; then
-        if nftban_detect_suricata; then
+        # v1.243: ddos and portscan auto is classic, as lib/module_authority.sh resolves it
+        if [[ "$module" != ddos && "$module" != portscan ]] && nftban_detect_suricata; then
             # v1.241 row 1127 (D1): login auto + Suricata is hybrid, as nftband (detectMode) and
             # the legacy monitor (core/nftban_login.sh nftban_login_detect_mode) resolve it; it
             # said suricata and skipped the LOGIN_CLASSIC_* keys that monitor still reads.
@@ -791,6 +792,86 @@ nftban_normalize_boolean() {
 # CONFIGTEST COMMAND
 # =============================================================================
 
+# Check all settings at once. Reads {"KEY": "value"} on stdin; prints the counts, the messages and, under
+# "keys", each setting that is not plainly right (names only, no value). Used by nftban_configtest and by
+# nftban_config_local_summary. Args: $1 = schema_file
+nftban_config_check_keys() {
+    # OPTIMIZED: Single jq call for batch validation
+    # Was: ~1000 keys × 5 jq calls = ~5000 jq spawns causing 30+ second timeout
+    # Now: 1 jq call completing in <1 second
+    jq -c --slurpfile schema "${1:-$NFTBAN_SCHEMA_FILE}" '
+        # The type rules of nftban_config_validate_value. They do not change the counts: configtest
+        # does not judge them. An empty value, or one built from another setting, is not judged.
+        def type_ok($p): tostring | . as $v | (($p["$ref"] // "") | sub("^#/definitions/"; "")) as $t |
+            if $v == "" or ($v | contains("$")) then true
+            elif $t == "boolean_string" then $v | ascii_downcase | test("^(true|false|yes|no|1|0|on|off)$")
+            elif $t == "positive_integer" then ($v | test("^[0-9]+$"))
+                and ($v | tonumber | . >= ($p.minimum // .) and . <= ($p.maximum // .))
+            elif $t == "path" then $v | startswith("/")
+            else true end;
+        . as $config |
+        $schema[0] as $s |
+        ($config | keys) as $config_keys |
+        ($s.properties // {}) as $props |
+        ($s.deprecated // {}) as $deprecated |
+        ($s.renamed // {}) as $renamed |
+        ($s.patternProperties // {} | keys) as $patterns |
+
+        [
+            $config_keys[] | . as $key |
+            select(startswith("_") | not) |
+            $config[$key] as $value |
+
+            if $props[$key] then
+                $props[$key] as $prop |
+                # v1.238: a property marked deprecated is reported, not counted OK
+                # (13 of 14 deprecated properties read OK before; doctor already flagged them).
+                # v1.241 row 1127: deprecation_level "notice" (LOGIN_MODE) is reported but does
+                # not change the result or the exit code: a kept old config must not fail the
+                # `nftban update` preflight (PF6 treats any non-zero validate rc as FAIL).
+                if ($prop.deprecated // false) and ($prop.deprecation_level // "") == "notice" then
+                    {key: $key, status: "notice", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated") (notice only; does not change the result)"}
+                elif ($prop.deprecated // false) then
+                    {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated")"}
+                elif ($prop.enum // null) then
+                    if ($prop.enum | index($value)) then
+                        {key: $key, status: "ok", value: $value}
+                    # v1.241 (owner 2026-12-20): invalid_level "notice" (LOGIN_ACTION_MODE) reports an
+                    # out-of-enum value without changing the result or rc (PF6 stays PASS); the
+                    # runtime has a safe fallback for it, named in invalid_notice.
+                    elif ($prop.invalid_level // "") == "notice" then
+                        {key: $key, status: "notice", msg: "NOTICE: \($key)=\($value) is invalid (must be one of: \($prop.enum | join(", "))) - \($prop.invalid_notice // "the default applies") (notice only; does not change the result)"}
+                    else
+                        {key: $key, status: "error", msg: "INVALID: \($key)=\($value) (must be one of: \($prop.enum | join(", ")))"}
+                    end
+                else
+                    {key: $key, status: "ok", value: $value, bad_type: ($value | type_ok($prop) | not)}
+                end
+            elif $deprecated[$key] then
+                {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($deprecated[$key].message // "This option is deprecated")"}
+            elif $renamed[$key] then
+                {key: $key, status: "warning", msg: "RENAMED: \($key) -> \($renamed[$key].renamed_to) (update your config)"}
+            # v1.238: custom feeds (FEED_<NAME>_<suffix read by nftban-core / the feeds CLI>)
+            elif any($patterns[]; . as $re | $key | test($re)) then
+                {key: $key, status: "ok", value: $value}
+            elif ($key | startswith("FEED_")) then
+                {key: $key, status: "unknown", msg: "UNKNOWN: \($key) (not a feed setting; a feed key is FEED_<NAME>_ followed by one of: URL, ENABLED, CATEGORY, DESCRIPTION, INTERVAL, SIZE, FORMAT, MIN_INTERVAL, CONFIDENCE_MINIMUM, LIMIT, MAX_AGE)"}
+            else
+                {key: $key, status: "unknown", msg: "UNKNOWN: \($key) (not in schema)"}
+            end
+        ] |
+        {
+            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning" or .status == "notice")) | length),
+            errors: (map(select(.status == "error")) | length),
+            warnings: (map(select(.status == "warning" or .status == "unknown")) | length),
+            notices: (map(select(.status == "notice")) | length),
+            messages: (map(select(.msg) | .msg)),
+            keys: map(select(.status != "ok" or .bad_type) | {key, status: (if .bad_type then "bad_type"
+                elif .status == "notice" and (.msg | startswith("DEPRECATED:")) then "kept" else .status end)})
+        }
+    ' 2>/dev/null
+}
+
 # Main configtest function
 # Returns: 0=OK, 1=warnings, 2=errors
 nftban_configtest() {
@@ -848,70 +929,8 @@ nftban_configtest() {
     done < <(_nftban_config_effective_files)
     local unchecked=${#unchecked_files[@]}
 
-    # OPTIMIZED: Single jq call for batch validation
-    # Was: ~1000 keys × 5 jq calls = ~5000 jq spawns causing 30+ second timeout
-    # Now: 1 jq call completing in <1 second
     local validation_result
-    validation_result=$(jq -r --slurpfile schema "$schema_file" '
-        . as $config |
-        $schema[0] as $s |
-        ($config | keys) as $config_keys |
-        ($s.properties // {}) as $props |
-        ($s.deprecated // {}) as $deprecated |
-        ($s.renamed // {}) as $renamed |
-        ($s.patternProperties // {} | keys) as $patterns |
-
-        [
-            $config_keys[] | . as $key |
-            select(startswith("_") | not) |
-            $config[$key] as $value |
-
-            if $props[$key] then
-                $props[$key] as $prop |
-                # v1.238: a property marked deprecated is reported, not counted OK
-                # (13 of 14 deprecated properties read OK before; doctor already flagged them).
-                # v1.241 row 1127: deprecation_level "notice" (LOGIN_MODE) is reported but does
-                # not change the result or the exit code: a kept old config must not fail the
-                # `nftban update` preflight (PF6 treats any non-zero validate rc as FAIL).
-                if ($prop.deprecated // false) and ($prop.deprecation_level // "") == "notice" then
-                    {key: $key, status: "notice", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated") (notice only; does not change the result)"}
-                elif ($prop.deprecated // false) then
-                    {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($prop.deprecation_notice // $prop.description // "This option is deprecated")"}
-                elif ($prop.enum // null) then
-                    if ($prop.enum | index($value)) then
-                        {key: $key, status: "ok", value: $value}
-                    # v1.241 (owner 2026-12-20): invalid_level "notice" (LOGIN_ACTION_MODE) reports an
-                    # out-of-enum value without changing the result or rc (PF6 stays PASS); the
-                    # runtime has a safe fallback for it, named in invalid_notice.
-                    elif ($prop.invalid_level // "") == "notice" then
-                        {key: $key, status: "notice", msg: "NOTICE: \($key)=\($value) is invalid (must be one of: \($prop.enum | join(", "))) - \($prop.invalid_notice // "the default applies") (notice only; does not change the result)"}
-                    else
-                        {key: $key, status: "error", msg: "INVALID: \($key)=\($value) (must be one of: \($prop.enum | join(", ")))"}
-                    end
-                else
-                    {key: $key, status: "ok", value: $value}
-                end
-            elif $deprecated[$key] then
-                {key: $key, status: "warning", msg: "DEPRECATED: \($key) - \($deprecated[$key].message // "This option is deprecated")"}
-            elif $renamed[$key] then
-                {key: $key, status: "warning", msg: "RENAMED: \($key) -> \($renamed[$key].renamed_to) (update your config)"}
-            # v1.238: custom feeds (FEED_<NAME>_<suffix read by nftban-core / the feeds CLI>)
-            elif any($patterns[]; . as $re | $key | test($re)) then
-                {key: $key, status: "ok", value: $value}
-            elif ($key | startswith("FEED_")) then
-                {key: $key, status: "unknown", msg: "UNKNOWN: \($key) (not a feed setting; a feed key is FEED_<NAME>_ followed by one of: URL, ENABLED, CATEGORY, DESCRIPTION, INTERVAL, SIZE, FORMAT, MIN_INTERVAL, CONFIDENCE_MINIMUM, LIMIT, MAX_AGE)"}
-            else
-                {key: $key, status: "unknown", msg: "UNKNOWN: \($key) (not in schema)"}
-            end
-        ] |
-        {
-            validated: (map(select(.status == "ok" or .status == "error" or .status == "warning" or .status == "notice")) | length),
-            errors: (map(select(.status == "error")) | length),
-            warnings: (map(select(.status == "warning" or .status == "unknown")) | length),
-            notices: (map(select(.status == "notice")) | length),
-            messages: (map(select(.msg) | .msg))
-        }
-    ' <<< "$effective_config" 2>/dev/null) || validation_result='{"validated":0,"errors":0,"warnings":0,"notices":0,"messages":[]}'
+    validation_result=$(nftban_config_check_keys "$schema_file" <<< "$effective_config") || validation_result='{"validated":0,"errors":0,"warnings":0,"notices":0,"messages":[]}'
 
     # Parse batch results
     validated=$(echo "$validation_result" | jq -r '.validated // 0')

@@ -40,7 +40,6 @@ Usage:
 Actions:
   enable              - Enable Plesk ports in firewall
                         • Opens all required TCP/UDP ports
-                        • Prompts for Plesk license server whitelist
                         • Creates firewall rules for IPv4 and IPv6
 
   disable             - Disable Plesk ports in firewall
@@ -50,12 +49,10 @@ Actions:
 
   status              - Show current Plesk configuration
                         • Lists enabled/disabled ports
-                        • Shows license server whitelist status
                         • Displays panel detection status
 
   report              - Generate comprehensive diagnostic report
                         • All ports (enabled/disabled)
-                        • Plesk license server whitelist status
                         • Plesk installation details
                         • Recommended security improvements
                         • Configuration file locations
@@ -63,32 +60,32 @@ Actions:
   repair              - Fix Plesk configuration issues
                         • Updates configuration files
                         • Fixes missing port rules
-                        • Re-enables license server whitelist if needed
                         • Validates all settings
 
   test                - Test Plesk connectivity and configuration
-                        • Tests panel ports (8443, 8447, 8880)
-                        • Verifies license server whitelist
+                        • Tests panel ports (8443, 8880)
                         • Tests mail ports (SMTP, IMAP, POP3)
                         • Reports any issues found
 
 Plesk Ports Configured:
-  TCP INPUT:  20,21,25,53,80,110,143,443,465,587,993,995,8443,8447,8880
-  TCP OUTPUT: 20,21,25,53,80,110,113,443,587,993,995,8443,8447
-  UDP INPUT:  20,21,53,80,443
-  UDP OUTPUT: 20,21,53,113,123
+  TCP INPUT:  20,21,25,53,80,110,143,443,465,587,993,995,4190,8443,8880
+  TCP OUTPUT: 20,21,25,53,80,110,113,443,587,993,995,8443
+  UDP INPUT:  53,443
+  UDP OUTPUT: 53,123,443
 
 Key Ports:
   8443        - Plesk Web Panel (HTTPS)
-  8447        - Plesk Update Manager
+  8447        - OPTIONAL, closed by default: web page of the Plesk Installer
+                (updates on the command line do not need it: plesk installer)
   8880        - Plesk HTTP (redirects to HTTPS)
   80/443      - HTTP/HTTPS (including QUIC/HTTP3)
   25/587/465  - SMTP/Submission
   20/21       - FTP
 
-⚠️  Plesk License Server Whitelist:
-  Plesk licensing servers must be accessible for licensing to work.
-  You can enable automatic license server whitelisting during setup.
+Plesk license servers:
+  NFTBan does not whitelist them. If licensing fails, look up the current
+  addresses in the documentation of Plesk and add them yourself:
+    nftban whitelist add --static <ip>
 
 Configuration Files:
   /etc/nftban/conf.d/panels/plesk/main.conf       - Main configuration
@@ -189,59 +186,15 @@ EOF
         echo ""
     fi
 
-    # IMPORTANT WARNING: License server whitelist
-    echo "╔═══════════════════════════════════════════════════════════════════╗"
-    echo "║ ⚠️  IMPORTANT: Plesk License Server Whitelist                     ║"
-    echo "╚═══════════════════════════════════════════════════════════════════╝"
-    echo ""
-    echo "Plesk licensing servers must be accessible for licensing to work."
-    echo ""
-
-    # Handle license server whitelist based on configuration
-    local license_mode="${NFTBAN_PLESK_AUTO_LICENSE_WHITELIST:-ASK}"
-    local enable_license_whitelist="no"
-
-    case "$license_mode" in
-        YES|yes|Y|y)
-            enable_license_whitelist="yes"
-            echo "→ License server whitelist: AUTO-ENABLE (configured)"
-            ;;
-        NO|no|N|n)
-            enable_license_whitelist="no"
-            echo "→ License server whitelist: DISABLED (configured)"
-            echo "  ⚠️  WARNING: You must manually whitelist Plesk license servers!"
-            ;;
-        ASK|ask|A|a|*)
-            # Non-interactive (no TTY): default YES — Plesk licensing needs whitelist
-            if [[ ! -t 0 ]]; then
-                enable_license_whitelist="yes"
-                echo "→ License server whitelist: AUTO-ENABLE (non-interactive mode)"
-            else
-                echo "Do you want to enable Plesk license server whitelist?"
-                echo -n "Enable license server whitelist? [Y/n]: "
-                read -r response
-                case "$response" in
-                    n|N|no|NO)
-                        enable_license_whitelist="no"
-                        echo "  ⚠️  WARNING: License server whitelist NOT enabled!"
-                        echo "     Plesk licensing may fail!"
-                        ;;
-                    *)
-                        enable_license_whitelist="yes"
-                        echo "  ✓ License server whitelist will be enabled"
-                        ;;
-                esac
-            fi
-            ;;
-    esac
-    echo ""
-
-    # Enable license server whitelist if requested (placeholder for now)
-    if [[ "$enable_license_whitelist" == "yes" ]]; then
-        echo "Enabling Plesk license server whitelist..."
-        echo "  ℹ️  Note: License server whitelist implementation pending"
-        echo ""
+    # v1.243: NFTBan has never whitelisted license servers. The question that promised it is
+    # removed; NFTBAN_PLESK_AUTO_LICENSE_WHITELIST stays in the configuration without effect.
+    echo "Plesk license servers: NFTBan does not whitelist them."
+    echo "  If licensing fails, look up the current addresses in the documentation of Plesk"
+    echo "  and add them: nftban whitelist add --static <ip>"
+    if [[ "${NFTBAN_PLESK_AUTO_LICENSE_WHITELIST:-ASK}" == [Yy]* ]]; then
+        echo "  NFTBAN_PLESK_AUTO_LICENSE_WHITELIST is set to yes: this setting has no effect."
     fi
+    echo ""
 
     # Mark Plesk panel as enabled in state file
     echo "Enabling Plesk panel in NFTBan..."
@@ -387,6 +340,28 @@ nftban_panel_plesk_disable() {
 }
 
 # =============================================================================
+# PORT 8447 (OPTIONAL)
+# =============================================================================
+
+# v1.243 (owner decision 2026-12-30): TCP 8447 serves only the web page of the Plesk Installer.
+# NFTBan does not open it and does not close it when the administrator (or an earlier version)
+# opened it. Closed is the default and not a fault. One text for status, report, repair and test.
+# Usage: _nftban_plesk_installer_port_lines <indent>
+_nftban_plesk_installer_port_lines() {
+    local in="${1:-}"
+    if _nftban_panel_check_port 8447; then
+        echo "${in}Port 8447: OPTIONAL, OPEN. NFTBan keeps it as it is."
+        echo "${in}  To close it: nftban port remove 8447"
+    else
+        echo "${in}Port 8447: OPTIONAL, CLOSED to the internet (default). No action needed."
+        echo "${in}  To open it for your address only: nftban port allow add 8447 from <your-ip>"
+    fi
+    echo "${in}  It serves the web page of the Plesk Installer (https://<server>:8447),"
+    echo "${in}  which the panel opens for updates in the browser."
+    echo "${in}  Updates on the command line do not need it: plesk installer"
+}
+
+# =============================================================================
 # STATUS
 # =============================================================================
 
@@ -426,19 +401,8 @@ nftban_panel_plesk_status() {
     fi
     echo ""
 
-    # Check Plesk Updater port (8447)
-    echo "Plesk Updater Port (8447/TCP):"
-    if ss -tlnp 2>/dev/null | grep -q ':8447 '; then
-        echo "  Listening: ✓ YES"
-    else
-        echo "  Listening: ✗ NO"
-    fi
-
-    if _nftban_panel_check_port 8447; then
-        echo "  Firewall: ✓ OPEN"
-    else
-        echo "  Firewall: ✗ CLOSED"
-    fi
+    echo "Plesk Installer Port (8447/TCP):"
+    _nftban_plesk_installer_port_lines "  "
     echo ""
 
     # v1.48.0 P3-61: Detect Plesk Firewall extension conflict
@@ -478,6 +442,7 @@ nftban_panel_plesk_status() {
         echo "  Config: ✗ NOT FOUND"
     fi
     echo ""
+    _nftban_panel_custom_ports_lines
 }
 
 # =============================================================================
@@ -542,7 +507,7 @@ nftban_panel_plesk_report() {
     echo "   ───────────────────────────────────────────────────"
 
     # Check key ports
-    local key_ports=(8443 8447 8880 80 443 25 587)
+    local key_ports=(8443 8880 80 443 25 587)
     for port in "${key_ports[@]}"; do
         local status="CLOSED"
         if _nftban_panel_check_port "$port"; then
@@ -550,6 +515,7 @@ nftban_panel_plesk_report() {
         fi
         printf "   Port %-5s: %s\n" "$port" "$status"
     done
+    _nftban_plesk_installer_port_lines "   "
     echo ""
 
     # v1.48.0 P3-61: Plesk Firewall extension
@@ -586,11 +552,6 @@ nftban_panel_plesk_report() {
     # Check Plesk port
     if ! _nftban_panel_check_port 8443; then
         recommendations+=("Open Plesk panel port: nftban panel plesk enable")
-    fi
-
-    # Check Plesk Updater port
-    if ! _nftban_panel_check_port 8447; then
-        recommendations+=("Open Plesk Updater port: nftban panel plesk enable")
     fi
 
     # v2.1: Check native login monitoring (replaces fail2ban)
@@ -650,15 +611,7 @@ nftban_panel_plesk_repair() {
         echo "✓ Plesk port (8443) open in firewall"
     fi
 
-    # Check Plesk Updater port
-    if ! _nftban_panel_check_port 8447; then
-        echo "✗ Plesk Updater port (8447) not open in firewall"
-        echo "  Run: nftban panel plesk enable"
-        # v1.19.20 FIX
-        ((repairs++)) || true
-    else
-        echo "✓ Plesk Updater port (8447) open in firewall"
-    fi
+    _nftban_plesk_installer_port_lines ""
 
     echo ""
     if [[ $repairs -eq 0 ]]; then
@@ -713,36 +666,13 @@ nftban_panel_plesk_test() {
     fi
     echo ""
 
-    # Test 3: Plesk Updater port listening
-    echo "Test 3: Plesk Updater Port (8447/TCP)"
-    if ss -tlnp 2>/dev/null | grep -q ':8447 '; then
-        echo "  ✓ PASS: Port 8447 is listening"
-        # v1.19.20 FIX
-        ((tests_passed++)) || true
-    else
-        echo "  ✗ FAIL: Port 8447 not listening"
-        echo "    Plesk Updater may not be running"
-        # v1.19.20 FIX
-        ((tests_failed++)) || true
-    fi
+    # v1.243: port 8447 is optional: stated, never counted as a pass or a failure.
+    echo "Plesk Installer Port (8447/TCP): not part of the test"
+    _nftban_plesk_installer_port_lines "  "
     echo ""
 
-    # Test 4: Plesk Updater firewall rules
-    echo "Test 4: Plesk Updater Firewall Rules (8447/TCP)"
-    if _nftban_panel_check_port 8447; then
-        echo "  ✓ PASS: Port 8447 allowed in firewall"
-        # v1.19.20 FIX
-        ((tests_passed++)) || true
-    else
-        echo "  ✗ FAIL: Port 8447 blocked by firewall"
-        echo "    Run: nftban panel plesk enable"
-        # v1.19.20 FIX
-        ((tests_failed++)) || true
-    fi
-    echo ""
-
-    # Test 5: HTTP/HTTPS ports
-    echo "Test 5: Web Server Ports (80, 443)"
+    # Test 3: HTTP/HTTPS ports
+    echo "Test 3: Web Server Ports (80, 443)"
     local web_ok=true
     for port in 80 443; do
         if _nftban_panel_check_port "$port"; then
@@ -762,8 +692,8 @@ nftban_panel_plesk_test() {
     fi
     echo ""
 
-    # Test 6: Mail ports
-    echo "Test 6: Mail Server Ports (25, 587, 465)"
+    # Test 4: Mail ports
+    echo "Test 4: Mail Server Ports (25, 587, 465)"
     local mail_ok=true
     for port in 25 587 465; do
         if _nftban_panel_check_port "$port"; then

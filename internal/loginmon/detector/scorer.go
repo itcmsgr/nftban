@@ -62,9 +62,9 @@ type BanAction struct {
 // ScorerConfig holds scoring thresholds
 type ScorerConfig struct {
 	// Thresholds (score * 100 for precision)
-	ThresholdTempBan   int32 // Score to trigger temp ban (default: 45 = 0.45)
-	ThresholdEscalate  int32 // Score to escalate ban (default: 65 = 0.65)
-	ThresholdPermanent int32 // Score for permanent ban (default: 100 = 1.00)
+	ThresholdTempBan   int32 // Score to trigger temp ban (default: 70 = 0.70)
+	ThresholdEscalate  int32 // Score to escalate ban (default: 100 = 1.00)
+	ThresholdPermanent int32 // Score for permanent ban (default: 150 = 1.50)
 
 	// Ban durations
 	TempBanDuration   time.Duration   // Initial temp ban (default: 15m)
@@ -106,9 +106,9 @@ type ScorerConfig struct {
 // DefaultScorerConfig returns production defaults
 func DefaultScorerConfig() ScorerConfig {
 	return ScorerConfig{
-		ThresholdTempBan:    45,  // 0.45
-		ThresholdEscalate:   65,  // 0.65
-		ThresholdPermanent:  100, // 1.00
+		ThresholdTempBan:    70,  // 0.70 (v1.243: 45 before, banned customers who mistyped)
+		ThresholdEscalate:   100, // 1.00
+		ThresholdPermanent:  150, // 1.50
 		TempBanDuration:     constants.LoginmonTempBanDuration,
 		EscalateDurations:   []time.Duration{2 * time.Hour, 4 * time.Hour, 12 * time.Hour, 24 * time.Hour},
 		ScoreDecayInterval:  constants.LoginmonScoreDecayInterval,

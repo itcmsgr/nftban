@@ -48,12 +48,12 @@
 cli/lib/nftban/cli/cmd_connector.sh:144:generated-header timestamp $(date -Iseconds) in connector config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:106:generated-header timestamp $(date -Iseconds) in firewall-logs config comment
 cli/lib/nftban/cli/cmd_firewall_logs.sh:134:generated-header timestamp $(date -Iseconds) in firewall-logs include comment
-cli/lib/nftban/cli/cmd_system.sh:206:generated-header timestamp $(date -Iseconds) in system file comment
-cli/lib/nftban/cli/cmd_zabbix.sh:447:generated-header timestamp $(date) in zabbix agent config comment
-cli/lib/nftban/cli/cmd_zabbix.sh:454:generated-header timestamp $(date) in zabbix agent config comment
-cli/lib/nftban/core/nftban_health_checks_security.sh:848:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
-cli/lib/nftban/core/nftban_health_fixes.sh:914:generated-header timestamp $(date -u) in health-fix file comment
-cli/lib/nftban/core/nftban_health_fixes.sh:915:generated-header host name $(hostname) in health-fix file comment
+cli/lib/nftban/cli/cmd_system.sh:217:generated-header timestamp $(date -Iseconds) in system file comment
+cli/lib/nftban/cli/cmd_zabbix.sh:451:generated-header timestamp $(date) in zabbix agent config comment
+cli/lib/nftban/cli/cmd_zabbix.sh:458:generated-header timestamp $(date) in zabbix agent config comment
+cli/lib/nftban/core/nftban_health_checks_security.sh:847:generated-header timestamp $(nftban_timestamp) in ssh-port config comment
+cli/lib/nftban/core/nftban_health_fixes.sh:916:generated-header timestamp $(date -u) in health-fix file comment
+cli/lib/nftban/core/nftban_health_fixes.sh:917:generated-header host name $(hostname) in health-fix file comment
 cli/lib/nftban/core/nftban_trust.sh:561:generated-header timestamp $(date -Iseconds) in trust file comment
 cli/lib/nftban/core/nftban_watchdog_checks.sh:627:generated-header timestamp $(date -Iseconds) in watchdog fallback comment
 cli/lib/nftban/cron/maintenance.sh:358:generated-header timestamp $(date) in ssh-port config comment

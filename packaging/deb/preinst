@@ -1281,7 +1281,7 @@ LEGACY_FOUND=0
 if command -v iptables >/dev/null 2>&1 || command -v ip6tables >/dev/null 2>&1; then
     # Differentiate iptables-nft (conflicts) vs iptables-legacy (co-exists)
     IPT_VERSION=$(iptables --version 2>/dev/null || echo "")
-    if echo "$IPT_VERSION" | grep -q "nf_tables"; then
+    if echo "$IPT_VERSION" | grep >/dev/null "nf_tables"; then
         # v1.160: soften to advisory wording (CHECK 4 remains the authoritative
         # active-conflict gate). Detection unchanged: iptables --version | grep nf_tables.
         echo "[i] INFO: iptables-nft detected (advisory)"

@@ -40,6 +40,7 @@
 package payload
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -362,6 +363,9 @@ type entry struct {
 	// category groups entries for the INFO-level staging summary
 	// (v1.98.2 R-3). Empty defaults to "other" at tally time.
 	category string
+
+	// dropLine is removed from every file of a glob entry. SUSE only: see buildEntries.
+	dropLine string
 }
 
 // buildEntries constructs the full payload destination table.
@@ -375,6 +379,13 @@ func buildEntries(distro *detect.DistroInfo) []entry {
 		// Debian policy: third-party polkit rules go under /usr/share/polkit-1/
 		// per packaging/deb/postinst convention (v1.0.19 Bug #18 fix).
 		polkitDst = "/usr/share/polkit-1/rules.d"
+	}
+
+	// SUSE's nftables.service has Conflicts=firewalld.service: with this line every start of nftband
+	// would start it and so stop a running firewalld. The RPM removes it as well (build_nftban.sh).
+	dropLine := ""
+	if distro.IsSUSE() {
+		dropLine = "Wants=nftables.service"
 	}
 
 	return []entry{
@@ -494,7 +505,7 @@ func buildEntries(distro *detect.DistroInfo) []entry {
 		// -----------------------------------------------------------------
 		// G-14-E: Systemd units + tmpfiles.d
 		// -----------------------------------------------------------------
-		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.service", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
+		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.service", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true, dropLine: dropLine},
 		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.timer", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
 		{category: "systemd", srcRel: "install/systemd", srcGlob: "*.socket", dstGlob: "/usr/lib/systemd/system", mode: 0644, policy: policyAlways, isDir: true},
 		// v1.241: nftban-rebuild-recovery.path (PID 1 starts the recovery when the marker is written).
@@ -791,6 +802,10 @@ func stageGlob(exec executor.Executor, srcDir string, e entry, log *logging.Logg
 			log.Warn("payload: read %s: %v", match, err)
 			failed++
 			continue
+		}
+
+		if e.dropLine != "" {
+			content = bytes.ReplaceAll(content, []byte("\n"+e.dropLine+"\n"), []byte("\n"))
 		}
 
 		w, err := copyIfChanged(exec, content, dstPath, e.mode, log)

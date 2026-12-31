@@ -103,8 +103,8 @@ func (d *FTPDetector) detectSource(src Source, line []byte) Result {
 	return Result{}
 }
 
-func ftpVerdict(addr netip.Addr, service string) Result {
-	return matched(Verdict{IP: addr, Reason: ReasonFTPAuthFail, ScoreDelta: 15, Service: service})
+func ftpVerdict(addr netip.Addr, service string, format FormatID) Result {
+	return matched(Verdict{IP: addr, Format: format, Reason: ReasonFTPAuthFail, ScoreDelta: 15, Service: service})
 }
 
 // isPureFTPdFailure: "(<logname>@<ip>) [WARNING] Authentication failed for user [<u>]".
@@ -135,7 +135,7 @@ func (d *FTPDetector) pureftpd(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return ftpVerdict(addr, "pure-ftpd")
+	return ftpVerdict(addr, "pure-ftpd", FormatPureFTPd)
 }
 
 // vsftpd: "[pid N] [<u>] FAIL LOGIN: Client "<ip>"" (own file, or after a vsftpd tag). The
@@ -164,7 +164,7 @@ func (d *FTPDetector) vsftpd(t []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return ftpVerdict(addr, "vsftpd")
+	return ftpVerdict(addr, "vsftpd", FormatVsftpd)
 }
 
 // proftpd: "<srv> (<host>[<ip>]) - USER <u>: no such user found from <host> [<ip>] to <l>"
@@ -175,22 +175,33 @@ func (d *FTPDetector) vsftpd(t []byte) Result {
 // "last [ip]" fallbacks are removed (both can land in the USER text).
 func (d *FTPDetector) proftpd(t []byte) Result {
 	low := bytes.ToLower(t)
-	if !bytes.Contains(low, []byte("no such user")) && !bytes.Contains(low, []byte("login failed")) &&
-		!bytes.Contains(low, []byte("authentication failed")) {
+	var format FormatID
+	switch {
+	case bytes.Contains(low, []byte("no such user")):
+		format = FormatProftpdNoUser
+	case bytes.Contains(low, []byte("login failed")):
+		format = FormatProftpdLoginFailed
+	case bytes.Contains(low, []byte("authentication failed")):
+		format = FormatProftpdAuthFailed
+	default:
 		return Result{}
 	}
-	if op := bytes.IndexByte(t, '('); op >= 0 {
+	head := t
+	if u := bytes.Index(t, []byte("USER ")); u >= 0 {
+		head = t[:u] // v1.243: a "(" in the user name does not open the session prefix
+	}
+	if op := bytes.IndexByte(head, '('); op >= 0 {
 		if cl := bytes.IndexByte(t[op:], ')'); cl > 0 {
 			inner := t[op+1 : op+cl]
 			if lb := bytes.LastIndexByte(inner, '['); lb >= 0 && bytes.HasSuffix(inner, []byte("]")) {
 				if addr, ok := parsePeer(inner[lb+1 : len(inner)-1]); ok {
-					return ftpVerdict(addr, "proftpd")
+					return ftpVerdict(addr, "proftpd", format)
 				}
 			}
 		}
 	}
 	if addr, ok := proftpdTail(t); ok {
-		return ftpVerdict(addr, "proftpd")
+		return ftpVerdict(addr, "proftpd", format)
 	}
 	return rejected(RejectAmbiguousPeer)
 }

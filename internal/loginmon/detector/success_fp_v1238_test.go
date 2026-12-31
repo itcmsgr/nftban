@@ -117,30 +117,33 @@ func TestIncidentReplayNoBan(t *testing.T) {
 	}
 }
 
-// Kept: three credential failures in a minute still ban; and after a temp ban a success
+// Kept: credential failures in a minute still ban (v1.243: six, was three); and after a temp ban a success
 // clears the score, so the next single typo does not escalate (it did: 45 + 20 = 65).
 func TestCredentialFailuresStillBanAndSuccessStopsEscalation(t *testing.T) {
 	const ip = "192.0.2.201"
 	r, s := NewRegistry(), replayScorer()
 	fail := wpLine(ip, "/wp-login.php", 200)
-	bans := feed(t, r, s, fail, fail, fail)
+	if b := feed(t, r, s, fail, fail, fail, fail, fail); len(b) != 0 {
+		t.Fatalf("5 credential failures must not ban: %+v", b[0])
+	}
+	bans := feed(t, r, s, fail)
 	if len(bans) != 1 || bans[0].Duration != s.config.TempBanDuration {
-		t.Fatalf("3 credential failures must temp-ban: %+v", bans)
+		t.Fatalf("6 credential failures must temp-ban: %+v", bans)
 	}
 	for i := 0; i < 3; i++ {
 		s.DecayScores()
 	}
-	// control: without the success the next typo escalates
+	// control: without the success the next failures escalate
 	ctl := replayScorer()
-	feed(t, r, ctl, fail, fail, fail)
+	feed(t, r, ctl, fail, fail, fail, fail, fail, fail)
 	for i := 0; i < 3; i++ {
 		ctl.DecayScores()
 	}
-	if b := feed(t, r, ctl, fail); len(b) != 1 || b[0].Duration <= ctl.config.TempBanDuration {
+	if b := feed(t, r, ctl, fail, fail, fail, fail); len(b) == 0 || b[len(b)-1].Duration <= ctl.config.TempBanDuration {
 		t.Fatalf("control: expected an escalation without a success, got %+v", b)
 	}
-	if b := feed(t, r, s, wpLine(ip, "/wp-login.php", 302), fail); len(b) != 0 {
-		t.Fatalf("after a successful login one typo escalated: %+v", b[0])
+	if b := feed(t, r, s, wpLine(ip, "/wp-login.php", 302), fail, fail, fail, fail); len(b) != 0 {
+		t.Fatalf("after a successful login four typos escalated: %+v", b[0])
 	}
 }
 
@@ -167,7 +170,7 @@ func TestRecordSuccessBounds(t *testing.T) {
 		t.Fatalf("second success inside the window must not clear: score %d", st.Score)
 	}
 	// a success never changes the ban history (ladder position)
-	bans := feed(t, r, s, fail)
+	bans := feed(t, r, s, fail, fail, fail, fail)
 	before, _ := s.GetIPState(mustAddr(t, "192.0.2.202"))
 	if len(bans) != 1 || before.BanCount != 1 {
 		t.Fatalf("expected a ban: %+v", bans)

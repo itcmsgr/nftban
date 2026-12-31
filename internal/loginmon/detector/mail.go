@@ -311,6 +311,8 @@ var (
 	mailDovecotAuthFailed = []byte("auth failed")
 	mailDovecotUser       = []byte("user=<")
 	mailDovecotRip        = []byte(", rip=")
+	mailDovecotLogin      = []byte("-login: ")
+	mailDovecotID         = []byte("ID sent: ")
 	mailPamDovecot        = []byte("pam_unix(dovecot:auth): authentication failure;")
 	mailPostfixWarning    = []byte("warning: ")
 	mailPostfixSASL       = []byte("SASL ")
@@ -346,7 +348,7 @@ func (d *MailDetector) exim(b []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonEximAuthFail, ScoreDelta: scoreDovecotFailure, Service: "exim"})
+	return matched(Verdict{IP: addr, Format: FormatEximAuthFailed, Reason: ReasonEximAuthFail, ScoreDelta: scoreDovecotFailure, Service: "exim"})
 }
 
 func (d *MailDetector) detectSource(src Source, line []byte) Result {
@@ -419,11 +421,20 @@ func isPostfixSmtpd(p []byte) bool {
 	return bytes.HasPrefix(p, []byte("postfix")) && bytes.HasSuffix(p, []byte("/smtpd"))
 }
 
-// isDovecotFailure: "auth failed" appears before the client-chosen user=<...> field.
+// isDovecotFailure: "auth failed" starts the message or is in one of a login process
+// ("<proto>-login: ..."), and appears before the client-chosen user=<...> field. The other
+// Dovecot processes log text of a client too, like the Message-ID of a delivered mail (v1.243).
+// "ID sent: ..." (imap_id_log) is what the client says about itself, before user=<...>.
 func isDovecotFailure(msg []byte) bool {
 	af := bytes.Index(msg, mailDovecotAuthFailed)
 	if af < 0 {
 		return false
+	}
+	if af > 0 {
+		k := bytes.Index(msg, mailDovecotLogin)
+		if k <= 0 || bytes.ContainsAny(msg[:k], " (<") || bytes.HasPrefix(msg[k+len(mailDovecotLogin):], mailDovecotID) {
+			return false
+		}
 	}
 	u := bytes.Index(msg, mailDovecotUser)
 	return u < 0 || af < u
@@ -489,9 +500,13 @@ func (d *MailDetector) detectDovecotLogin(msg []byte) (Verdict, bool) {
 // method=M, rip=<ip>, lip=<ip>, ..." (message after a dovecot tag). The peer is the value
 // after the LAST ", rip=": dovecot writes user=<...> first and only server fields after rip
 // (v1.239 BUG-LOGINMON-DOVECOT-FIRST-RIP-USERNAME-SPOOF; user=<x, rip=S, y> used to win).
+// v1.243: a ", rip=" on both sides of the start of user=<...> is refused: one of them is client text.
 func (d *MailDetector) dovecot(msg []byte) Result {
 	ri := bytes.LastIndex(msg, mailDovecotRip)
 	if ri < 0 {
+		return rejected(RejectAmbiguousPeer)
+	}
+	if u := bytes.Index(msg, mailDovecotUser); u >= 0 && u < ri && bytes.Contains(msg[:u], mailDovecotRip) {
 		return rejected(RejectAmbiguousPeer)
 	}
 	ipb := msg[ri+len(mailDovecotRip):]
@@ -513,7 +528,7 @@ func (d *MailDetector) dovecot(msg []byte) Result {
 		// the module confirms this summary's provenance (DovecotCountOnce, v1.240 mail3).
 		delta = 0
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
+	return matched(Verdict{IP: addr, Format: FormatDovecotAuthFailed, Reason: ReasonDovecotAuthFail, ScoreDelta: delta, Service: "dovecot",
 		Attempts: attempts})
 }
 
@@ -621,7 +636,7 @@ func (d *MailDetector) dovecotPam(msg []byte) Result {
 	if d.DovecotScoringMode() != DovecotScoreSummary {
 		delta = scoreDovecotFailure
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})
+	return matched(Verdict{IP: addr, Format: FormatDovecotPAM, Reason: ReasonDovecotPamFail, ScoreDelta: delta, Service: "dovecot", User: user})
 }
 
 // postfix handles "warning: <host>[<ip>]: SASL <mech> authentication failed: ...[,
@@ -651,7 +666,7 @@ func (d *MailDetector) postfix(msg []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
+	return matched(Verdict{IP: addr, Format: FormatPostfixSASL, Reason: ReasonPostfixSASL, ScoreDelta: scoreDovecotFailure, Service: "postfix"})
 }
 
 // extractBracketIP extracts an IP address from [x.x.x.x] format (the LAST one).

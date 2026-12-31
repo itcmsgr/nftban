@@ -74,13 +74,3 @@ func (m *Module) ftpDaemonLogGlobs(daemon string) []string {
 	}
 	return nil
 }
-
-// discoverFTPLogs returns existing, regular, non-rotated/.gz FTP log files
-// (canonicalized), bounded to the most-recently-modified webAuthMaxFiles. The root
-// daemon reads them directly (no collector/spool). Reuses the shared discoverFromGlobs
-// core (glob → canonicalize → regular-file + non-excluded filter → dedup → mtime bound)
-// — isExcludedWebLog still applies (drops .gz + trailing ".<digits>" rotated files; the
-// "error_log" exclusion is irrelevant to FTP file names).
-func (m *Module) discoverFTPLogs() []string {
-	return discoverFromGlobs(m.ftpLogGlobs())
-}

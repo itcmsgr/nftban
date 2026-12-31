@@ -134,9 +134,9 @@ test_network_binding() {
         test_result "PASS" "Listening on: $binding"
 
         # Check if localhost-only
-        if echo "$binding" | grep -q "127.0.0.1"; then
+        if echo "$binding" | grep >/dev/null "127.0.0.1"; then
             test_result "PASS" "Bound to localhost only (SECURE)"
-        elif echo "$binding" | grep -q "0.0.0.0"; then
+        elif echo "$binding" | grep >/dev/null "0.0.0.0"; then
             test_result "FAIL" "Bound to all interfaces (SECURITY RISK!)"
         else
             test_result "WARN" "Bound to specific IP: $binding"
@@ -152,7 +152,7 @@ test_network_binding() {
 
         test_result "PASS" "Listening on: $binding"
 
-        if echo "$binding" | grep -q "127.0.0.1"; then
+        if echo "$binding" | grep >/dev/null "127.0.0.1"; then
             test_result "PASS" "Bound to localhost only (SECURE)"
         else
             test_result "WARN" "Not bound to localhost"
@@ -293,7 +293,7 @@ test_nftban_metrics() {
     metrics_output=$(curl -s "http://localhost:${NODE_EXPORTER_PORT}/metrics")
 
     for metric in "${metrics_to_check[@]}"; do
-        if echo "$metrics_output" | grep -q "^${metric}"; then
+        if echo "$metrics_output" | grep >/dev/null "^${metric}"; then
             test_result "PASS" "Metric present: $metric"
         else
             test_result "WARN" "Metric missing: $metric"

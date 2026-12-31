@@ -345,10 +345,14 @@ collect_all_metrics() {
             panel="directadmin"
         elif [[ -d /usr/local/cwpsrv ]]; then
             panel="cwp"
-        elif [[ -d /usr/local/CyberPanel ]]; then
+        elif [[ -d /usr/local/CyberCP ]]; then
             panel="cyberpanel"
         elif command -v hestia &>/dev/null || [[ -d /usr/local/hestia ]]; then
             panel="hestia"
+        elif [[ -d /usr/local/vesta ]]; then
+            panel="vesta"
+        elif [[ -d /usr/local/interworx ]]; then
+            panel="interworx"
         fi
         metrics+="nftban_panel_info{panel=\"$panel\"} 1\n"
         # Zabbix string metric for host inventory
@@ -1606,7 +1610,7 @@ collect_all_metrics() {
         # --- Server Inventory Metrics (for Zabbix host inventory auto-population) ---
         # Hostname and FQDN
         server_hostname=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "unknown")
-        server_fqdn=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
+        server_fqdn=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
         metrics+="nftban_server_hostname_info{hostname=\"$server_hostname\"} 1\n"
         metrics+="nftban_server_fqdn_info{fqdn=\"$server_fqdn\"} 1\n"
 
@@ -1934,7 +1938,7 @@ collect_all_metrics() {
     # nodename source), plus a literal "unknown" last-resort guard so the
     # exporter never exits 127 on this line regardless of host shape.
     local hostname
-    hostname=$(hostname -f 2>/dev/null \
+    hostname=$(timeout 2 hostname -f 2>/dev/null \
         || hostname 2>/dev/null \
         || hostnamectl --static 2>/dev/null \
         || uname -n 2>/dev/null \

@@ -80,6 +80,13 @@ install_via_package() {
                 return 1
             }
             ;;
+        opensuse-leap|sles)
+            print_info "Installing Prometheus via zypper..."
+            zypper --non-interactive install golang-github-prometheus-prometheus || {
+                print_error "Package installation failed"
+                return 1
+            }
+            ;;
         *)
             print_error "Package installation not available for $distro"
             return 1

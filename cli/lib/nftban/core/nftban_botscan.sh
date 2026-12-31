@@ -1532,13 +1532,13 @@ nftban_botscan_verify_crawler() {
             dig)      ptr=$(timeout "$to" dig +short -x "$ip" 2>/dev/null | sed 's/\.$//' | head -1) ;;
             nslookup) ptr=$(timeout "$to" nslookup -type=PTR "$ip" 2>/dev/null | grep -oiE 'name = [^ ]+' | awk '{print $3}' | sed 's/\.$//' | head -1) ;;
         esac
-        if [[ -n "$ptr" ]] && printf '%s' "$ptr" | grep -qiE "$suffix"; then
+        if [[ -n "$ptr" ]] && printf '%s' "$ptr" | grep -iE >/dev/null "$suffix"; then
             case "$resolver" in
                 host)     fwd=$(timeout "$to" host "$ptr" 2>/dev/null | grep -oiE 'address[: ] *[0-9a-f:.]+' | grep -oiE '[0-9a-f:.]+$') ;;
                 dig)      fwd=$({ timeout "$to" dig +short A "$ptr" 2>/dev/null; timeout "$to" dig +short AAAA "$ptr" 2>/dev/null; } | sed 's/\.$//') ;;
                 nslookup) fwd=$(timeout "$to" nslookup "$ptr" 2>/dev/null | grep -oiE 'address: [0-9a-f:.]+' | awk '{print $2}') ;;
             esac
-            if printf '%s\n' "$fwd" | grep -qxF "$ip"; then verdict="OK"; else verdict="BAD"; fi
+            if printf '%s\n' "$fwd" | grep -xF >/dev/null "$ip"; then verdict="OK"; else verdict="BAD"; fi
         else
             verdict="BAD"
         fi

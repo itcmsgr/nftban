@@ -92,7 +92,7 @@ COMMANDS:
     stats               Show port scan statistics
     sync                Sync port scan logs from the journal
     test                Test port scan detection rules
-    mode                Show or set detection mode (auto|classic|suricata|hybrid)
+    mode                Show or set detection mode (auto|classic|suricata)
     config              Show current configuration settings
     reload              Reload detection (disable + re-enable with fresh config)
     help                Show this help message

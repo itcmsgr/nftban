@@ -70,7 +70,7 @@ func InstallMissing(exec executor.Executor, distro *detect.DistroInfo, log *logg
 	}
 
 	// Determine package manager based on distro
-	isRPM := isRPMFamily(distro.ID)
+	isRPM := isRPMFamily(distro.ID) || distro.IsSUSE()
 	var pkgs []string
 	if isRPM {
 		pkgs = dedup(missingRPM)
@@ -81,7 +81,7 @@ func InstallMissing(exec executor.Executor, distro *detect.DistroInfo, log *logg
 	log.Info("installing missing packages: %s", strings.Join(pkgs, " "))
 
 	if isRPM {
-		if err := installRPM(exec, pkgs, log); err != nil {
+		if err := installRPM(exec, pkgs, distro.IsSUSE(), log); err != nil {
 			log.Warn("RPM package install failed: %v", err)
 		}
 	} else {
@@ -121,8 +121,21 @@ func isRPMFamily(distroID string) bool {
 	}
 }
 
-// installRPM uses dnf (preferred) or yum to install packages.
-func installRPM(exec executor.Executor, pkgs []string, log *logging.Logger) error {
+// installRPM uses dnf (preferred) or yum to install packages; on openSUSE/SLES
+// (suse=true) it uses zypper, the only package manager those hosts ship.
+func installRPM(exec executor.Executor, pkgs []string, suse bool, log *logging.Logger) error {
+	if suse {
+		if !exec.CommandExists("zypper") {
+			return fmt.Errorf("zypper not available")
+		}
+		args := append([]string{"--non-interactive", "install"}, pkgs...)
+		log.Debug("running: zypper %s", strings.Join(args, " "))
+		res := exec.RunTimeout(120*time.Second, "zypper", args...)
+		if res.ExitCode != 0 {
+			return fmt.Errorf("zypper install failed (exit %d): %s", res.ExitCode, res.Stderr)
+		}
+		return nil
+	}
 	// Prefer dnf over yum
 	pkgMgr := "dnf"
 	if !exec.CommandExists("dnf") {

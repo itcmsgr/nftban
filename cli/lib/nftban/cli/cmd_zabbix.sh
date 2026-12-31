@@ -335,6 +335,10 @@ _cmd_zabbix_setup() {
         case "$distro_id" in
             debian|ubuntu) apt-get install -y ncat &>/dev/null && echo "  [OK] ncat installed" || prereq_warnings+="  [WARN] apt install ncat failed\n" ;;
             centos|rhel|rocky|almalinux|fedora) dnf install -y nmap-ncat &>/dev/null && echo "  [OK] ncat installed" || prereq_warnings+="  [WARN] dnf install nmap-ncat failed\n" ;;
+            opensuse-leap|sles)
+                # shellcheck source=/dev/null
+                if ( source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/nftban_distro_config.sh" && nftban_distro_install_packages "$(nftban_distro_get_package ncat)" ) &>/dev/null; then echo "  [OK] nc installed"
+                else prereq_warnings+="  [WARN] zypper install netcat-openbsd failed\n"; fi ;;
             *) prereq_warnings+="  [WARN] Install ncat for Zabbix: apt/dnf install ncat\n" ;;
         esac
     fi
@@ -384,7 +388,7 @@ _cmd_zabbix_setup() {
 
     # Auto-detect hostname if needed
     if [[ "$hostname" == "auto" ]]; then
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     # Write config
@@ -527,7 +531,7 @@ _cmd_zabbix_status() {
     # Get actual hostname if auto
     local actual_hostname="$hostname"
     if [[ "$hostname" == "auto" ]]; then
-        actual_hostname=$(hostname -f 2>/dev/null || hostname)
+        actual_hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     if [[ "$json" == "true" ]]; then
@@ -632,7 +636,7 @@ EOF
         echo "  zabbix_sender: ✅ $sender_version"
     else
         echo "  zabbix_sender: ⚠️  Not installed (using native protocol)"
-        echo "                 Install: apt install zabbix-sender  # or yum/dnf"
+        echo "                 Install: apt install zabbix-sender  # or yum/dnf; SUSE: its repository has zabbix-agent only"
     fi
     echo ""
 
@@ -735,7 +739,7 @@ _cmd_zabbix_test() {
 
         # Resolve hostname if auto
         if [[ "$hostname" == "auto" ]]; then
-            hostname=$(hostname -f 2>/dev/null || hostname)
+            hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
         fi
 
         if command -v zabbix_sender &>/dev/null; then
@@ -743,9 +747,9 @@ _cmd_zabbix_test() {
             result=$(zabbix_sender -z "$server" -p "$port" -s "$hostname" \
                 -k "nftban.test" -o "1" 2>&1) || true
 
-            if echo "$result" | grep -q "processed: 1"; then
+            if echo "$result" | grep >/dev/null "processed: 1"; then
                 [[ "$verbose" == "true" ]] && echo "      ✅ OK (metric accepted)"
-            elif echo "$result" | grep -q "failed: 0"; then
+            elif echo "$result" | grep >/dev/null "failed: 0"; then
                 [[ "$verbose" == "true" ]] && echo "      ⚠️  Sent (item may not exist in Zabbix)"
             else
                 [[ "$quiet" != "true" ]] && _zabbix_print_warning "Test metric sent but may not be processed"
@@ -793,7 +797,7 @@ _cmd_zabbix_push() {
 
     # Resolve hostname if auto
     if [[ "$hostname" == "auto" ]]; then
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     fi
 
     # v1.241: the exporter reads the same files and skips Zabbix when it is not "true"; the push

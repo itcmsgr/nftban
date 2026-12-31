@@ -1,11 +1,10 @@
 # Metrics truth
 
-**Last verified: v1.218.5.**
+**Last verified: v1.242.1 (against the source code).**
 
 This page explains what NFTBan's metrics layer is, where its data lives, and — importantly — what it
 does and does not prove. It is a reference for reading metrics correctly, not a tuning guide, and it
-does not change any metrics behavior. Known exporter defects are noted and routed to the metrics lane,
-not fixed here.
+does not change any metrics behavior.
 
 ## Prerequisites
 
@@ -88,20 +87,16 @@ keep in mind:
   regardless of real state. Use `nftban validate` and `nft list tables` to judge protection, not the
   HTTP health route.
 
-## 6. Known metrics defects — tracked in the metrics lane
+## 6. Known metrics caveats
 
-These are open items owned by the observability/metrics lane, not by this doc. They are listed here so
-operators reading metrics know the caveats; the fixes are scoped and gated separately.
-
-- **`EXPORTER-PROM-MULTIWRITER` (P1):** the Go collector and the shell exporter can write the same
-  `nftban.prom` without a shared lock. Tracked in the metrics lane
-  (`NFTBAN_ROADMAP/NFTBAN_PENDINGS_AND_BUGS_CURRENT.md`, Cluster D).
+- **`nftban.prom` has one writer.** As of v1.241 only the unified exporter writes it.
+  `nftban-core metrics export` refuses that file name (`cmd/nftban-core/cmd_metrics.go`). Up to v1.240
+  two programs could write the file (`EXPORTER-PROM-MULTIWRITER`, closed).
 - **`DAEMON-HTTP-HEALTH-ALWAYS-OK` (P3):** the daemon `/health` route is hardcoded to `ok`
   (`cmd/nftband/daemon_http.go`), which is why kernel/validator checks — not HTTP `/health` — are the
-  posture truth. Tracked in the same lane.
+  posture truth.
 
-Report new metrics-accuracy issues to the metrics lane rather than working around them in
-integrations.
+Report new metrics-accuracy issues on GitHub rather than working around them in integrations.
 
 ## Failure modes and caveats
 

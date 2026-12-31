@@ -20,7 +20,7 @@ import (
 )
 
 func capScorer() *Scorer {
-	cfg := DefaultScorerConfig()
+	cfg := fixedLimits()
 	cfg.RecentBanWindow = 0 // every threshold decision is evaluated (no ban-storm suppression)
 	return NewScorer(cfg)
 }

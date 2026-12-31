@@ -174,7 +174,7 @@ nftban_health_check_nftables_security() {
             local all_accept=true
             local chain_policies
             chain_policies=$(nft list table inet filter 2>/dev/null | grep -E 'policy (accept|drop)' || true)
-            if [[ -n "$chain_policies" ]] && echo "$chain_policies" | grep -q 'policy drop'; then
+            if [[ -n "$chain_policies" ]] && echo "$chain_policies" | grep >/dev/null 'policy drop'; then
                 all_accept=false
             fi
 
@@ -538,6 +538,7 @@ nftban_health_check_polkit() {
         polkit_issues+=("Polkit not installed - privilege separation unavailable")
         polkit_issues+=("FIX (Debian/Ubuntu): apt install polkitd  (or policykit-1 on older releases)")
         polkit_issues+=("FIX (RHEL/Rocky/Fedora): dnf install polkit")
+        polkit_issues+=("FIX (openSUSE/SLES): zypper install polkit")
         # Downgrade to WARNING if running as root (polkit optional for root)
         if [[ $EUID -eq 0 ]]; then
             polkit_issues+=("INFO: Running as root - polkit is optional unless enabling group access")
@@ -684,14 +685,12 @@ nftban_health_check_systemd_hardening() {
         fi
     done
 
-    # Scan each unit for NoNewPrivileges=false
-    for unit_file in "${nftban_units[@]}"; do
-        if grep -qE '^\s*NoNewPrivileges\s*=\s*false\s*$' "$unit_file" 2>/dev/null; then
-            local unit_name
-            unit_name=$(basename "$unit_file")
-            units_with_nnp_false+=("$unit_name")
-        fi
-    done
+    # Scan all units for NoNewPrivileges=false (one grep; it names the files that match)
+    if [[ ${#nftban_units[@]} -gt 0 ]]; then
+        while IFS= read -r unit_file; do
+            units_with_nnp_false+=("${unit_file##*/}")
+        done < <(grep -lE '^\s*NoNewPrivileges\s*=\s*false\s*$' "${nftban_units[@]}" 2>/dev/null || true)
+    fi
 
     # Report NoNewPrivileges=false findings
     if [[ ${#units_with_nnp_false[@]} -gt 0 ]]; then
@@ -940,8 +939,8 @@ EOF
         fi
         # v1.25.0: Only check elements section — empty set has no "elements" line
         # grep against full nft output could false-match on metadata or fail on empty set
-        if [[ -n "$nft_tcp_ports" ]] && echo "$nft_tcp_ports" | grep -q "elements"; then
-            if ! echo "$nft_tcp_ports" | grep -qw "$current_ssh_port"; then
+        if [[ -n "$nft_tcp_ports" ]] && echo "$nft_tcp_ports" | grep >/dev/null "elements"; then
+            if ! echo "$nft_tcp_ports" | grep -w >/dev/null "$current_ssh_port"; then
                 ssh_issues+=("WARNING: SSH port $current_ssh_port NOT in nftables tcp_ports_in set")
                 ssh_issues+=("Fix: nftban firewall reload")
                 status=$HEALTH_ERROR
@@ -949,7 +948,7 @@ EOF
 
             # Check for stale old SSH port in firewall (cleanup detection)
             if [[ -n "$old_ssh_port" ]]; then
-                if echo "$nft_tcp_ports" | grep -qw "$old_ssh_port"; then
+                if echo "$nft_tcp_ports" | grep -w >/dev/null "$old_ssh_port"; then
                     ssh_issues+=("CLEANUP: Old SSH port $old_ssh_port still in firewall tcp_ports_in set")
                     ssh_issues+=("Run 'nftban firewall reload' to remove old port")
                     [[ $status -eq $HEALTH_OK ]] && status=$HEALTH_WARNING
@@ -1022,6 +1021,9 @@ nftban_health_check_nft_schema() {
     fi
 
     local errors=0
+    # One read of the two tables for the set, chain and flag checks below.
+    local _NFTBAN_NFT_FACTS
+    _NFTBAN_NFT_FACTS=$(_nftban_nft_table_facts)
 
     # 1. Validate tables exist
     if output=$(nftban_nft_validate_tables 2>&1); then
@@ -1067,7 +1069,7 @@ nftban_health_check_nft_schema() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             schema_issues+=("Legacy table present: ${deprecated_table}")
         fi
     done
@@ -1420,6 +1422,18 @@ nftban_health_check_boot_safety() {
 # If portscan is after the SYN meter, TCP detection is structurally dead
 # because the meter accepts all slow SYN traffic before portscan sees it.
 
+# _nftban_health_line_of <variable> <text> <word>: sets the variable to the number of the first line
+# that contains the word (as grep -n | head -1), or to nothing.
+_nftban_health_line_of() {
+    local _line _n=0
+    printf -v "$1" ''
+    while IFS= read -r _line; do
+        _n=$((_n + 1))
+        if [[ "$_line" == *"$3"* ]]; then printf -v "$1" '%d' "$_n"; return 0; fi
+    done <<< "$2"
+    return 0
+}
+
 nftban_health_check_portscan_placement() {
     local status=$HEALTH_OK
     local issues=()
@@ -1438,8 +1452,8 @@ nftban_health_check_portscan_placement() {
 
         chain_rules=$(nft -a list chain ${family} nftban input 2>/dev/null) || continue
 
-        jump_idx=$(echo "$chain_rules" | grep -n "jump portscan_detection" | cut -d: -f1 | head -1) || true
-        meter_idx=$(echo "$chain_rules" | grep -n "${meter_name}" | cut -d: -f1 | head -1) || true
+        _nftban_health_line_of jump_idx "$chain_rules" "jump portscan_detection"
+        _nftban_health_line_of meter_idx "$chain_rules" "$meter_name"
 
         if [[ -z "$jump_idx" ]]; then
             issues+=("ERROR: Portscan enabled but ${family} jump rule missing — detection inactive")
@@ -1496,8 +1510,8 @@ nftban_health_check_module_jump_placement() {
             IFS='|' read -r chain anchor_grep desc <<< "$mod_entry"
 
             # Find jump position (line number in chain output)
-            jump_idx=$(echo "$chain_rules" | grep -n "jump ${chain}" | cut -d: -f1 | head -1) || true
-            anchor_idx=$(echo "$chain_rules" | grep -n "${anchor_grep}" | cut -d: -f1 | head -1) || true
+            _nftban_health_line_of jump_idx "$chain_rules" "jump ${chain}"
+            _nftban_health_line_of anchor_idx "$chain_rules" "$anchor_grep"
 
             # Skip if jump does not exist (module may not be enabled)
             [[ -z "$jump_idx" ]] && continue
@@ -1598,8 +1612,10 @@ nftban_health_check_anchor_integrity() {
     # Replaces shell invariant validator with Go validator findings.
     local _go_validator="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-validate"
     if [[ -x "$_go_validator" ]] && command -v jq >/dev/null 2>&1; then
-        local _val_json
-        _val_json=$("$_go_validator" --json 2>/dev/null || true)
+        # nftban status --json has the validator document of this run already (as root the same call).
+        local _val_json=""
+        [[ $EUID -ne 0 ]] || _val_json="${_NFTBAN_VALIDATOR_CACHE:-}"
+        [[ -n "$_val_json" ]] || _val_json=$("$_go_validator" --json 2>/dev/null || true)
         if [[ -n "$_val_json" ]]; then
             local _val_status
             _val_status=$(echo "$_val_json" | jq -r '.status' 2>/dev/null)
@@ -2073,7 +2089,7 @@ export -f nftban_health_check_protection nftban_health_check_memory_protection
 export -f nftban_health_check_polkit nftban_health_check_systemd_hardening
 export -f nftban_health_check_ssh_port nftban_health_check_nft_schema
 export -f nftban_health_check_set_sizes nftban_health_check_boot_safety
-export -f nftban_health_check_portscan_placement nftban_health_check_module_jump_placement
+export -f _nftban_health_line_of nftban_health_check_portscan_placement nftban_health_check_module_jump_placement
 export -f nftban_health_check_anchor_integrity nftban_health_check_kernel_parity
 export -f nftban_health_check_firewall_transition nftban_health_check_forward_egress
 export -f nftban_health_check_forward_route_subnet

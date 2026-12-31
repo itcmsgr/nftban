@@ -456,6 +456,7 @@ metrics_remote_submission_wired_v1229_10_test	cli/lib/nftban/tests/metrics_remot
 metrics_status_verdict_paths_v1241_test	cli/lib/nftban/tests/metrics_status_verdict_paths_v1241_test.sh	cli	test	metrics	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 misc2_lane_truth_v1240_test	cli/lib/nftban/tests/misc2_lane_truth_v1240_test.sh	core	test	health	CI_HERMETIC_SHELL	policy-gates	true	false	false	false	false	false			
 mode_plan_exclusivity_v1229_7_test	cli/lib/nftban/tests/mode_plan_exclusivity_v1229_7_test.sh	firewall	test	mode-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	90		
+module_coverage_v1243_test	cli/lib/nftban/tests/module_coverage_v1243_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 module_depends_top_sort_v1241_test	cli/lib/nftban/tests/module_depends_top_sort_v1241_test.sh	cli	test	module-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_effective_config_v1228_7_test	cli/lib/nftban/tests/module_effective_config_v1228_7_test.sh	firewall	test	effective-config-authority	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 module_enablement_vocabulary_test	cli/lib/nftban/tests/module_enablement_vocabulary_test.sh	core	test	module-enablement-vocabulary	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
@@ -502,6 +503,7 @@ osv_observability_v1229_4_test	cli/lib/nftban/tests/osv_observability_v1229_4_te
 package_reports_installer_failure_v1242_test	cli/lib/nftban/tests/package_reports_installer_failure_v1242_test.sh	core	test	update	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 package_requires_ip_v1242_test	cli/lib/nftban/tests/package_requires_ip_v1242_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 panel_csf_advice_takeover_v1241_test	cli/lib/nftban/tests/panel_csf_advice_takeover_v1241_test.sh	cli	test	health	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+panel_definitions_v1243_test	cli/lib/nftban/tests/panel_definitions_v1243_test.sh	cli	test	panel	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 panel_group_retirement_v137_test	cli/lib/nftban/tests/panel_group_retirement_v137_test.sh	security	test	panel-group-retirement	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 parser_tier1_unknown_truth_v1228_9_test	cli/lib/nftban/tests/parser_tier1_unknown_truth_v1228_9_test.sh	health	test	nft-parser-contract	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 permissions_audit_rotated_siblings_v1229_3_test	cli/lib/nftban/tests/permissions_audit_rotated_siblings_v1229_3_test.sh	packaging	test	packaging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -519,9 +521,11 @@ polkit_validator_static_truth_v1241_test	cli/lib/nftban/tests/polkit_validator_s
 port_allow_replay_v1235_test	cli/lib/nftban/tests/port_allow_replay_v1235_test.sh	firewall	test	port	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_kernel_only_and_init_stop_v1242_test	cli/lib/nftban/tests/port_kernel_only_and_init_stop_v1242_test.sh	firewall	test	ports	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_remove_live_ssh_guard_v1234_test	cli/lib/nftban/tests/port_remove_live_ssh_guard_v1234_test.sh	cli	test	ports	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+port_report_multi_address_v1243_test	cli/lib/nftban/tests/port_report_multi_address_v1243_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_report_published_forward_v1235_test	cli/lib/nftban/tests/port_report_published_forward_v1235_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_report_ux_l1_v1241_test	cli/lib/nftban/tests/port_report_ux_l1_v1241_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 port_result_truth_v1242_test	cli/lib/nftban/tests/port_result_truth_v1242_test.sh	firewall	test	ports	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
+port_status_view_v1243_test	cli/lib/nftban/tests/port_status_view_v1243_test.sh	firewall	test	port-report	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_aggregate_acted_evidence_v1238_2_test	cli/lib/nftban/tests/portscan_aggregate_acted_evidence_v1238_2_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_aggregate_batch_parity_v1240_test	cli/lib/nftban/tests/portscan_aggregate_batch_parity_v1240_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 portscan_autoban_truth_v1239_test	cli/lib/nftban/tests/portscan_autoban_truth_v1239_test.sh	portscan	test	portscan-classic	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -674,6 +678,7 @@ session_whitelist_flock_v173_test	cli/lib/nftban/tests/session_whitelist_flock_v
 set_apply_single_writer_v213_grep_guard_test	cli/lib/nftban/tests/set_apply_single_writer_v213_grep_guard_test.sh	firewall	test	set-apply-single-writer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 set_apply_single_writer_v213_test	cli/lib/nftban/tests/set_apply_single_writer_v213_test.sh	firewall	test	set-apply-single-writer	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 shell_predicates_v1229_13_test	cli/lib/nftban/tests/shell_predicates_v1229_13_test.sh	cross-cutting	test	shell-predicates	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+slow_command_notice_v1243_test	cli/lib/nftban/tests/slow_command_notice_v1243_test.sh	cli	test	progress	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 slsa_provenance_nonvacuous_v1229_4_test	cli/lib/nftban/tests/slsa_provenance_nonvacuous_v1229_4_test.sh	cross-cutting	test	core	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 snapshot_report_soak_write_v1242_test	cli/lib/nftban/tests/snapshot_report_soak_write_v1242_test.sh	security	test	logging	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 snapshot_source_time_dispatch_v1228_2_test	cli/lib/nftban/tests/snapshot_source_time_dispatch_v1228_2_test.sh	cli	test	snapshot	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -703,6 +708,7 @@ status_bans_recorded_unknown_v1242_test	cli/lib/nftban/tests/status_bans_recorde
 status_consistency_v153_test	cli/lib/nftban/tests/status_consistency_v153_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_converging_protected_v1241_test	cli/lib/nftban/tests/status_converging_protected_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_ddos_active_line_v1242_test	cli/lib/nftban/tests/status_ddos_active_line_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
+status_dimensions_v1243_test	cli/lib/nftban/tests/status_dimensions_v1243_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_eve_rules_tail_v1241_test	cli/lib/nftban/tests/status_eve_rules_tail_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 status_forward_verdict_v1242_test	cli/lib/nftban/tests/status_forward_verdict_v1242_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	180		
 status_headline_truth_ux12_v1241_test	cli/lib/nftban/tests/status_headline_truth_ux12_v1241_test.sh	cli	test	status	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
@@ -730,6 +736,7 @@ suricata_profile_conf_read_as_data_v1239_test	cli/lib/nftban/tests/suricata_prof
 suricata_sbin_modes_agree_v1239_1_test	cli/lib/nftban/tests/suricata_sbin_modes_agree_v1239_1_test.sh	loginmon	test	suricata-binary-resolution	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 suricata_subcommand_authority_v1228_2_test	cli/lib/nftban/tests/suricata_subcommand_authority_v1228_2_test.sh	cli	test	cli-command-correlation	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 suricata_usr2_guard_gateb_test	cli/lib/nftban/tests/suricata_usr2_guard_gateb_test.sh	suricata	test	suricata-logrotate	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
+suse_support_v1243_test	cli/lib/nftban/tests/suse_support_v1243_test.sh	cross-cutting	test	distro	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sweep_detector_integrity_v1231_test	cli/lib/nftban/tests/sweep_detector_integrity_v1231_test.sh	cross-cutting	test	shell-hygiene	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false			
 sync_help_partial_exit_code_v1240_test	cli/lib/nftban/tests/sync_help_partial_exit_code_v1240_test.sh	firewall	test	sync	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	60		
 sync_no_euid_gate_v1241_test	cli/lib/nftban/tests/sync_no_euid_gate_v1241_test.sh	cli	test	cli-dispatch	CI_HERMETIC_SHELL	ci-bash	true	false	false	false	false	false	120		

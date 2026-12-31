@@ -135,8 +135,8 @@ else
     no "F6i the table classification of the rebuild changed: re-check the help text"
 fi
 # A rebuild never opens a port nobody configured.
-absent "F6f blocked-listener warning does not advise a rebuild" "If not: nftban firewall rebuild" "$L/core/nftban_report_port.sh"
-if code "$L/core/nftban_report_port.sh" | grep -F 'If not, open it (as root): nftban port add <port> <tcp|udp|both> in' >/dev/null; then
+absent "F6f blocked-listener warning does not advise a rebuild" "If not: nftban firewall rebuild" "$L/core/nftban_port_view.sh"
+if code "$L/core/nftban_port_view.sh" | grep -F 'If not, open it (as root): nftban port add <port> <tcp|udp|both> in' >/dev/null; then
     ok "F6g blocked-listener warning names 'port add' with a direction"
 else
     no "F6g blocked-listener warning does not name 'port add <port> <proto> in'"

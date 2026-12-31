@@ -204,6 +204,10 @@ nftban_login_cmd_status() {
         # Start), so this shows the input sources nftband reports (status extra.input_sources),
         # not a mode. No answer from nftband = UNKNOWN; the CLI never recomputes them.
         _nftban_login_input_sources_lines
+        _nftban_login_activity_lines "$_lm_extra"
+        _nftban_login_life_lines "$_lm_extra"
+        _nftban_login_coverage_lines "$_lm_extra"
+        _nftban_login_roundcube_block "$_lm_extra"
         # v1.241 (owner GO 2026-12-20): LOGIN_ACTION_MODE as nftband read it (extra.action_mode).
         local _lm_act=""
         [[ -n "$_lm_extra" ]] && command -v jq >/dev/null 2>&1 \
@@ -261,14 +265,15 @@ _nftban_login_ban_rule_lines() {
         echo "  unknown — the LoginMon configuration files cannot be read by this user"
         return 0
     fi
-    thr="${thr:-45}"; dur="${dur:-15m}"; dec="${dec:-5}"
+    thr="${thr:-70}"; dur="${dur:-15m}"; dec="${dec:-5}"
     echo "  An IP is banned when its score reaches ${thr} points (THRESHOLD_TEMP_BAN); first ban: ${dur}."
     echo "  Each failure adds fixed points: SSH wrong password 10, SSH unknown user 15,"
-    # v1.240 (owner 2026-12-09): mail logins get 5 attempts before the first ban (9 points
-    # each; internal/loginmon/detector/mail.go scoreDovecotFailure). SSH is unchanged.
+    # Points: internal/loginmon/detector (mail.go, webauth.go, panel.go). v1.243 (owner 2026-12-31):
+    # threshold 70, so mail logins get 8 attempts and WordPress 6 before the first ban.
     echo "  mail login failure 9, HTTP 401 naming the user tried 8 (a 401 with no user, the"
     echo "  browser's first request, adds 0); the score drops by ${dec} points every 5 minutes."
     # v1.240 mail-auth cap (owner GO 2026-12-08): constants in internal/escalation/mail_auth.go.
+    echo "  A wrong WordPress password adds 12, a wrong panel password 14."
     echo "  Repeated mail login bans: 20 bans of one IP within 24 h → one 24 h ban (all ports,"
     echo "  then it expires). Mail login bans never make a ban permanent."
     # v1.242 (QA3-077): measured, SSH counts log lines, not attempts. The points are not changed.
@@ -278,6 +283,7 @@ _nftban_login_ban_rule_lines() {
     if [[ "$thr" =~ ^[0-9]+$ && "$thr" -gt 0 ]]; then
         [[ "$thr" -gt 50 ]] || echo "  So the first SSH ban can come at the first or second connection, also after one single attempt."
         echo "  Example: $(( (thr + 8) / 9 )) wrong mail passwords (IMAP, POP3, SMTP login) from one IP within a few minutes → ban."
+        echo "  Example: $(( (thr + 11) / 12 )) wrong WordPress passwords from one IP within a few minutes → ban."
     fi
     echo "  Details: /etc/nftban/conf.d/login/scorer.conf"
     return 0
@@ -417,6 +423,14 @@ _nftban_login_web_lines() {
             echo "  nftband reads $n_read web access logs (e.g. $first)."
         fi
     fi
+    # v1.243: logs over the limit of nftband are not watched; the number is stated.
+    local n_over="" n_limit=""
+    n_over=$(jq -r '.web_sources.over_limit // 0' <<<"$extra" 2>/dev/null) || n_over=0
+    n_limit=$(jq -r '.web_sources.limit // 0' <<<"$extra" 2>/dev/null) || n_limit=0
+    if [[ "$n_over" =~ ^[0-9]+$ && "$n_limit" =~ ^[0-9]+$ && "$n_over" -gt 0 ]]; then
+        echo "  ⚠️  $n_read of $((n_read + n_over)) web access logs are watched (limit $n_limit). $n_over are not watched."
+        echo "     HTTP login failures written to those $n_over logs are not counted."
+    fi
     while IFS='|' read -r p r; do
         [[ -n "$p" ]] || continue
         case "$r" in
@@ -426,6 +440,187 @@ _nftban_login_web_lines() {
         echo "  ⚠️  LoginMon does not monitor this log: $p ($r)."
         echo "     HTTP login failures written there are not counted."
     done < <(jq -r '(.web_sources.not_read // [])[] | [.path, (.reason // "")] | join("|")' <<<"$extra" 2>/dev/null)
+    return 0
+}
+
+# v1.243: is each login service of this server watched (status extra.coverage)? A service that is
+# not here is not listed. This is information; it changes no health state.
+_nftban_login_coverage_lines() {
+    local extra="${1:-}" name="" res="" why="" alert="" o="" m="" n="" word=""
+    local day="" since="" reason="" before="" now="" base=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    IFS='|' read -r o m n < <(jq -r '.coverage // empty | [.overall, .monitored, .relevant] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null) || true
+    [[ -n "$o" ]] || return 0
+    echo ""
+    echo "Login services on this server: $o ($m of $n fully watched)"
+    while IFS='|' read -r name res alert why day since reason before now; do
+        [[ -n "$name" ]] || continue
+        case "$res" in
+            MONITORED)     word="watched" ;;
+            PARTIAL)       word="watched in part" ;;
+            NOT_MONITORED) word="NOT watched" ;;
+            NOT_SUPPORTED) word="NOT watched: NFTBan has no detector for it" ;;
+            STOPPED)       word="stopped, nothing to watch" ;;
+            *)             word="not verified" ;;
+        esac
+        [[ "$alert" == "yes" && ( "$res" == "MONITORED" || "$res" == "PARTIAL" ) ]] && word+=", alert only"
+        echo "  $name: $word${why:+ ($(_nftban_login_reason_words "$why"))}"
+        # v1.243: it was confirmed before and is not any more (coveragebaseline.go).
+        if [[ -n "$since" ]]; then
+            echo "     ⚠️  COVERAGE LOST: watched until $day, not as before since $(_nftban_login_when "$since"). Reason: $(_nftban_login_reason_words "$reason")."
+            [[ -z "$before" || "$before" == "$now" ]] || echo "        NFTBan was updated in between: $before to $now."
+        fi
+    done < <(jq -r '.coverage.services[]? | select(.result != "NOT_INSTALLED" and .installed == "yes") | [.name, .result, .alert_only, (.reason // ""), (.last_confirmed // ""), (.lost.since // ""), (.lost.reason // ""), (.lost.version_before // ""), (.lost.version // "")] | map(tostring | gsub("[[:cntrl:]|]"; " ")) | join("|")' <<<"$extra" 2>/dev/null)
+    base=$(jq -r '.coverage.baseline // ""' <<<"$extra" 2>/dev/null) || base=""
+    case "$base" in
+        damaged)    echo "  The record of earlier coverage was damaged and starts again: a loss before today cannot be named." ;;
+        unreadable) echo "  The record of earlier coverage cannot be read: a loss of coverage cannot be named." ;;
+    esac
+    return 0
+}
+
+# v1.243: the reason codes of sourcelife.go in plain words; every other reason stays as it is.
+_nftban_login_reason_words() {
+    local -A words=(
+        [watcher_down]='the reader has ended'
+        [no_lines_delivered]='the log grows, but no line reaches NFTBan'
+        [old_file_still_written]='the program still writes to the old file'
+        [settings_name_other]='the program writes to another place'
+        [unreadable]='NFTBan cannot open the log'
+        [unknown_form]='the log has a form that NFTBan does not know'
+        [no_log_found]='no log was found'
+        [no_detector]='this NFTBan has no detector for it'
+    )
+    [[ -z "$1" ]] || printf '%s' "${words[$1]:-$1}"
+}
+
+# v1.243 (owner GO 2026-12-30): Roundcube in one block (status extra.roundcube, computed by nftband;
+# nothing is computed here). It answers: installed, watched, which log, last check, bans, action.
+# Without the object (older nftband) nothing is printed; without Roundcube one line.
+_nftban_login_roundcube_block() {
+    local extra="${1:-}" rows="" k="" v="" word="" note="" t=""
+    local -A f=()
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    rows=$(jq -r '.roundcube // empty | [
+        ["installed", .installed], ["path", .install_path], ["panel", .panel], ["state", .state],
+        ["checked", .last_checked], ["failures", .failures], ["accounts", .accounts], ["since", .since],
+        ["last", .last_failure], ["enforcement", .enforcement], ["action", .action],
+        ["sources", ([.sources[]? | .path + (if .readable == false then " (NOT readable)" elif .empty == true then " (empty)" else "" end)] | join(", "))]
+        ] | .[] | "\(.[0])|\(.[1] // "" | tostring | gsub("[\n|]"; " "))"' <<<"$extra" 2>/dev/null) || return 0
+    [[ -n "$rows" ]] || return 0
+    while IFS='|' read -r k v; do f["$k"]="$v"; done <<<"$rows"
+    # The "empty" of nftband is from its last look, minutes ago. A failure counted since then, or a
+    # file that has content now, wins: "empty" and "Failed logins: 6" were on one screen.
+    if [[ "${f[sources]:-}" == *" (empty)"* ]]; then
+        while IFS= read -r v; do
+            [[ -n "$v" && -s "$v" ]] && f[sources]="${f[sources]//"$v (empty)"/"$v"}"
+        done < <(jq -r '.roundcube.sources[]? | select(.empty == true) | .path' <<<"$extra" 2>/dev/null)
+    fi
+    if [[ "${f[state]:-}" == source_empty ]] && { [[ "${f[sources]:-}" != *" (empty)"* ]] || [[ "${f[failures]:-0}" =~ ^[1-9] ]]; }; then f[state]=active; fi
+    echo ""
+    echo "Roundcube webmail"
+    if [[ "${f[state]:-}" == not_installed ]]; then
+        echo "  Installation:      not found on this server"
+        return 0
+    fi
+    case "${f[panel]:-}" in
+        directadmin) v="DirectAdmin" ;; plesk) v="Plesk" ;; cpanel) v="cPanel" ;; none) v="none" ;; *) v="not known" ;;
+    esac
+    echo "  Installation:      found${f[path]:+ (${f[path]})}"
+    echo "  Hosting panel:     $v"
+    case "${f[state]:-}" in
+        active)             word="ACTIVE" ;;
+        source_empty)       word="ACTIVE, the log is empty"; note="No failed webmail login has been written to the log. This is not a fault." ;;
+        source_missing)     word="NOT ACTIVE, no log was found"; note="Failed webmail logins are not detected." ;;
+        source_unreadable)  word="NOT ACTIVE, the log cannot be read"; note="Failed webmail logins are not detected." ;;
+        unsupported_format) word="NOT RELIABLE, the log has a form NFTBan does not know"; note="Failed webmail logins can be missed." ;;
+        *)                  word="NOT KNOWN" ; note="nftband gave no result that this version knows." ;;
+    esac
+    echo "  Monitoring:        $word"
+    echo "  Log:               ${f[sources]:-none}"
+    echo "  Last checked:      $(_nftban_login_when "${f[checked]:-}")"
+    if [[ "${f[state]:-}" == @(active|source_empty|unsupported_format) ]]; then
+        echo "  Failed logins:     ${f[failures]:-0}, distinct accounts ${f[accounts]:-0} (since $(_nftban_login_when "${f[since]:-}"), when nftband started)"
+        t="${f[last]:-0}"
+        [[ ! "$t" =~ ^[1-9][0-9]*$ ]] || echo "  Last failure:      $(_nftban_login_when "$t")"
+    fi
+    if [[ "${f[enforcement]:-}" == alert_only ]]; then
+        echo "  Automatic bans:    OFF (alert only: the address in this log can be forged)"
+    else
+        echo "  Automatic bans:    not known"
+    fi
+    echo "  Action needed:     ${f[action]:-none}"
+    [[ -z "$note" ]] || echo "  $note"
+    return 0
+}
+
+# Unix seconds as local time; anything else is "not known".
+_nftban_login_when() {
+    if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then printf '%(%Y-%m-%d %H:%M)T' "$1"; else printf 'not known'; fi
+}
+
+# v1.243: what each source gave since nftband started (status extra.source_activity). "No login
+# events" with lines read is a quiet source or a log form nftband does not know; it is stated,
+# not judged.
+_nftban_login_activity_lines() {
+    local extra="${1:-}" s="" n="" e="" rej="" last="" when=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    jq -e '.source_activity' <<<"$extra" >/dev/null 2>&1 || return 0
+    echo "  Read since nftband started:"
+    while IFS='|' read -r s n e rej last; do
+        [[ -n "$s" ]] || continue
+        when="no login event yet"
+        if [[ "$last" =~ ^[0-9]+$ && "$last" -gt 0 ]]; then
+            when="last login event $(date -d "@$last" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo "at $last")"
+        fi
+        [[ "$rej" =~ ^[0-9]+$ && "$rej" -gt 0 ]] && when+=", $rej login lines without a usable address"
+        echo "    $s: $n lines, $e login events, $when"
+    done < <(jq -r '.source_activity | to_entries | sort_by(.key)[] | [.key, .value.lines, .value.events, .value.rejected, (.value.last_event // 0)] | map(tostring) | join("|")' <<<"$extra" 2>/dev/null)
+    return 0
+}
+
+# v1.243: is each log source alive (status extra.source_life, decided by nftband; nothing is decided
+# here)? Quiet, broken, moved and changed format have their own text; what the facts do not decide is
+# "not verified". Only a fault has a warning sign. Web logs with the same answer are one line.
+_nftban_login_life_lines() {
+    local extra="${1:-}" n="" name="" st="" why="" last="" since="" other="" oread="" k="" sign="" text=""
+    [[ -n "$extra" ]] && command -v jq >/dev/null 2>&1 || return 0
+    jq -e '.source_life' <<<"$extra" >/dev/null 2>&1 || return 0
+    echo "  Is each log source alive?"
+    while IFS='|' read -r n name st why last since other oread k; do
+        [[ -n "$name" ]] || continue
+        [[ "$name" == journal ]] && name="system journal"
+        [[ "$n" =~ ^[0-9]+$ && "$n" -gt 1 ]] && name="$n web access logs (e.g. $name)"
+        [[ "$other" == journal ]] && other="the system journal"
+        last=$(_nftban_login_when "$last"); since=$(_nftban_login_when "$since"); sign=""
+        case "$st:$why" in
+            ACTIVE:*)                       text="read, last line $last." ;;
+            QUIET:service_stopped)          text="quiet. The service is stopped, so nothing is written. This is not a fault." ;;
+            QUIET:rotated)                  text="quiet. The log was rotated and nothing was written since. This is not a fault." ;;
+            QUIET:*)                        text="quiet. NFTBan reads it; nothing was written since $last. This is not a fault." ;;
+            BROKEN:reader_ended)            sign=1; text="BROKEN. The reader of NFTBan has ended and is started again. Until then login failures are not counted. See: journalctl -u nftband -n 50" ;;
+            BROKEN:no_lines_delivered)      sign=1; text="BROKEN. The log grows, but no line reaches NFTBan since $since. Login failures are not counted. See: journalctl -u nftband -n 50" ;;
+            BROKEN:*)                       sign=1; text="BROKEN. NFTBan cannot open it: check its permissions and SELinux or AppArmor. Login failures are not counted." ;;
+            MOVED:old_file_still_written)   sign=1; text="MOVED. The log was replaced, but the program still writes to the old file $other. Reload or restart the program. Until then login failures are not counted." ;;
+            MOVED:*)
+                text="MOVED. The settings of the program now name $other."
+                if [[ "$oread" == true ]]; then text+=" NFTBan reads it there."
+                else sign=1; text+=" NFTBan does not read it there: login failures are not counted."; fi ;;
+            FORMAT_CHANGED:*)               sign=1; text="CHANGED FORMAT. $k login lines have a form that NFTBan does not know, and none was understood since. They are not counted. Please report the program and its version to NFTBan." ;;
+            UNVERIFIED:file_gone)           text="not verified. The file does not exist any more. Either the program creates it with its next line, or it writes to another place." ;;
+            UNVERIFIED:no_growth)           text="not verified. Nothing was written since $last. Either nothing happened, or the program writes to another place." ;;
+            UNVERIFIED:address_not_found)   text="not verified. $k login lines had no usable address, and none was understood since. Either the format changed, or a client sent such user names." ;;
+            UNVERIFIED:settings_name_other) text="not verified. The settings of the program name $other, but nothing newer was written there. Perhaps the program was not reloaded." ;;
+            UNVERIFIED:no_line_yet)         text="not verified. No line has arrived since nftband started." ;;
+            UNVERIFIED:not_checked_yet)     text="not verified yet. NFTBan has just started to read it; the next check is within 5 minutes." ;;
+            *)                              text="not verified." ;;
+        esac
+        echo "    ${sign:+⚠️  }$name: $text"
+    done < <(jq -r 'def clean: tostring | gsub("[[:cntrl:]|]"; " ");
+        [.source_life[]? | . + {name: (.path // .source)}]
+        | group_by(if .service == "http-auth" and .state != "MOVED" then [.source, .state, (.reason // "")] else [.source, .name] end)[]
+        | [length, .[0].name, .[0].state, (.[0].reason // ""), ([.[].last_line // 0] | max), ([.[].since // 0] | max), (.[0].other // ""), (.[0].other_read // false), (.[0].unknown // 0)]
+        | map(clean) | join("|")' <<<"$extra" 2>/dev/null)
     return 0
 }
 
@@ -759,7 +954,8 @@ nftban_login_cmd_enable() {
             echo "  Detected services are monitored automatically:"
             echo "  - SSH (journalctl)"
             echo "  - DirectAdmin, cPanel, Plesk (file watchers)"
-            echo "  - Dovecot, Postfix, Exim (journalctl)"
+            echo "  - Dovecot, Postfix, Exim (journal or their own log file)"
+            echo "  What is really read on this server: nftban login status"
             ;;
         *)
             echo "ERROR: Unknown target: $target" >&2
@@ -1659,7 +1855,7 @@ MONITORED SERVICES (auto-detected):
                             BotScan endpoint-flood detector (requires BotScan enabled).
                             BotGuard handles HTTP burst/concurrency (L3/L4) only — it does
                             NOT detect low-and-slow L7 floods.
-      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the userlogins.log address is client-supplied and cannot be trusted for enforcement)
+      • Roundcube         - ALERT ONLY (v1.241): webmail login failures are monitored, reported and counted, but never ban (the address in the Roundcube logs can be influenced by the client and cannot be trusted for enforcement). Read: errors.log (Roundcube writes it by default) and userlogins.log (only with log_logins on)
 
     FTP:
       • Pure-FTPd         - FTP login failures
@@ -1667,27 +1863,28 @@ MONITORED SERVICES (auto-detected):
       • ProFTPD           - FTP login failures
 
     Panel:
-      • DirectAdmin       - Control panel login failures
+      • DirectAdmin, cPanel, Plesk - Control panel login failures
+        Other panels: NFTBan manages their ports, it does not read their logins
 
 BAN THRESHOLDS:
     The loginmon module in nftband bans by SCORE, not by a per-service
     attempt count. Each detected failure adds a fixed number of points to
     the source IP; the score decays over time. Settings are read from
     /etc/nftban/conf.d/login/scorer.conf (override in scorer.conf.local):
-      THRESHOLD_TEMP_BAN=45       # score for a temporary ban
-      THRESHOLD_ESCALATE=65       # score for escalated bans (by ban count:
+      THRESHOLD_TEMP_BAN=70       # score for a temporary ban
+      THRESHOLD_ESCALATE=100      # score for escalated bans (by ban count:
                                   #   2nd ban 4h, 3rd 12h, later 24h)
-      THRESHOLD_PERMANENT=100     # score for a permanent ban
+      THRESHOLD_PERMANENT=150     # score for a permanent ban
       TEMP_BAN_DURATION=15m       # length of the temporary ban
       SCORE_DECAY_INTERVAL=5m     # parsed but NOT applied: decay runs every 5m
       SCORE_DECAY_AMOUNT=5        # points removed per decay step
       IP_RETENTION_DURATION=24h   # how long an idle IP is remembered
-    Example: a failed wp-login.php POST adds 20 points, so 3 failures
-    before decay (60 points) reach THRESHOLD_TEMP_BAN.
+    Example: a failed wp-login.php POST adds 12 points, so 6 failures
+    before decay (72 points) reach THRESHOLD_TEMP_BAN.
     SSH: each log line counts, so one attempt counts more than once. One wrong
     password in a connection gives 30 points, three in one connection 50, and
     one with an unknown user 50 when the client closes the connection itself.
-    The first SSH ban can come at the first or second connection. Whitelist
+    The first SSH ban can come at the second connection. Whitelist
     your own address first: nftban whitelist add --static <address>
     Only login attempts count: lost-password, reset and register requests
     to wp-login.php do not. A confirmed successful login (WordPress, SSH,

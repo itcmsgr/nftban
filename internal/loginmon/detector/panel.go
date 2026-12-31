@@ -48,6 +48,10 @@ func (d *PanelDetector) Name() string {
 	return "panel"
 }
 
+// One failed panel login: the fifth reaches the ban threshold of 70 (v1.243, owner 2026-12-31;
+// it was 20 with a threshold of 45, the third).
+const scorePanelFail = 14
+
 var (
 	panelFailedLoginUpper = []byte("FAILED LOGIN")
 	panelFailedLoginLow   = []byte("failed login")
@@ -140,7 +144,7 @@ func (d *PanelDetector) detectDirectAdmin(line []byte) Result {
 						user = string(u[:e])
 					}
 				}
-				return matched(Verdict{IP: addr, Reason: ReasonDirectAdminLogin, ScoreDelta: 20, User: user, Service: "directadmin"})
+				return matched(Verdict{IP: addr, Format: FormatDirectAdmin, Reason: ReasonDirectAdminLogin, ScoreDelta: scorePanelFail, User: user, Service: "directadmin"})
 			}
 		}
 		return rejected(RejectAmbiguousPeer)
@@ -160,7 +164,7 @@ func (d *PanelDetector) detectDirectAdmin(line []byte) Result {
 	if !ok {
 		return rejected(RejectAmbiguousPeer)
 	}
-	return matched(Verdict{IP: addr, Reason: ReasonDirectAdminLogin, ScoreDelta: 20, Service: "directadmin"})
+	return matched(Verdict{IP: addr, Format: FormatDirectAdminLegacy, Reason: ReasonDirectAdminLogin, ScoreDelta: scorePanelFail, Service: "directadmin"})
 }
 
 // detectCPanel handles the cPanel access_log failure "IP - user [date] "POST /login/..." 401".
@@ -172,7 +176,7 @@ func (d *PanelDetector) detectCPanel(line []byte) Result {
 	}
 	if sp := bytes.IndexByte(line, ' '); sp > 0 {
 		if addr, ok := parsePeer(line[:sp]); ok {
-			return matched(Verdict{IP: addr, Reason: ReasonCPanelLogin, ScoreDelta: 20, Service: "cpanel"})
+			return matched(Verdict{IP: addr, Format: FormatCPanelLogin, Reason: ReasonCPanelLogin, ScoreDelta: scorePanelFail, Service: "cpanel"})
 		}
 	}
 	return rejected(RejectAmbiguousPeer)
@@ -195,6 +199,9 @@ func (d *PanelDetector) detectPlesk(line []byte) Result {
 	if !hasFailure {
 		return Result{}
 	}
+	if !bytes.Contains(low, []byte("login")) && !bytes.Contains(low, []byte("log in")) && !bytes.Contains(low, []byte("authentic")) && !bytes.Contains(low, []byte("password")) {
+		return Result{} // v1.243: another error of the panel says nothing about the form of its login lines
+	}
 	t := bytes.TrimRight(line, " \r\n")
 	fi := bytes.LastIndex(t, panelFromIP)
 	if fi >= 0 {
@@ -206,7 +213,13 @@ func (d *PanelDetector) detectPlesk(line []byte) Result {
 					user = string(u[:e])
 				}
 			}
-			return matched(Verdict{IP: addr, Reason: ReasonPleskLogin, ScoreDelta: 20, User: user, Service: "plesk"})
+			// v1.243: another panel error that ends with "from IP x" has no rule in Formats: the
+			// registry refuses it as an unsupported form (it scored before).
+			format := FormatNone
+			if bytes.Contains(t, panelPleskAttempt) {
+				format = FormatPlesk
+			}
+			return matched(Verdict{IP: addr, Format: format, Reason: ReasonPleskLogin, ScoreDelta: scorePanelFail, User: user, Service: "plesk"})
 		}
 	}
 	if bytes.Contains(line, panelPleskAttempt) {

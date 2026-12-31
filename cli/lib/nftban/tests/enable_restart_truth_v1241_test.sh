@@ -136,6 +136,10 @@ for t in nftables suricata; do
     : > "$T/broken"; sysc "enable $t"
     if [[ $RC -eq 0 ]] && says "management enabled" && called "start $t.service"; then ok "E2 enable $t starts: exit 0"; else no "E2 $t rc=$RC"; fi
 done
+if [[ -x /usr/bin/suricata || -x /bin/suricata ]]; then echo "  [SKIP] E3 this host has Suricata"; else
+    mv "$T/bin/suricata" "$T/suricata.away"; sysc "enable suricata"; mv "$T/suricata.away" "$T/bin/suricata"
+    if [[ $RC -eq 1 ]] && says "not installed; nothing was changed" && ! grep -qs 'SURICATA_ENABLED' "$T/etc/conf.d/services.conf.local" && ! called "start suricata.service"; then ok "E3 Suricata is not installed: refused, the setting is not written"; else no "E3 rc=$RC"; fi
+fi
 
 echo "services fix"
 fix() { run cli/cmd_services.sh 'nftban_services_scan() { declare -gA NFTBAN_SERVICE_STATUS=([nftables]="STOPPED|x"); }; nftban_services_fix'; }

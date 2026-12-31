@@ -74,7 +74,7 @@ fi
 # Portscan so the effective-config snapshot picks up either form (Strategy C).
 readonly -a _DOCTOR_SECURITY_KEYS=(
     TCP_PORTS_IN UDP_PORTS_IN SSH_PORT
-    DDOS_ENABLED NFTBAN_DDOS_ENABLED NFTBAN_DDOS_SYNPROXY_ENABLED
+    DDOS_ENABLED NFTBAN_DDOS_ENABLED DDOS_SYNPROXY_ENABLED NFTBAN_DDOS_SYNPROXY_ENABLED
     DDOS_SYN_RATE DDOS_CONN_LIMIT_SSH DDOS_CONN_LIMIT_HTTP DDOS_CONN_LIMIT_MAIL
     PORTSCAN_ENABLED NFTBAN_PORTSCAN_ENABLED PORTSCAN_BAN_THRESHOLD
     NFTBAN_LOGIN_MONITOR_ENABLED LOGIN_BAN_THRESHOLD LOGIN_BAN_DURATION
@@ -94,12 +94,12 @@ declare -g -A _DOCTOR_MODULES=(
     ["portscan"]="PORTSCAN_ENABLED|portscan_detection|"
     ["ddos"]="DDOS_ENABLED|ddos_protection|"
     ["botguard"]="HTTP_BOTGUARD_ENABLED|http_bot_guard|http_bot_suspect"
-    ["login"]="NFTBAN_LOGIN_MONITOR_ENABLED||"
+    ["login"]="LOGIN_ENABLED||"  # conf.d/login/main.conf, the key that nftband reads
     ["feeds"]="NFTBAN_FEEDS_ENABLED||blacklist_ipv4"
     ["geoip"]="NFTBAN_GEOIP_ENABLED||"
-    ["geoban"]="GEOBAN_ENABLED||"
+    ["geoban"]="GEOBAN_ENABLED||blacklist_ipv4"
     ["suricata"]="NFTBAN_SURICATA_ENABLED||"
-    ["synproxy"]="NFTBAN_DDOS_SYNPROXY_ENABLED||"
+    ["synproxy"]="DDOS_SYNPROXY_ENABLED||"
 )
 
 # v1.103 PR-C3-C: canonical-key -> compatibility-alias-key map.
@@ -207,7 +207,7 @@ _doctor_config_bool_aliased() {
 _doctor_nft_table_exists() {
     # Check if table exists: family tablename
     local family="$1" table="$2"
-    echo "$_DOCTOR_NFT_TABLES" | grep -q "^table ${family} ${table}$"
+    echo "$_DOCTOR_NFT_TABLES" | grep >/dev/null "^table ${family} ${table}$"
 }
 
 _doctor_nft_chain_exists() {
@@ -504,7 +504,7 @@ _doctor_core_integrity() {
     local ghost_found=false
     if [[ -n "${NFTBAN_DEPRECATED_TABLES+x}" ]]; then
         for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-            if echo "$_DOCTOR_NFT_TABLES" | grep -q "^table ${deprecated_table}$"; then
+            if echo "$_DOCTOR_NFT_TABLES" | grep >/dev/null "^table ${deprecated_table}$"; then
                 ghost_found=true
                 [[ "$section_status" != "$_SEV_ERR" ]] && section_status="$_SEV_WARN"
                 _doctor_finding "$_SEV_WARN" "ghost_table" "Legacy ghost table: $deprecated_table" "nft"
@@ -632,7 +632,7 @@ _doctor_global_drift() {
         # SSH port check
         if [[ -n "$config_ssh_port" ]]; then
             if [[ -n "$kernel_tcp_in" ]]; then
-                if ! echo ",$kernel_tcp_in," | grep -q ",${config_ssh_port},"; then
+                if ! echo ",$kernel_tcp_in," | grep >/dev/null ",${config_ssh_port},"; then
                     _doctor_finding "$_SEV_ERR" "ssh_port_not_allowed" \
                         "$_family SSH_PORT=$config_ssh_port is NOT in kernel tcp_ports_in ($kernel_tcp_in)" "nft" "" \
                         "$(jq -nc --arg p "$config_ssh_port" --arg f "$_family" '{family: $f, port: $p}')"
@@ -707,6 +707,17 @@ _doctor_module_audit() {
         fi
     fi
 
+    # v1.243: GeoBan is off only by an explicit off value, as for the daemon and the rule set.
+    local geoban_countries=-1
+    if [[ "$mod_name" == geoban ]]; then
+        # shellcheck source=/dev/null
+        declare -F nftban_geoban_switched_off >/dev/null || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" || true
+        if declare -F nftban_geoban_switched_off >/dev/null; then
+            if nftban_geoban_switched_off; then l1_enabled=false; else l1_enabled=true; fi
+        fi
+        geoban_countries=$(find "${NFTBAN_CONFIG_DIR:-/etc/nftban}/geoban.d" -maxdepth 1 -name '50-ban-*.conf' -type f 2>/dev/null | wc -l) || geoban_countries=0
+    fi
+
     # --- L2: Kernel artifacts exist? ---
     if [[ -n "$chain_artifact" ]]; then
         _doctor_nft_chain_exists "$chain_artifact" "ip" && l2_materialized=true
@@ -723,7 +734,7 @@ _doctor_module_audit() {
         # Module without kernel artifacts (login, geoip, suricata) — check service
         case "$mod_name" in
             login)
-                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep -q "nftband.service.*running"; then
+                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep >/dev/null "nftband.service.*running"; then
                     l2_materialized=true
                     l2_artifacts="service:nftband"
                 fi
@@ -739,7 +750,7 @@ _doctor_module_audit() {
                 done
                 ;;
             suricata)
-                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep -q "suricata.service.*running"; then
+                if echo "$_DOCTOR_SYSTEMD_UNITS" | grep >/dev/null "suricata.service.*running"; then
                     l2_materialized=true
                     l2_artifacts="service:suricata"
                 fi
@@ -779,7 +790,7 @@ _doctor_module_audit() {
                 _cfg_ssh_port=$(_doctor_config_val "SSH_PORT")
                 [[ -z "$_cfg_ssh_port" ]] && _cfg_ssh_port="22"
                 _kernel_ssh_ports=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
-                if [[ -n "$_kernel_ssh_ports" ]] && ! echo ",$_kernel_ssh_ports," | grep -q ",$_cfg_ssh_port,"; then
+                if [[ -n "$_kernel_ssh_ports" ]] && ! echo ",$_kernel_ssh_ports," | grep >/dev/null ",$_cfg_ssh_port,"; then
                     l4_effective=false
                     l4_detail="SSH port $_cfg_ssh_port not in kernel tcp_ports_in ($_kernel_ssh_ports)"
                     _doctor_finding "$_SEV_WARN" "module_l4_ssh_mismatch" \
@@ -807,10 +818,10 @@ _doctor_module_audit() {
                 local _tcp_ports
                 _tcp_ports=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
                 local _has_http=false
-                echo ",$_tcp_ports," | grep -q ",80," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",443," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",8080," && _has_http=true
-                echo ",$_tcp_ports," | grep -q ",8443," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",80," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",443," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",8080," && _has_http=true
+                echo ",$_tcp_ports," | grep >/dev/null ",8443," && _has_http=true
                 if [[ "$_has_http" == "false" ]]; then
                     l4_effective=false
                     l4_detail="No HTTP/HTTPS port in tcp_ports_in — BotGuard has no target"
@@ -856,7 +867,7 @@ _doctor_module_audit() {
                 local _cfg_ssh
                 _cfg_ssh=$(_doctor_config_val "SSH_PORT")
                 [[ -z "$_cfg_ssh" ]] && _cfg_ssh="22"
-                if [[ -n "$_synproxy_ports" ]] && echo ",$_synproxy_ports," | grep -q ",$_cfg_ssh,"; then
+                if [[ -n "$_synproxy_ports" ]] && echo ",$_synproxy_ports," | grep >/dev/null ",$_cfg_ssh,"; then
                     l4_effective=false
                     l4_detail="SSH port $_cfg_ssh is in SYNPROXY target — breaks SSH conntrack"
                     _doctor_finding "$_SEV_ERR" "module_l4_synproxy_ssh" \
@@ -891,6 +902,9 @@ _doctor_module_audit() {
                     l4_detail="SYN rate limit ${_cfg_syn_rate} matches kernel"
                 fi
                 ;;
+            geoban)
+                l4_detail="$geoban_countries countries listed; the set is shared with the feeds. Per country: nftban health"
+                ;;
             *)
                 l4_detail=""
                 ;;
@@ -898,7 +912,22 @@ _doctor_module_audit() {
     fi
 
     # --- State Matrix ---
-    if [[ "$l1_enabled" == "true" ]]; then
+    if [[ "$geoban_countries" -eq 0 ]]; then
+        # On with no country listed is the state of a new installation: there is nothing to load.
+        # The set is shared with the feeds, so its addresses say nothing about GeoBan here.
+        l2_materialized=false; l3_referenced=false; l2_artifacts=""
+        if [[ "$l1_enabled" == "true" ]]; then
+            state_label="NO-COUNTRY"
+            _doctor_finding "$_SEV_OK" "module_no_country" "$mod_name: ON, no country listed, no country is blocked" "config" "$mod_name"
+        else
+            state_label="DISABLED"
+            _doctor_finding "$_SEV_OK" "module_disabled" "$mod_name: DISABLED" "config" "$mod_name"
+        fi
+    elif [[ "$mod_name" == geoban && "$l1_enabled" == "false" ]]; then
+        l2_materialized=false; l3_referenced=false; l2_artifacts=""
+        state_label="DISABLED"
+        _doctor_finding "$_SEV_OK" "module_disabled" "$mod_name: DISABLED" "config" "$mod_name"
+    elif [[ "$l1_enabled" == "true" ]]; then
         if [[ "$l2_materialized" == "true" ]]; then
             if [[ "$l3_referenced" == "true" ]]; then
                 if [[ "$l4_effective" == "true" ]]; then
@@ -990,7 +1019,7 @@ _doctor_security_gaps() {
         if [[ -n "$sshd_port" ]]; then
             local sshd_on_config=false
             while IFS= read -r line; do
-                if echo "$line" | grep -q "sshd\|ssh" && echo "$line" | grep -q ":${config_ssh} "; then
+                if echo "$line" | grep >/dev/null "sshd\|ssh" && echo "$line" | grep >/dev/null ":${config_ssh} "; then
                     sshd_on_config=true
                     break
                 fi
@@ -1018,7 +1047,7 @@ _doctor_security_gaps() {
         local kernel_tcp
         kernel_tcp=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
         local ssh_port="${config_ssh:-22}"
-        if echo ",$kernel_tcp," | grep -q ",${ssh_port},"; then
+        if echo ",$kernel_tcp," | grep >/dev/null ",${ssh_port},"; then
             _doctor_finding "$_SEV_WARN" "no_ct_limit_ssh" \
                 "SSH on port $ssh_port exposed without DDoS/CT protection (ddos module disabled)" "config"
         fi
@@ -1030,7 +1059,7 @@ _doctor_security_gaps() {
     if [[ "$botguard_enabled" == "false" ]]; then
         local kernel_tcp
         kernel_tcp=$(_doctor_nft_port_set_values "tcp_ports_in" "ip")
-        if echo ",$kernel_tcp," | grep -qE ",80,|,443,|,8080,|,8443,"; then
+        if echo ",$kernel_tcp," | grep -E >/dev/null ",80,|,443,|,8080,|,8443,"; then
             _doctor_finding "$_SEV_WARN" "no_botguard_http" \
                 "HTTP/S ports exposed but BotGuard disabled" "config"
         fi
@@ -1084,7 +1113,7 @@ _doctor_diff_kernel() {
     config_ssh=$(_doctor_config_val "SSH_PORT")
     if [[ -n "$config_ssh" ]]; then
         local ssh_in_kernel="yes"
-        if [[ -n "$kernel_tcp" ]] && ! echo ",$kernel_tcp," | grep -q ",${config_ssh},"; then
+        if [[ -n "$kernel_tcp" ]] && ! echo ",$kernel_tcp," | grep >/dev/null ",${config_ssh},"; then
             ssh_in_kernel="no"
         fi
         local status_sym="✓ SYNCED"
@@ -1481,6 +1510,10 @@ nftban_cmd_config_doctor() {
         shift
     done
 
+    # v1.243: these steps are silent for some seconds
+    local waiting=0
+    if declare -F nftban_progress_start >/dev/null && nftban_progress_start "configuration and firewall audit"; then waiting=1; fi
+
     # Gather all data (single pass)
     _doctor_gather_data
 
@@ -1490,6 +1523,7 @@ nftban_cmd_config_doctor() {
     _doctor_global_drift
     _doctor_all_modules
     _doctor_security_gaps
+    [[ $waiting -eq 0 ]] || nftban_progress_end
 
     # Auto-fix phase (if requested)
     if [[ $fix_mode -eq 1 ]]; then

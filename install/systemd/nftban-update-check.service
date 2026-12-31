@@ -61,6 +61,8 @@ ReadWritePaths=/run/nftban
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/cache/nftban
+# v1.243: the check writes its line to update.log; without this each run left a warning in the journal.
+ReadWritePaths=/var/log/nftban
 CapabilityBoundingSet=
 PrivateDevices=true
 ProtectKernelTunables=true

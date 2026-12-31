@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/itcmsgr/nftban/internal/loginmon/detector"
@@ -298,9 +299,10 @@ func decideDovecotSourceFromConfig(c dovecotLogConfig, open func(string) error) 
 	return MailSource{Source: MailSourceFile, State: MailStateActive, File: p}, false
 }
 
-// openForRead checks that the daemon itself can open path for reading.
+// openForRead checks that the daemon itself can open path for reading. O_NONBLOCK: a pipe
+// without a writer in place of the log must not stop the caller.
 func openForRead(path string) error {
-	f, err := os.Open(filepath.Clean(path)) // #nosec G304 -- read-only open of the path Dovecot's own configuration names
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- read-only open of the path Dovecot's own configuration names
 	if err != nil {
 		return err
 	}
@@ -334,6 +336,10 @@ func (m *Module) startWatcherOnce(ctx context.Context, service string, src detec
 		return
 	}
 	m.watchedPaths[path] = true
+	if m.readers == nil {
+		m.readers = make(map[string]*fileReader)
+	}
+	m.readers[path] = newFileReader(service, src)
 	m.mu.Unlock()
 	go m.runFileWatcher(ctx, service, src, path)
 }

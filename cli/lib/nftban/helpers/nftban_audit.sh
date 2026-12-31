@@ -80,7 +80,7 @@ nftban_audit_log() {
 
     # Get hostname
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
 
     # Get source IP (if available from SSH)
     local source_ip="${SSH_CLIENT:-}"; source_ip="${source_ip%% *}"

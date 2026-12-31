@@ -11,6 +11,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.243.0] - 2026-12-31 — What is watched, what is confirmed
+
+v1.243.0 says which protection and which login logs are confirmed to work, and which are not. It corrects the login detection, the port report and the texts for hosting panels. It adds a package for openSUSE Leap 16. This section lists the changes since v1.242.1.
+
+### Upgrade notes
+
+- **Upgrade soon when Dovecot delivers mail on the server.** See Security below. No setting needs to be changed.
+- **`PORTSCAN_MODE="auto"` always uses the detector of NFTBan, also when Suricata runs.** Up to v1.242.1 `auto` could change to Suricata mode when Suricata ran and wrote its alert file. Now it stays with the kernel log. This is the shipped value. Do you want PortScan to read the alerts of your own Suricata? Then run `nftban portscan mode set suricata`. `nftban portscan mode show` shows the configured and the effective mode. A server without Suricata sees no change.
+- **NFTBan bans later after wrong passwords.** Customers who mistyped a password were banned too soon. The first ban now comes after 6 wrong WordPress passwords (3 before), 8 mail (5), 5 FTP (3), 5 panel (3) and 9 HTTP basic authentication (6). SSH: 5 wrong passwords in two connections (3 in one before), or 3 connections with one wrong password each (2). The limits are `THRESHOLD_TEMP_BAN` 70, `THRESHOLD_ESCALATE` 100 and `THRESHOLD_PERMANENT` 150 in `conf.d/login/scorer.conf` (45, 65 and 100 before). Your own values stay: when you changed `scorer.conf` or `scorer.conf.local`, look at these three keys. For the earlier behaviour, set the old values in `scorer.conf.local`; WordPress and panel logins are then banned at the fourth wrong password. The limit of BotScan for many requests has not changed.
+- **Enterprise Linux with SELinux enforcing: more failed logins can be counted, so new bans are possible.** NFTBan could open some logs there, but got no new lines from them: the panel logs of DirectAdmin and Plesk, `exim_mainlog` and Roundcube. Now it reads them. Put your own address on the whitelist before the upgrade: `nftban whitelist add --static <address>`.
+- **A log line counts as a failed login only when NFTBan has a written rule for its form.** Other lines are counted as unknown and add nothing to the score of an address. One line that counted before does not count any more: an error of the Plesk panel that ends with an address but is not a failed login. Failed logins of the Plesk panel count as before.
+- **`nftban status`, `nftban health` and `nftban login status` have new blocks.** The first two show four separate answers near the top. `nftban status` also has the block "Confirmed now". "Not confirmed" is not a fault by itself: on a quiet server there is often nothing yet that proves the work of a module. The exit codes do not depend on the new blocks. Check scripts that read the text.
+- **`nftban health --json` has the schema version 1.85.0.** New is the object `dimensions`; no field was removed. Check a monitoring that compares the version. `nftban validate --json` stays at 1.84.0.
+- **`nftban port status` has a new screen.** Check scripts that read its text, or use `--json`: there every earlier field is still present.
+- **Plesk: TCP 8447 is optional and closed by default.** It serves only the web page of the Plesk Installer. Updates on the command line (`plesk installer`) do not need it. A closed port 8447 is no longer reported as a fault. If it is open on your server, NFTBan leaves it open. To open it for your address only: `nftban port allow add 8447 from <your address>`. To close it: `nftban port remove 8447`.
+- **Port settings without effect are named.** The settings `NFTBAN_<PANEL>_CUSTOM_*` in `conf.d/panels` were never read when the firewall is loaded. This stays so, because an upgrade must not open ports. When you filled one in, the status and the health checks name it, and a health check can show a new warning. Open the port with `nftban port add <port> tcp in` and empty the setting.
+- **Health can show a new warning for Roundcube.** NFTBan now finds Roundcube on more servers. When it finds no log, or a log with a form that it does not know, the warning says what to do.
+- **`nftban enable suricata` ends with exit code 1 when Suricata is not installed,** and changes nothing. Before, it wrote the setting and ended with 0.
+
+### Added
+
+- **Four separate answers in `nftban status` and `nftban health`:** firewall protection, monitoring coverage, configuration integrity and verification freshness. No answer changes another. Each says why, and what to do next when something is to do. In JSON they are in `dimensions`; `attention` says whether an administrator should look.
+- **"Confirmed now" in `nftban status`:** for each protection module, what NFTBan can prove at this moment and from which source. In `nftban status --json` it is `module_coverage`.
+- **All local settings are checked at once.** The answer "configuration integrity" names syntax errors, values that are not allowed and names that are not known in the `.conf.local` files. It shows no values and changes nothing.
+- **Which login services are watched.** `nftban login status` lists the login services that it finds on the server: watched, watched in part, not watched and why, stopped, or no detector.
+- **Is each log source alive?** `nftban login status` tells apart: quiet, broken, moved to another place, changed format, and not verified. The check runs every 5 minutes.
+- **Lost coverage is named.** When a login service was watched and is not any more, for example after an update of the program, `nftban login status` says since when and why.
+- **Failed Roundcube logins are seen without a setting in Roundcube.** NFTBan reads the `errors` log, which Roundcube writes by default, and `userlogins`. It finds Roundcube on DirectAdmin, on Plesk and as a package of the system. `nftban login status` has a block for it. As before it only reports and never bans, because the address in these logs can be forged.
+- **openSUSE Leap 16: new package `nftban-suse16-x86_64.rpm`.** It was tested on openSUSE Leap 16.1 with SELinux enforcing. The RPM is not signed. Check the SHA256 sum first, then run `sudo zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm`. Later updates work with `nftban update`. While firewalld runs, NFTBan is installed but not active, and it does not change firewalld; `nftban health conflicts` prints the steps. `nftables.service` shows `disabled` there; this is correct, because NFTBan starts it at boot.
+- **A waiting line for slow commands.** When `nftban status`, `nftban health`, `nftban config doctor` or `nftban update verify` needs more than 2 seconds, the terminal shows that it is working. The line does not get into a file, a pipe or JSON.
+
+### Changed
+
+- **New web sites and login services are found without a restart.** NFTBan looks for web, panel, FTP and Roundcube logs every 5 minutes. The log of a removed site gives its place back. The limit of 64 web logs stays; `nftban login status` now says how many logs are over it.
+- **`nftban port status` is easier to read.** An overview comes first, and its numbers add up. A range of ports, for example for passive FTP, is one line. A terminal of 120 columns, or `--full`, also shows who opened a port. When the FTP server uses a range that the firewall does not allow, the screen says so; NFTBan does not open it. The report looks from inside the server and tests nothing from outside.
+- **`nftban port status --json`** has the new fields `process`, `service_name`, `identified_by`, `group`, `origin`, `bind_scope`, `bind_addresses`, `per_ip_grants`, `overview`, `ranges` and `external_check`.
+- **The port report is faster.** On a test machine with 1,000 open ports the screen went from 16 to 1.4 seconds, JSON from 103 to 1.9 and the HTML report from 152 to 2.4.
+- **`nftban status`, `status --json` and `nftban health` do less work for the same output.** They start fewer programs and read each firewall table once. The DNS check at the end of `nftban status` asks once and shows that it works, so the wait without a working DNS server is shorter.
+- **Plain words.** Status and health describe the state of a module and a missing log in words for an administrator; JSON keeps its values. When a command has not checked the protection, the banner says so and names the command that does.
+- **cPanel and Plesk: no question about license servers any more.** NFTBan asked whether to whitelist them, but never did it. The texts now say how to add the addresses yourself. `NFTBAN_CPANEL_AUTO_LICENSE_WHITELIST` and `NFTBAN_PLESK_AUTO_LICENSE_WHITELIST` stay without effect.
+- **`install_prerequisites.sh` (installation from source)** stops when another firewall is active and does not change it.
+- **`install/download-binaries.sh`** stops with a clear message on a system that is not x86_64.
+- The help of `nftban portscan` no longer offers `hybrid`, which PortScan refuses.
+- The README, the operator pages and the build pages were checked against the code.
+
+### Fixed
+
+Login monitoring
+- **Logs that were opened but never read (SELinux enforcing).** LoginMon showed OK, although no line arrived. The SELinux module now allows it to follow these logs, and FTP logs too. A log that cannot be followed is never shown as OK.
+- `event_count` counted each failed login twice. Scores and bans did not use this number.
+- Some events and errors could be missing in the counters of LoginMon, DDoS and PortScan.
+- Postfix that is read from the system journal is no longer shown as not watched.
+
+Firewall and ports
+- **A port that you opened for one address with `nftban port allow add` is open directly after a restart of the server.** Before, it could stay closed until the next maintenance, up to 15 minutes. The remaining time of a grant goes on; an expired grant is not loaded.
+- **The port report counts every address of a port.** A service that listens on a public address and on 127.0.0.1 could be shown as local only. The firewall itself was not affected.
+- A port that is open for one address only was shown as open for all. Now it is shown as `PER-IP`.
+- The HTML port report showed "Unknown" for the firewall in every row, and two of its counters were always 0.
+
+Commands and services
+- **Some checks could give a wrong answer by chance.** With a long text a match could be read as "not found". This is corrected in 99 places, among them the checks of the firewall tables, the SSH port, `config doctor`, the health repair and mail.
+- `nftban config doctor` no longer calls GeoBan missing and LoginMon orphaned when both are right.
+- `nftban system status` no longer shows login monitoring as inactive while it is switched on.
+- Commands that ask for the full host name wait at most 2 seconds when DNS does not answer. Before, `nftban zabbix status`, mail and reports could wait 15 seconds.
+- `nftban status` stopped in the middle when a program of NFTBan was damaged. Now it names the program and goes on.
+- The health check of the CLI error log took 21 seconds with a log of 23 MB. Now it reads the log in one pass.
+- `nftban-update-check.service` can write to `/var/log/nftban/update.log`. Before, each run left a warning in the journal.
+- HestiaCP is found in its own folder, and `nftban enable` gets its panel port.
+
+### Security
+
+- **A mail could be counted as a failed login.** Up to v1.242.1 a mail delivered by Dovecot whose Message-ID holds the text of a failed login could be counted as a failed login of an address that the sender chose. Several such mails led to a temporary ban of that address. Now only a line that Dovecot itself writes about a failed login counts. No setting needs to be changed. What to do: upgrade. An address that must never be banned belongs in the whitelist: `nftban whitelist add --static <address>`. `nftban list banned` shows the present bans, and `nftban unban <address>` removes one.
+- **A user name could be taken for the address of the client.** In some ProFTPD lines, and in Dovecot lines about a refused login name when `auth_verbose` is on, a wrong address could be counted for a failed login. Corrected.
+- **A line in the Exim log could stop nftband.** This was possible only when `print_topbitchars` is set in the Exim configuration. Corrected.
+
+### Known limits
+
+The known limits of v1.242.0 hold for this version too, except these: a restart of nftband after you add a site or a login service is not needed any more, and the wrong answers of `nftban system status` about login monitoring and of `nftban config doctor` about GeoBan and LoginMon are corrected.
+
+- SLES 16.1 was not tested. This release does not claim support for it.
+- openSUSE: the RPM is not signed, and hosting panels are not available there.
+- NFTBan watches at most 64 web logs. On a server with more, failed web logins in the others are not counted.
+- Roundcube: a log in a folder of your own is not found. On cPanel NFTBan recognises only the installation, not the log.
+- NFTBan has no detector for logins of phpMyAdmin, MySQL and MariaDB, Joomla, Drupal, Sendmail, CyberPanel, CWP, InterWorx, VestaCP and HestiaCP. `nftban login status` names those that it finds.
+- Plesk: the port list does not contain the range for passive FTP (49152 to 65535 with ProFTPD), so passive transfers fail until you allow a range. Set a small range in Plesk and allow the same one in NFTBan.
+- Postfix with `smtpd_client_port_logging = yes`: failed logins are not counted. The default of Postfix is `no`.
+- When only `nftables.service` is restarted, bans and ports opened for one address come back with the next maintenance, within about 15 minutes. `nftban firewall reload` brings them back at once.
+- The watchdog report and, when no check result is there, the start screen of `nftban` can still call login monitoring off while it runs. Look with `nftban login status`.
+- `nftban health` checks more than in v1.242.1 and can need somewhat longer.
+- Not tested with this version: servers in use with DirectAdmin, cPanel or Plesk, and the reading of cPanel logs with SELinux enforcing.
+
+---
+
 ## [v1.242.1] - 2026-12-30 — Local settings stay, lighter maintenance
 
 v1.242.1 corrects two faults. There is no new function.

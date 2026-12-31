@@ -548,7 +548,7 @@ static_check_unit_whitelist() {
 
         # Check for missing units
         for expected in "${OPERATOR_UNITS[@]}"; do
-            if echo "$found_units" | grep -qx "$expected"; then
+            if echo "$found_units" | grep -x >/dev/null "$expected"; then
                 log_pass "Found expected unit: $expected"
             else
                 log_fail "Missing expected unit: $expected"
@@ -597,7 +597,7 @@ static_check_verb_whitelist() {
         found_verbs=$(extract_js_array "$operator_file" "allowedVerbs")
 
         for expected in "${OPERATOR_VERBS[@]}"; do
-            if echo "$found_verbs" | grep -qx "$expected"; then
+            if echo "$found_verbs" | grep -x >/dev/null "$expected"; then
                 log_pass "Operator verb allowed: $expected"
             else
                 log_warn "Operator verb missing: $expected"
@@ -615,7 +615,7 @@ static_check_verb_whitelist() {
 
         # Verify only read-only verbs are allowed
         for verb in "${AUDITOR_ALLOWED_VERBS[@]}"; do
-            if echo "$found_allowed" | grep -qx "$verb"; then
+            if echo "$found_allowed" | grep -x >/dev/null "$verb"; then
                 log_pass "Auditor read-only verb: $verb"
             fi
         done
@@ -625,7 +625,7 @@ static_check_verb_whitelist() {
         found_denied=$(extract_js_array "$auditor_file" "deniedVerbs")
 
         for verb in "${AUDITOR_DENIED_VERBS[@]}"; do
-            if echo "$found_denied" | grep -qx "$verb"; then
+            if echo "$found_denied" | grep -x >/dev/null "$verb"; then
                 log_pass "Auditor verb explicitly denied: $verb"
             else
                 log_warn "Auditor verb not explicitly denied: $verb"

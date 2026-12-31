@@ -93,6 +93,9 @@ detect_pkg_manager() {
         centos|rhel|fedora|rocky|alma*)
             echo "dnf"
             ;;
+        opensuse*|sles)
+            echo "zypper"
+            ;;
         debian|ubuntu)
             echo "apt"
             ;;

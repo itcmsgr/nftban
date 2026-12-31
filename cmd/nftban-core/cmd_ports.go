@@ -53,8 +53,10 @@ func cmdPorts(action string, cfg *nftbanconf.Config) error {
 		return cmdPortsStatus(portsDir)
 	case "render-effective":
 		return cmdPortsRenderEffective(cfg)
+	case "inbound-floor":
+		return cmdPortsInboundFloor(cfg)
 	default:
-		return fmt.Errorf("unknown ports action: %s\nUsage: nftban-core ports [list|status|render-effective]", action)
+		return fmt.Errorf("unknown ports action: %s\nUsage: nftban-core ports [list|status|render-effective|inbound-floor]", action)
 	}
 }
 
@@ -101,6 +103,33 @@ func cmdPortsRenderEffective(cfg *nftbanconf.Config) error {
 		return fmt.Errorf("render-effective: %w", err)
 	}
 	fmt.Print(out)
+	return nil
+}
+
+// inboundFloorLine is "<origin>=<ports>" for the display of 'nftban port status': SYSTEM = the
+// package default, ADMIN = the administrator set the key. The shell never reads the key itself.
+func inboundFloorLine(cfg *nftbanconf.Config) (string, error) {
+	floor, err := ports.ResolveInboundFloor(cfg.BaselineTCPIn, cfg.BaselineTCPInSet)
+	if err != nil {
+		return "", fmt.Errorf("inbound-floor: %w", err)
+	}
+	origin := "SYSTEM"
+	if cfg.BaselineTCPInSet {
+		origin = "ADMIN"
+	}
+	toks := make([]string, len(floor))
+	for i, p := range floor {
+		toks[i] = strconv.Itoa(p)
+	}
+	return origin + "=" + strings.Join(toks, ","), nil
+}
+
+func cmdPortsInboundFloor(cfg *nftbanconf.Config) error {
+	line, err := inboundFloorLine(cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Println(line)
 	return nil
 }
 

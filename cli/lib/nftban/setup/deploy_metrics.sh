@@ -209,6 +209,7 @@ step4_install_grafana() {
     print_info "To install Grafana:"
     print_info "  Fedora/RHEL: sudo dnf install grafana"
     print_info "  Debian/Ubuntu: sudo apt install grafana"
+    print_info "  openSUSE/SLES: sudo zypper install grafana"
     print_info ""
     print_info "Skipping Grafana setup for now..."
 }

@@ -87,7 +87,7 @@ else
 fi
 
 # T5: setup --show Sender expands hostname (not a literal \$(hostname)).
-if grep -qE 'Sender:.*nftban@\$\(hostname' "$CM" && lacks "$CM" 'nftban@\$(hostname)'; then
+if grep -qE 'Sender:.*nftban@\$\((timeout [0-9]+ )?hostname' "$CM" && lacks "$CM" 'nftban@\$(hostname)'; then
     ok "T5 setup --show Sender expands hostname"
 else
     no "T5 setup --show Sender still prints a literal \$(hostname)"

@@ -360,6 +360,7 @@ _status_housekeeping_run() (
     # shellcheck disable=SC2034 # the checks append to them
     NFTBAN_HEALTH_WARNINGS=() NFTBAN_HEALTH_ERRORS=()
     out="" level=WARNING
+    declare -F nftban_progress_start >/dev/null 2>&1 && nftban_progress_start "upkeep checks"
     for c in "${_NFTBAN_HOUSEKEEPING_CHECKS[@]}"; do
         declare -F "nftban_health_check_$c" >/dev/null 2>&1 || exit 1
         "nftban_health_check_$c" 0 >/dev/null 2>&1
@@ -368,6 +369,7 @@ _status_housekeeping_run() (
         [[ "$r" == 0 ]] || out+="${out:+, }$c"
         [[ "$r" -lt 2 ]] || level=ERROR
     done
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
     [[ -z "$out" ]] || printf '%s|%s' "$level" "$out"
 )
 
@@ -1292,14 +1294,19 @@ _status_section_system() {
         _status_inactive_rows
     elif [[ -n "$mod_verdict" ]]; then
         if _status_verdict_needs_action "$mod_verdict"; then
-            printf "  %-20s %s\n" "Modules............." "${mod_verdict} — action needed (the State line above is firewall enforcement)"
+            printf "  %-20s %s\n" "Modules............." "${mod_verdict} — action needed. The firewall itself: see State above. What needs attention:"
             local _ml _mm _ms _mr _mn
+            # v1.243: words for the administrator, and lines that fit the screen.
+            mod_lines="$(_status_verdict_plain_words <<<"$mod_lines")"
             while IFS='|' read -r _mm _ms _mr _mn; do
                 [[ -n "$_mm" ]] && _status_verdict_needs_action "$_ms" || continue
                 [[ "$_ms" == "UNKNOWN" && "$_mr" == "not measured yet"* ]] && continue
+                [[ "$_mm" != loginmon ]] || _mm="login monitor"
                 _ml="${_mm}: ${_ms} — ${_mr}"
                 [[ -n "$_mn" && "$_mn" != "-" ]] && _ml="${_ml} (next: ${_mn})"
-                printf "  %-20s %s\n" "" "$_ml"
+                while IFS= read -r _ml; do
+                    printf "  %-20s %s\n" "" "$_ml"
+                done < <(fold -s -w 76 <<<"$_ml")
             done <<<"$mod_lines"
         else
             printf "  %-20s %s\n" "Modules............." "$mod_verdict"
@@ -1354,8 +1361,11 @@ _status_section_system() {
         [[ -z "$_oa" ]] || printf "  %-20s %s\n" "Other firewall......" "${_oa} is active. NFTBan did not check what it blocks."
         [[ -z "$_ou" ]] || printf "  %-20s %s\n" "Other firewall......" "${_ou} is switched on in its configuration; UNKNOWN whether it is active (not readable by this account)"
         # Loaded here: the function below loads it only for its own subshell.
-        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load && [[ -n "$(_status_conflict_names)" ]]; then
-            printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
+        if [[ -n "$_rt_plain" ]] && declare -F nftban_fw_guide_load >/dev/null 2>&1 && nftban_fw_guide_load; then
+            # Kept for the authority section of this run: the check asks systemd 14 times.
+            _STATUS_CONFLICTS_RC=0
+            _STATUS_CONFLICTS="$(_status_conflict_names)" || _STATUS_CONFLICTS_RC=1
+            [[ -z "$_STATUS_CONFLICTS" ]] || printf "  %-20s %s\n" "Conflict............" "$(nftban_fw_conflict_summary 2>/dev/null)"
         fi
         _status_forward_rows
         printf "  %-20s %s\n" "Installed version..." "$_pc_plain"
@@ -1627,8 +1637,10 @@ _status_section_authority() {
         fi
     else
         # v1.242: EXCLUSIVE needs a look at the host now, the record is only about the last install.
-        local _live
-        if ! _live="$(_status_conflict_names)"; then
+        local _live="" _live_rc=0
+        if [[ "${_STATUS_CONFLICTS_RC:-}" == 0 ]]; then _live="$_STATUS_CONFLICTS"
+        else _live="$(_status_conflict_names)" || _live_rc=1; fi
+        if [[ $_live_rc -ne 0 ]]; then
             nftban_kv "Firewall authority" "GRANTED ($authority); other firewalls were not checked"
             [[ -z "$conflicts" ]] || nftban_kv "Recorded conflicts" "$conflicts"
         elif [[ -n "$_live" ]]; then
@@ -1712,6 +1724,21 @@ _status_verdict_pick() {
     printf 'UNKNOWN|no verdict for this module|nftban status --json\n'
 }
 
+# Filter for "module|STATE|reason|next" lines: the reason in administrator words.
+_status_verdict_plain_words() {
+    local m st why next rest
+    # Without the words of nftban_output.sh the lines pass unchanged; a verdict is never lost.
+    declare -F nftban_module_words >/dev/null 2>&1 && declare -F nftban_plain_findings >/dev/null 2>&1 || { cat; return 0; }
+    while IFS='|' read -r m st why next; do
+        [[ -n "$m" ]] || continue
+        if [[ "$st" == ACTIVE ]]; then
+            rest=""; [[ "$why" == *";"* ]] && rest=";${why#*;}"
+            why="$(nftban_module_words "$m" "${why%%;*}")$rest"
+        fi
+        printf '%s|%s|%s|%s\n' "$m" "$st" "$why" "$next"
+    done | nftban_plain_findings
+}
+
 # Args: STATE NEXT. The next command, for every state that asks the operator to act.
 _status_verdict_next_row() {
     case "$1" in ACTIVE|INACTIVE|DISABLED|"NOT APPLICABLE") return 0 ;; esac
@@ -1732,6 +1759,10 @@ _status_section_protection() {
     # output_terminal passes the lines it built for the headline, so rows and headline agree.
     local _vd="${2:-}" _v_st _v_why _v_next
     [[ -n "$_vd" ]] || _vd="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
+
+    # v1.243: administrator words in the rows; --json keeps the validator's words.
+    _vd="$(_status_verdict_plain_words <<<"$_vd")"
+    _STATUS_PORTSCAN_WORDS="$(_status_verdict_pick "$_vd" portscan)"
 
     # Suricata IDS (check binary + service + EVE freshness for consistent reporting)
     # Matches the same 3-tier check used by portscan and ddos modules
@@ -1824,17 +1855,21 @@ _status_section_protection() {
 
     # Port-scan Detection — v1.83 DUP-3: read from validator JSON
     # v1.241 U16: the row word is the verdict; the detection mode stays as detail.
-    local portscan_mode=""
+    local portscan_mode="" _ps_eff=""
     local portscan_enabled="false"
     if [[ -n "${_NFTBAN_VALIDATOR_CACHE:-}" ]] && command -v jq >/dev/null 2>&1; then
         local _ps_config
         _ps_config=$(echo "$_NFTBAN_VALIDATOR_CACHE" | jq -r '.modules.portscan.config // "disabled"' 2>/dev/null)
         if [[ "$_ps_config" == "enabled" ]]; then
             portscan_enabled="true"
-            if [[ "$suricata_eve_ok" == "true" ]]; then
+            # v1.243: the mode in use, not whether Suricata writes its log (auto stays classic).
+            if declare -F nftban_module_report_modes >/dev/null 2>&1; then
+                _ps_eff=$(nftban_module_report_modes portscan 2>/dev/null | sed -n 's/^NFTBAN_REPORT_EFFECTIVE_MODE=//p') || _ps_eff=""
+            fi
+            if [[ "$_ps_eff" == suricata && "$suricata_eve_ok" == "true" ]]; then
                 portscan_mode=" · Suricata mode"
-            elif _unit_is_active suricata.service; then
-                portscan_mode=" · Classic mode (Suricata EVE stale)"
+            elif [[ "$_ps_eff" == suricata ]]; then
+                portscan_mode=" · Suricata mode (EVE log stale or missing)"
             else
                 portscan_mode=" · Classic mode"
             fi
@@ -1861,10 +1896,10 @@ _status_section_protection() {
             echo ""
             echo "  Detection Modes:"
             if [[ "$portscan_enabled" == "true" ]]; then
-                if [[ "$suricata_eve_ok" == "true" ]]; then
+                if [[ "$_ps_eff" == suricata && "$suricata_eve_ok" == "true" ]]; then
                     echo "    Port Scan: Using Suricata IDS (deep packet inspection)"
-                elif _unit_is_active suricata.service; then
-                    echo "    Port Scan: Classic mode (Suricata running but EVE stale)"
+                elif [[ "$_ps_eff" == suricata ]]; then
+                    echo "    Port Scan: Suricata mode, but the EVE log is stale or missing: nothing new is detected"
                 else
                     echo "    Port Scan: Classic mode (nftables log monitoring)"
                 fi
@@ -1905,7 +1940,7 @@ _status_section_protection() {
     if [[ -n "$trust_core" ]] && [[ -x "$trust_core" ]]; then
         local trust_json="" trust_count=0
         trust_json=$("$trust_core" trust list --json 2>/dev/null) || trust_json=""
-        if [[ -z "$trust_json" ]] || ! printf '%s' "$trust_json" | grep -q '"trusts"'; then
+        if [[ -z "$trust_json" ]] || ! printf '%s' "$trust_json" | grep >/dev/null '"trusts"'; then
             trust_status="UNKNOWN"   # installed but trust list unreadable/malformed — not a false DISABLED
         else
             trust_count=$(printf '%s\n' "$trust_json" | grep -cE '"enabled":[[:space:]]*true' || true)
@@ -1936,7 +1971,8 @@ _status_section_protection() {
     # (`nftban-core feeds status --json`, as the --json verdict does). It printed "N Active" from
     # the selected feed files even with the master switch off. Unreadable = UNKNOWN.
     local _fs_core="${NFTBAN_LIB_DIR}/bin/nftban-core" _fs_json="" _fs_line _fs_n=0 _fs_text _fs_hint
-    [[ -x "$_fs_core" ]] && { _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) || _fs_json=""; }
+    if [[ -n "${_STATUS_FEEDS_JSON+x}" ]]; then _fs_json="$_STATUS_FEEDS_JSON"
+    elif [[ -x "$_fs_core" ]]; then _fs_json=$("$_fs_core" feeds status --json 2>/dev/null) || _fs_json=""; fi
     IFS='|' read -r _fs_text _fs_hint <<<"$(_status_threat_feeds_line "$_fs_json")"
     # v1.241 U16: the row word is the feeds verdict; the helper text is the detail.
     IFS='|' read -r _v_st _v_why _v_next <<<"$(_status_verdict_pick "$_vd" feeds)"
@@ -2402,7 +2438,7 @@ _status_section_protection() {
         metrics_db_status="Prometheus (running)"
     elif [[ "$vm_running" == "true" ]]; then
         metrics_db_status="VictoriaMetrics (running)"
-    elif systemctl list-unit-files 2>/dev/null | grep -qE "^(${prometheus_service}|${victoriametrics_service}).service"; then
+    elif systemctl list-unit-files "${prometheus_service}.service" "${victoriametrics_service}.service" --no-legend 2>/dev/null | grep -E >/dev/null "^(${prometheus_service}|${victoriametrics_service}).service"; then
         metrics_db_status="INSTALLED (stopped)"
     fi
     printf "  %-20s %s\n" "Metrics DB.........." "$metrics_db_status"
@@ -2412,7 +2448,7 @@ _status_section_protection() {
     if _unit_is_active nftban-unified-exporter.timer || \
        _unit_is_active nftban-unified-exporter.service; then
         metrics_exp_status="ACTIVE"
-    elif systemctl list-unit-files 2>/dev/null | grep -q "nftban-unified-exporter"; then
+    elif systemctl list-unit-files 'nftban-unified-exporter*' --no-legend 2>/dev/null | grep >/dev/null "nftban-unified-exporter"; then
         metrics_exp_status="INACTIVE"
     fi
     printf "  %-20s %s\n" "Metrics Exporter...." "$metrics_exp_status"
@@ -2602,7 +2638,7 @@ _status_section_health() {
 
     # Check binary integrity (show warning if corrupted)
     local binary_warning
-    binary_warning=$(_status_check_binaries 2>&1)
+    binary_warning=$(_status_check_binaries 2>&1) || true   # 1 = a damaged program: named below
     if [[ -n "$binary_warning" ]]; then
         # Display each warning line
         while IFS= read -r warning_line; do
@@ -2859,8 +2895,26 @@ _status_section_timers() {
         source "${NFTBAN_LIB_DIR}/cli/cmd_timers.sh" >/dev/null 2>&1 || true
     fi
 
+    # One question to systemd for all timers: which are installed, and when each runs next.
+    local -A _t_installed=() _t_next=()
+    local _t_line _t_id="" _t_when=""
+    while IFS= read -r _t_line; do
+        _t_line="${_t_line%%[[:space:]]*}"
+        [[ -n "$_t_line" ]] && _t_installed["$_t_line"]=1
+    done < <(systemctl list-unit-files "${!timer_desc[@]}" --no-legend 2>/dev/null || true)
+    if [[ ${#_t_installed[@]} -gt 0 ]]; then
+        # One block per timer, an empty line between them; the order of the lines is systemd's.
+        while IFS= read -r _t_line; do
+            case "$_t_line" in
+                Id=*) _t_id="${_t_line#Id=}" ;;
+                NextElapseUSecRealtime=*) _t_when="${_t_line#*=}" ;;
+                "") [[ -n "$_t_id" ]] && _t_next["$_t_id"]="$_t_when"; _t_id=""; _t_when="" ;;
+            esac
+        done < <(systemctl show "${!_t_installed[@]}" --property=Id --property=NextElapseUSecRealtime 2>/dev/null || true; echo "")
+    fi
+
     for timer in "${!timer_desc[@]}"; do
-        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "$timer"; then
+        if [[ -n "${_t_installed[$timer]:-}" ]]; then
             timer_count=$((timer_count + 1))
             local status_text="INACTIVE"
             local next_run=""
@@ -2877,13 +2931,12 @@ _status_section_timers() {
                 [[ $_is_core -eq 1 ]] && core_active=$((core_active + 1))
 
                 # Get time left until next trigger
-                # systemctl show gives seconds until next elapse (reliable, locale-independent)
-                local next_usec
-                next_usec=$(systemctl show "$timer" --property=NextElapseUSecRealtime --value 2>/dev/null || true)
+                # systemctl show gives the time of the next elapse (reliable, locale-independent)
+                local next_usec="${_t_next[$timer]:-}"
                 if [[ -n "$next_usec" ]] && [[ "$next_usec" != "n/a" ]] && [[ "$next_usec" != "0" ]]; then
                     local next_epoch now_epoch
                     next_epoch=$(date -d "$next_usec" +%s 2>/dev/null || true)
-                    now_epoch=$(date +%s)
+                    printf -v now_epoch '%(%s)T' -1
                     if [[ -n "$next_epoch" ]] && [[ "$next_epoch" -gt "$now_epoch" ]]; then
                         local secs_left=$((next_epoch - now_epoch))
                         if [[ $secs_left -ge 86400 ]]; then
@@ -3010,16 +3063,16 @@ _status_auto_reports_state() {
     local cron_file="${NFTBAN_CRON_FILE:-/etc/cron.d/nftban-stats}"
     local dir="${NFTBAN_REPORTS_DIR:-${STATS_REPORTS_DIR:-${NFTBAN_LOG_DIR:-/var/log/nftban}/reports}}"
     local t_active="" t_enabled="" line freq
-    local -a src=() unknown=() off=()
+    local -a src_rows=() unknown=() off_rows=()
 
     if command -v systemctl >/dev/null 2>&1; then
         t_active=$(systemctl is-active "$timer" 2>/dev/null) || true
         t_enabled=$(systemctl is-enabled "$timer" 2>/dev/null) || true
     fi
     case "$t_active" in
-        active) src+=("daily timer") ;;
+        active) src_rows+=("daily timer") ;;
         inactive|failed|activating|deactivating)
-            [[ "$t_enabled" == "enabled" ]] && off+=("daily timer enabled but ${t_active}") ;;
+            [[ "$t_enabled" == "enabled" ]] && off_rows+=("daily timer enabled but ${t_active}") ;;
         *) unknown+=("timer state unreadable") ;;
     esac
 
@@ -3029,7 +3082,7 @@ _status_auto_reports_state() {
                 while IFS= read -r line; do
                     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
                     if [[ "$line" =~ nftban.*report.*run.*${freq} ]]; then
-                        src+=("cron ${freq}"); break
+                        src_rows+=("cron ${freq}"); break
                     fi
                 done < "$cron_file"
             done
@@ -3048,12 +3101,12 @@ _status_auto_reports_state() {
     [[ "$count" == "0" ]] && cnt_txt="no reports yet"
 
     local IFS=','
-    if (( ${#src[@]} > 0 )); then
-        printf 'ENABLED|%s; %s|%s\n' "${src[*]}" "$cnt_txt" "$dir"
+    if (( ${#src_rows[@]} > 0 )); then
+        printf 'ENABLED|%s; %s|%s\n' "${src_rows[*]}" "$cnt_txt" "$dir"
     elif (( ${#unknown[@]} > 0 )); then
         printf 'UNKNOWN|%s|%s\n' "${unknown[*]}" "$dir"
     else
-        printf 'DISABLED|%s|%s\n' "${off[*]:-no report timer or schedule}" "$dir"
+        printf 'DISABLED|%s|%s\n' "${off_rows[*]:-no report timer or schedule}" "$dir"
     fi
 }
 
@@ -3065,10 +3118,16 @@ _status_section_requirements() {
     echo "───────────────────────────────────────────────────────────────"
 
     # Check DNS
+    # v1.243: one question (address), by one tool. Without a working DNS server `host` waited for three
+    # record types and nslookup then repeated the wait: the longest pause of the command, near its end.
     local dns_status="NOT WORKING"
-    if host google.com >/dev/null 2>&1 || nslookup google.com >/dev/null 2>&1; then
+    ! declare -F nftban_progress_start >/dev/null 2>&1 || nftban_progress_start "DNS check" || true
+    if command -v host >/dev/null 2>&1; then
+        ! host -t A google.com >/dev/null 2>&1 || dns_status="AVAILABLE"
+    elif nslookup google.com >/dev/null 2>&1; then
         dns_status="AVAILABLE"
     fi
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
     printf "  %-20s %s\n" "DNS................." "$dns_status"
 
     # Check Email capability
@@ -3111,6 +3170,9 @@ output_terminal() {
     # Decomposed in v1.38.0: each section is a _status_section_*() helper.
     local quiet_mode="$1"
 
+    # v1.243: the checks before the first line can take more than 2 seconds.
+    ! declare -F nftban_progress_start >/dev/null 2>&1 || nftban_progress_start "status checks" || true
+
     # v1.66.0: Use unified protection state function (single source of truth)
     local protection_state runtime_state pkg_line
     runtime_state=$(_nftban_protection_state) || true   # v1.152 BUG-S1a/b: DOWN now returns rc>=1; keep the string, don't abort under set -e
@@ -3124,7 +3186,9 @@ output_terminal() {
     # seven-state module verdict status --json prints ("verdict", UX-5 helpers below, same
     # readers), so the text and JSON verdicts cannot disagree. The State word stays the
     # host enforcement axis; a module that needs action is named next to it.
-    local _mod_lines _mod_verdict _mod_head=""
+    local _mod_lines _mod_verdict _mod_head="" _STATUS_FEEDS_JSON _STATUS_BOTSCAN_FACTS _STATUS_BOTSCAN_RUN _STATUS_PORTSCAN_WORDS
+    local _STATUS_CONFLICTS="" _STATUS_CONFLICTS_RC=""
+    _status_verdict_prefetch
     _mod_lines="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
     if _status_switched_off; then _mod_verdict=INACTIVE; else _mod_verdict=$(_status_verdict_aggregate <<<"$_mod_lines"); fi
     _status_verdict_needs_action "$_mod_verdict" && _mod_head=" · Modules: ${_mod_verdict}"
@@ -3142,6 +3206,12 @@ output_terminal() {
         _head_state="NOT ACTIVE (NFTBan is switched off)"
     fi
 
+    # v1.243: the four answers, printed first so that nobody has to guess how far the headline reaches.
+    local _STATUS_COVERAGE _dims
+    _STATUS_COVERAGE=$(_status_module_coverage "$_mod_lines" json) || _STATUS_COVERAGE=""
+    _dims=$(_status_dimensions "$runtime_state" "$_mod_lines" "$_STATUS_COVERAGE") || _dims=""
+    ! declare -F nftban_progress_end >/dev/null 2>&1 || nftban_progress_end
+
     # v1.242: the banner of this run, with the same state as the headline below.
     declare -F nftban_banner >/dev/null 2>&1 && nftban_banner "$protection_state"
 
@@ -3150,6 +3220,8 @@ output_terminal() {
     echo "  System Status — ${_head_state}${_mod_head}"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
+
+    _status_dimensions_text "$_dims"
 
     _status_section_system "$protection_state" "$runtime_state" "$pkg_line" "$_mod_lines" "$_mod_verdict"
     # v1.230.0 P0-D4: immediately after the headline/SYSTEM block, so a failed or
@@ -3160,6 +3232,7 @@ output_terminal() {
     _status_section_authority
     _status_section_services
     _status_section_protection "$quiet_mode" "$_mod_lines"
+    _status_section_coverage "$_mod_lines"
     _status_section_communication
     _status_section_health "$runtime_state" "$quiet_mode" "$_mod_lines"
     _status_section_activity
@@ -3221,6 +3294,30 @@ _status_verdict_switched_off() {
         [[ "$st" == DISABLED ]] || { st="INACTIVE"; rest="not running: NFTBan is switched off|-"; }
         printf '%s|%s|%s\n' "$m" "$st" "$rest"
     done
+}
+
+# v1.243: two sources that several readers of one run need, read once: the answer of
+# `nftban-core feeds status --json`, and the BotScan facts line with the age of the last scan
+# ("FRESH|STALE|UNKNOWN <age> <limit>"). Empty = it could not be read. The caller declares the variables.
+_status_verdict_prefetch() {
+    local core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" b=""
+    _STATUS_FEEDS_JSON=""
+    [[ ! -x "$core" ]] || _STATUS_FEEDS_JSON=$("$core" feeds status --json 2>/dev/null) || _STATUS_FEEDS_JSON=""
+    b=$(
+        # shellcheck source=/dev/null
+        declare -F _nftban_health_botscan_facts >/dev/null 2>&1 \
+            || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1
+        f=$(_nftban_health_botscan_facts 2>/dev/null) || exit 1
+        IFS='|' read -r _ _ _ _ last _ <<<"$f"
+        printf '%s\n%s' "$f" "$(_nftban_health_botscan_run_staleness "$last" 2>/dev/null)"
+    ) || b=""
+    _STATUS_BOTSCAN_FACTS="${b%%$'\n'*}"
+    _STATUS_BOTSCAN_RUN=""
+    [[ "$b" != *$'\n'* ]] || _STATUS_BOTSCAN_RUN="${b#*$'\n'}"
+    # Printed in several rows: resolved once for this run (nftban_module_words).
+    if [[ -z "${_NFTBAN_PORTSCAN_WORDS:-}" && "${_NFTBAN_VALIDATOR_CACHE:-}" == *'"observing"'* ]] && declare -F nftban_module_words >/dev/null 2>&1; then
+        _NFTBAN_PORTSCAN_WORDS="$(nftban_module_words portscan observing)" || _NFTBAN_PORTSCAN_WORDS=""
+    fi
 }
 
 # Args: VALIDATOR_JSON. Four-axis modules + GeoBan.
@@ -3285,7 +3382,8 @@ _status_verdict_validator_lines() {
 _status_verdict_feeds_line() {
     local v="$1" core="${NFTBAN_LIB_DIR:-/usr/lib/nftban}/bin/nftban-core" fj=""
     command -v jq >/dev/null 2>&1 || { printf 'feeds|UNKNOWN|jq not available|nftban feeds status\n'; return 0; }
-    [[ -x "$core" ]] && fj=$("$core" feeds status --json 2>/dev/null) || fj=""
+    if [[ -n "${_STATUS_FEEDS_JSON+x}" ]]; then fj="$_STATUS_FEEDS_JSON"
+    else [[ -x "$core" ]] && fj=$("$core" feeds status --json 2>/dev/null) || fj=""; fi
     if [[ -z "$fj" ]] || ! jq -e . >/dev/null 2>&1 <<<"$fj"; then
         printf 'feeds|UNKNOWN|feeds status could not be read|nftban feeds status\n'; return 0
     fi
@@ -3350,7 +3448,8 @@ _status_verdict_botscan_line() {
         # shellcheck source=/dev/null
         source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_health_checks_modules.sh" >/dev/null 2>&1 || true
     fi
-    declare -F _nftban_health_botscan_facts >/dev/null 2>&1 && f=$(_nftban_health_botscan_facts 2>/dev/null) || f=""
+    if [[ -n "${_STATUS_BOTSCAN_FACTS+x}" ]]; then f="$_STATUS_BOTSCAN_FACTS"
+    else declare -F _nftban_health_botscan_facts >/dev/null 2>&1 && f=$(_nftban_health_botscan_facts 2>/dev/null) || f=""; fi
     if [[ -z "$f" ]]; then printf 'botscan|UNKNOWN|BotScan facts could not be read|nftban botscan status\n'; return 0; fi
     IFS='|' read -r en mode timer hs _ _ spool _ <<<"$f"
     local on=0
@@ -3418,6 +3517,428 @@ _status_verdict_needs_action() {
     esac
 }
 
+# =============================================================================
+# MODULE COVERAGE (v1.243, plan P0-2): what is CONFIRMED for each protection module
+# =============================================================================
+# The table of login services (internal/loginmon/coverage.go) has the same fields for services. The
+# verdict above says how a module is judged; this table says what proves it. It reads nothing from the
+# kernel: it uses the verdict lines, the validator document, the feeds answer and the BotScan facts of
+# this run, and the record of the last scan.
+# result: MONITORED (confirmed) | PARTIAL | NOT_MONITORED | UNVERIFIED (nothing proves it now) |
+#         DISABLED | NOT_CONFIGURED (on, nothing selected) | NOT_APPLICABLE | STOPPED (NFTBan is off)
+# Every other field is yes, no, unverified (not checked, or it cannot be checked here) or
+# not_applicable. No proof is never MONITORED. It changes no health state and no exit code.
+
+# Args: MODULE. For a module that is off: "module|yes or unverified|setting|file|valid or invalid". yes =
+# the setting is in a file of the administrator; a shipped file does not say who chose it.
+_status_module_off_source() {
+    local m="$1" cfg="${NFTBAN_CONFIG_DIR:-/etc/nftban}" key="" src="" valid=valid f admin=unverified
+    case "$m" in
+        feeds|botscan)
+            local -a files=("$cfg/nftban.conf" "$cfg/nftban.conf.local"); key=NFTBAN_FEEDS_ENABLED
+            [[ "$m" == feeds ]] || { files=("$cfg/conf.d/botscan/main.conf"{,.local}); key=BOTSCAN_ENABLED; }
+            for f in "${files[@]}"; do
+                [[ -z "$(_nftban_module_read_key "$f" "$key" 2>/dev/null)" ]] || src="$f"
+            done ;;
+        *)  key=$(_nftban_module_enable_var "$m" 2>/dev/null) || key=""
+            IFS=$'\t' read -r _ src valid <<<"$(nftban_module_enable_resolve "$m" 2>/dev/null | sed 's/^\t/-\t/; s/\t\t/\t-\t/')" || true
+            [[ "$src" != - ]] || src="" ;;
+    esac
+    [[ "$src" != *.local ]] || admin=yes
+    printf '%s|%s|%s|%s|%s\n' "$m" "$admin" "$key" "$src" "$valid"
+}
+
+# Args: VERDICT_LINES json|text. json: the object of status --json. text: "name|result|reason|evidence".
+# Return 1 = jq is missing or a document could not be parsed.
+_status_module_coverage() {
+    local lines="$1" out="$2" v="${_NFTBAN_VALIDATOR_CACHE:-}" fj="${_STATUS_FEEDS_JSON:-}" rs="" off="" m st hs now
+    local ps="${_STATUS_PORTSCAN_WORDS:-}" facts="${_STATUS_BOTSCAN_FACTS:-}"
+    command -v jq >/dev/null 2>&1 || return 1
+    # A document that the verdict readers could not use is not used here either.
+    [[ "$lines" != *"|validator document un"* && "$lines" != *"|INACTIVE|"* ]] || v=""
+    [[ "$lines" != *"feeds|UNKNOWN|feeds status "* && "$lines" != *"|INACTIVE|"* ]] || fj=""
+    IFS='|' read -r _ _ _ hs _ <<<"$facts" || true
+    if [[ "${hs:-UNKNOWN}" != UNKNOWN ]]; then   # UNKNOWN: the facts reader could not use the record
+        rs=$(cat "${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/runstate.json" 2>/dev/null) || rs=""
+    fi
+    # The settings are only read for a module that is off (loaded once, not once per module).
+    [[ "$lines" != *"|DISABLED|"* ]] || declare -F nftban_module_enable_resolve >/dev/null 2>&1 \
+        || source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/lib/module_authority.sh" >/dev/null 2>&1 || true
+    while IFS='|' read -r m st _; do
+        [[ "$st" != DISABLED ]] || case "$m" in
+            ddos|portscan|botguard|geoban|feeds|botscan) off+="$(_status_module_off_source "$m")"$'\n' ;;
+        esac
+    done <<<"$lines"
+    if [[ -z "$ps" && "$lines" == *"portscan|ACTIVE|observing"* ]]; then
+        ps="$(nftban_module_words portscan observing 2>/dev/null)" || ps=""
+    fi
+    printf -v now '%(%s)T' -1
+    printf '%s\n%s\n%s\n' "${v:-null}" "${fj:-null}" "${rs:-null}" | jq -n -r --arg lines "$lines" --arg off "$off" --arg ps "$ps" \
+        --arg facts "$facts" --arg run "${_STATUS_BOTSCAN_RUN:-}" --argjson now "$now" --arg out "$out" '
+        input as $v | input as $f | input as $r
+        | def clean: tostring | gsub("[|\n]"; " ");
+          def sentence: clean | if test("[.!?]$") then . else . + "." end;
+          def rows: split("\n") | map(select(length > 0) | split("|"));
+          def age: tonumber | if 120 > . then "\(.) s" elif 7200 > . then "\(. / 60 | floor) min" else "\(. / 3600 | floor) h" end;
+          def found($p): [($v.findings // [])[] | select((.code // "") | startswith($p)) | .message // ""] | first // "";
+          def ans($r; $why): {result: $r, reason: ($why | sentence)};
+          def seen: {source_available: "yes", source_readable: "yes", monitoring_operational: "yes"};
+          def dead: {running: "no", monitoring_operational: "no", enforcement_enabled: "no"};
+        ($lines | rows | map({key: .[0], value: {st: .[1], why: (.[2] // "")}}) | from_entries) as $vd
+        | ($off | rows | map({key: .[0], value: .}) | from_entries) as $o
+        | ($facts | split("|")) as $b | ($run | split(" ")) as $age
+        | ($v.status // "not known" | tostring) as $fw
+        | ($fw | test("^(protected|idle|converging|degraded)$")) as $fwok
+        | (($v.service_state.nftband // "") | ascii_upcase) as $daemon
+
+        # The answers that are the same for every module; null = the module has its own rule.
+        | def common($m): $vd[$m] as $x
+            | if $x == null then ans("UNVERIFIED"; "No answer about this module could be read")
+              elif $x.st == "INACTIVE" then dead + ans("STOPPED"; "NFTBan is switched off, so this module does not run")
+              elif $m == "geoban" and $x.why == "no country selected" then
+                  dead + {configured: "no", source_available: "no"} + ans("NOT_CONFIGURED"; "No country is selected, so no country is blocked. This is not a fault")
+              elif $x.st == "DISABLED" and $o[$m][4] == "invalid" then
+                  dead + {configured: "no", evidence: "setting \($o[$m][2]) in \($o[$m][3])"}
+                  + ans("NOT_MONITORED"; "The value of \($o[$m][2]) is not valid, so NFTBan treats this module as switched off")
+              elif $x.st == "DISABLED" then
+                  dead + {configured: "no", disabled_by_administrator: $o[$m][1],
+                          evidence: (if $o[$m][3] != "" then "setting \($o[$m][2]) in \($o[$m][3])" else "settings of NFTBan" end)}
+                  + ans("DISABLED"; "This module is switched off in the settings")
+              elif $x.st == "NOT CONFIGURED" then dead + {configured: "no"} + ans("NOT_CONFIGURED"; "It is switched on, but nothing is selected. This is not a fault")
+              elif $x.st == "NOT APPLICABLE" then dead + {source_available: "no"} + ans("NOT_APPLICABLE"; $x.why)
+              elif $x.st == "UNKNOWN" and $m != "botscan" and $m != "geoban" then ans("UNVERIFIED"; $x.why)
+              else null end;
+
+          # MONITORED needs traffic that the rules have dropped: a chain alone does not show that packets reach it.
+          def ddos: $vd.ddos as $x | $v.modules.ddos.effective as $e
+            | if $x.st == "FAILED" then dead + ans("NOT_MONITORED"; "It is switched on, but the rules in the firewall are not the expected ones")
+              elif $x.st == "ACTIVE" and $e == "enforcing" then seen + {running: "yes", enforcement_enabled: "yes"} + ans("MONITORED"; "The rules are in the firewall and have dropped packets")
+              elif $x.st == "ACTIVE" then {running: "yes"} + ans("UNVERIFIED"; "The rules are in the firewall, but have dropped nothing yet. Normal without an attack, but no proof")
+              else ans("UNVERIFIED"; $x.why) end;
+
+          def portscan: $vd.portscan as $x | $v.modules.portscan.effective as $e
+            | (if $ps | test("bans are switched off") then {alert_only: "yes", enforcement_enabled: "no"}
+               elif $ps | test("bans scanners") then {alert_only: "no", enforcement_enabled: "yes"}
+               else {alert_only: "unverified"} end) as $ban
+            | if $x.st == "FAILED" then dead + ans("NOT_MONITORED"; "It is switched on, but the rules in the firewall are not the expected ones")
+              elif found("VAL-PORTSCAN-001") != "" then {monitoring_operational: "no"} + ans("NOT_MONITORED"; found("VAL-PORTSCAN-001"))
+              elif found("VAL-PORTSCAN-002") != "" then seen + {running: "yes", enforcement_enabled: "no"} + ans("PARTIAL"; found("VAL-PORTSCAN-002"))
+              elif $x.st == "ACTIVE" and $e == "observing" and $daemon == "RUNNING" then
+                  seen + $ban + {running: "yes"} + ans("MONITORED"; "Connection attempts reach the detector and no failed detection run is reported")
+              elif $x.st == "ACTIVE" and $e == "observing" then ans("UNVERIFIED"; "Connection attempts are logged, but nftband is not seen running, so no detection run is confirmed")
+              elif $x.st == "ACTIVE" then ans("UNVERIFIED"; "It is switched on, but no logged connection attempt shows that it works. Normal on a quiet server and in Suricata mode")
+              else ans("UNVERIFIED"; $x.why) end;
+
+          def botguard: $vd.botguard as $x | $v.modules.botguard as $g
+            | if $x.st == "FAILED" and $g.runtime == "stopped" then dead + ans("NOT_MONITORED"; "It is switched on, but nftband is not running")
+              elif $x.st == "FAILED" then dead + ans("NOT_MONITORED"; "It is switched on, but its rules or lists are missing in the firewall")
+              elif found("VAL-BOTGUARD-001") != "" and $x.st == "DEGRADED" then dead + ans("NOT_MONITORED"; "It is switched on, but nftband reports it as not running")
+              elif $x.st == "ACTIVE" and ($g.effective == "enforcing" or $g.effective == "observing") then
+                  seen + {running: "yes", enforcement_enabled: (if $g.effective == "enforcing" then "yes" else "unverified" end)}
+                  + ans("MONITORED"; "It runs and has web clients in its lists now")
+              elif $x.st == "ACTIVE" then {running: "yes"} + ans("UNVERIFIED"; "It runs, but has no web client in its lists now. Normal on a quiet server, but no proof")
+              else ans("UNVERIFIED"; $x.why) end;
+
+          # The state of the country files and of the last full sync decides, not the verdict word.
+          def geoban: ($v.modules.blacklist.geoban.state // "") as $g
+            | if $g == "loaded" then seen + {running: "yes", parser_verified: "yes", enforcement_enabled: "yes"}
+                  + ans("MONITORED"; "The last full sync loaded the selected countries into the firewall")
+              elif $g == "primed" then {source_available: "yes", source_readable: "yes", parser_verified: "yes"}
+                  + ans("UNVERIFIED"; found("VAL-GEOBAN-003") | if . == "" then "No full sync confirms that the selected countries are in the firewall" else . end)
+              elif $g == "degraded" then ans("UNVERIFIED"; found("VAL-GEOBAN-002") | if . == "" then "The country files are not usable" else . end)
+              else ans("UNVERIFIED"; $vd.geoban.why) end;
+
+          def feeds: [($f.feeds // [])[] | select(.enabled == true)] as $s | ($s | length) as $n
+            | ([$s[] | select(.enforcement == "enforced")] | length) as $e
+            | ([$s[] | select(.enforcement == "unknown")] | length) as $u
+            | ([$s[] | select(.state == "stale")] | length) as $old
+            | (if $old > 0 then ". \($old) of them older than expected" else "" end) as $note
+            | (seen + {running: "yes", enforcement_enabled: "yes"}) as $ok
+            | found("VAL-FEEDS-001") as $k
+            | if $k != "" and ($k | test("^Feeds: only")) then $ok + ans("PARTIAL"; $k)
+              elif $k != "" then dead + ans("NOT_MONITORED"; "The lists are selected, but their addresses are not in the firewall")
+              elif $n > 0 and $e == $n then $ok + ans("MONITORED"; "The last full sync loaded all \($n) selected lists into the firewall\($note)")
+              elif $e > 0 then $ok + ans("PARTIAL"; "The last full sync loaded \($e) of \($n) selected lists into the firewall\($note)")
+              elif $n == 0 or $u > 0 then ans("UNVERIFIED"; "It is not known whether the selected lists are in the firewall")
+              else dead + ans("NOT_MONITORED"; "None of the \($n) selected lists was loaded by a full sync yet") end;
+
+          def botscan: $vd.botscan as $x | ($b[3] // "") as $hs
+            | (if ($r.sources | type) == "array" then $r.sources else [] end) as $s | ($s | length) as $n
+            | ([$s[] | select((.state // "") | test("^(NO_NEW_LINES|HARMLESS_ONLY|EXAMINED_NO_MATCH|FINDINGS)$"))] | length) as $k
+            | ([$s[] | select(.state == "STOPPED_EARLY")] | length) as $cut
+            | (($b[7] // "") | if test("^[0-9]+$") then tonumber else -1 end) as $lost
+            | (if $lost > 0 or $b[8] == "true" then "broken" elif $lost < 0 or $b[8] != "false" then "unknown" else "ok" end) as $hand
+            | (if $b[1] == "alert" then {alert_only: "yes", enforcement_enabled: "no"}
+               elif $b[1] == "invalid" or $b[1] == "paused" then {alert_only: "yes", enforcement_enabled: "no", note: ". It bans nobody: its action setting is not valid or not readable"}
+               elif $b[1] != "ban" and $b[1] != "both" then {alert_only: "unverified"}
+               elif $hand == "broken" then {alert_only: "no", enforcement_enabled: "no", note: ". Its bans do not reach the firewall"}
+               elif $hand == "ok" then {alert_only: "no", enforcement_enabled: "yes"}
+               else {alert_only: "no"} end) as $ban
+            | (if ($age[1] // "") | test("^[0-9]+$") then $age[1] | age else "?" end) as $ago
+            | ({running: "yes"} + $ban) as $on
+            | (if $hs | startswith("DEGRADED_") then ($x.why | sub(" \\([A-Z_]+\\)$"; "")) else "" end) as $cause
+            | def scan($res; $why): $on + ans($res; $why + ($ban.note // ""));
+            if ($facts == "") then ans("UNVERIFIED"; $x.why)
+              elif $b[2] != "active" then dead + ans("NOT_MONITORED"; "It is switched on, but nftban-botscan.timer is not active, so no web log is read")
+              elif $x.st == "UNKNOWN" and ($x.why | startswith("not measured yet")) then $on + ans("UNVERIFIED"; $x.why)
+              elif $age[0] == "STALE" then $on + {monitoring_operational: "no"} + ans("NOT_MONITORED"; "The last scan is \($ago) old, so the web logs are not read now")
+              elif $age[0] != "FRESH" then $on + ans("UNVERIFIED"; "No usable record of a scan was found")
+              elif $hs | startswith("ERROR_") then $on + {monitoring_operational: "no"} + ans("NOT_MONITORED"; "The last scan failed \($ago) ago")
+              elif $hs | startswith("NO_INPUT_") then $on + {source_available: "no", source_readable: "no", monitoring_operational: "no"}
+                  + ans("NOT_MONITORED"; "The last scan, \($ago) ago, found no web access log to read"
+                      + (($x.why | capture("web server found: (?<w>.+)$") | ", although this server has a web server (\(.w))") // ""))
+              elif ($hs | test("^(OK|DEGRADED)_") | not) then $on + ans("UNVERIFIED"; $x.why)
+              elif $n > 0 and $k + $cut == 0 then $on + {source_available: "yes", source_readable: "no", monitoring_operational: "no"}
+                  + ans("NOT_MONITORED"; "The last scan, \($ago) ago, could read none of the \($n) web logs")
+              elif ($b[6] // "") | test("BACKPRESSURED") then seen + scan("PARTIAL"; "The buffer for new web log lines is full, so new requests are not checked")
+              elif $n > $k then seen + scan("PARTIAL"; "The last scan, \($ago) ago, read \($k) of \($n) web logs completely" + (if $cause == "" then "" else ": " + $cause end))
+              elif $hs | startswith("DEGRADED_") then (if $n > 0 then seen + scan("PARTIAL"; $cause) else $on + ans("UNVERIFIED"; $cause) end)
+              else seen + scan(if $ban.note then "PARTIAL" else "MONITORED" end;
+                  if $n > 0 then "The last scan, \($ago) ago, read all \($n) web logs" else "The last scan ended without a problem \($ago) ago" end) end;
+
+          def row($m; $name; $evidence; own):
+            {id: $m, name: $name} + ({result: "UNVERIFIED", reason: "", evidence: $evidence, installed: "yes", running: "unverified",
+              supported: "yes", configured: "yes", source_available: "unverified", source_readable: "unverified",
+              parser_verified: (if $m == "ddos" or $m == "botguard" then "not_applicable" else "unverified" end),
+              monitoring_operational: "unverified", alert_only: "no", enforcement_enabled: "unverified", disabled_by_administrator: "no"}
+            + (common($m) // own))
+            | del(.note)
+            | if (.result == "MONITORED" or .result == "PARTIAL") and $m != "botscan" then
+                  if $fwok | not then . + {running: "unverified", monitoring_operational: "unverified", enforcement_enabled: "unverified"}
+                      + ans("UNVERIFIED"; "The state of the firewall is \($fw), so this module is not confirmed")
+                  elif ($m == "geoban" or $m == "feeds") and found("VAL-BOOT-") != "" then . + {running: "unverified", monitoring_operational: "unverified", enforcement_enabled: "unverified"}
+                      + ans("UNVERIFIED"; "After the last start of the server it is not confirmed that the lists are complete in the firewall")
+                  else . end
+              else . end;
+
+        [ row("botscan"; "BotScan"; "record of the last scan"; botscan),
+          row("portscan"; "PortScan"; "firewall counters and nftband"; portscan),
+          row("ddos"; "DDoS"; "firewall rules and counters"; ddos),
+          row("botguard"; "BotGuard"; "nftband and firewall lists"; botguard),
+          row("geoban"; "GeoBan"; "country files and record of the last full sync"; geoban),
+          row("feeds"; "Feeds"; "record of the last full sync"; feeds) ]
+        | if $out == "text" then .[] | "\(.name)|\(.result)|\(.reason)|\(.evidence)" else {checked: $now, modules: .} | tojson end' 2>/dev/null
+}
+
+# Args: VERDICT_LINES. The table above for the administrator, below the module rows.
+_status_section_coverage() {
+    local rows name res why from word
+    echo "  Confirmed now (what NFTBan can prove, not what the settings say):"
+    if _status_switched_off; then
+        printf '    %s\n\n' "nothing: NFTBan is switched off, no module runs"; return 0
+    fi
+    if [[ -n "${_STATUS_COVERAGE:-}" ]]; then   # already worked out in this run
+        rows=$(jq -r '.modules[] | "\(.name)|\(.result)|\(.reason)|\(.evidence)"' <<<"$_STATUS_COVERAGE" 2>/dev/null) || rows=""
+    else
+        rows=$(_status_module_coverage "$1" text) || rows=""
+    fi
+    if [[ -z "$rows" ]]; then
+        printf '    %s\n\n' "not known: the results of the checks could not be read (is jq installed?)"; return 0
+    fi
+    while IFS='|' read -r name res why from; do
+        case "$res" in
+            MONITORED)      word="confirmed" ;;
+            PARTIAL)        word="in part" ;;
+            NOT_MONITORED)  word="NOT WORKING" ;;
+            DISABLED)       word="switched off" ;;
+            NOT_CONFIGURED) word="not set up" ;;
+            NOT_APPLICABLE) word="not needed" ;;
+            STOPPED)        word="stopped" ;;
+            *)              word="not confirmed" ;;
+        esac
+        printf '    %-9s %-14s %s [%s]\n' "$name" "$word" "$why" "$from"
+    done <<<"$rows"
+    echo ""
+}
+
+# =============================================================================
+# FOUR DIMENSIONS (v1.243, plan P0-3): firewall, coverage, settings, age of the proof
+# =============================================================================
+# Four answers, each from its own evidence; none is an input of another and there is no common word.
+#   firewall_protection:     PROTECTED | DEGRADED | DOWN | UNKNOWN | INACTIVE (switched off): the validator
+#   monitoring_coverage:     COMPLETE | PARTIAL | NONE | UNVERIFIED: the table of login services of nftband
+#                            (internal/loginmon/coverage.go) and the table of modules above
+#   configuration_integrity: CLEAN | REVIEW | INVALID | UNVERIFIED: nftban_config_local_summary, and
+#                            VAL-CONS-001 of the validator for a setting that is not in effect
+#   verification_freshness:  FRESH | STALE | UNVERIFIED: the time of each check
+# "attention" is false for what is no fault: switched off, nothing selected, a quiet module, a service
+# without a detector, a setting that is only unknown to the schema. No exit code depends on this.
+# nftban status, nftban health and both JSON documents print this one answer.
+
+# The login services table of nftband. It is asked only when it runs: the socket would start it.
+_status_login_coverage() {
+    local sock="${NFTBAN_RUN_DIR:-/run/nftban}/nftband.sock"
+    [[ "${_NFTBAN_VALIDATOR_CACHE:-}" =~ \"nftband\":[[:space:]]*\"RUNNING\" && -S "$sock" ]] || return 1
+    command -v socat >/dev/null 2>&1 || return 1
+    echo '{"method":"modules","params":{}}' | timeout 5 socat -t 5 - "UNIX-CONNECT:$sock" 2>/dev/null \
+        | jq -ce '[.data[]? | select(.name == "loginmon") | .extra.coverage // empty] | first // empty' 2>/dev/null
+}
+
+# Args: STATE (of _nftban_protection_state) VERDICT_LINES COVERAGE (of _status_module_coverage json, or empty).
+# Prints the object "dimensions". Return 1 = jq is missing.
+_status_dimensions() {
+    local state="$1" lines="$2" cov="$3" v="${_NFTBAN_VALIDATOR_CACHE:-}" login="" cfg="" now off=0
+    command -v jq >/dev/null 2>&1 || return 1
+    [[ "$lines" != *"|validator document un"* ]] || v=""
+    ! _status_switched_off || off=1
+    [[ $off == 1 || "$lines" == *"loginmon|DISABLED|"* ]] || login=$(_status_login_coverage) || login=""
+    cfg=$(
+        # shellcheck source=/dev/null
+        source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_config_schema.sh" >/dev/null 2>&1 \
+            && source "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/core/nftban_config_local.sh" >/dev/null 2>&1 \
+            && nftban_config_local_summary 2>/dev/null
+    ) || cfg=""
+    printf -v now '%(%s)T' -1
+    printf '%s\n%s\n%s\n%s\n' "${v:-null}" "${cov:-null}" "${login:-null}" "${cfg:-null}" | jq -nce --arg state "$state" --arg lines "$lines" \
+        --arg run "${_STATUS_BOTSCAN_RUN:-}" --arg hc "$(_status_health_cache_read)" --argjson hcmax "$_NFTBAN_HEALTH_CACHE_MAX_AGE_SEC" \
+        --argjson now "$now" --argjson off "$off" '
+        input as $v | input as $cov | input as $login | input as $cfg
+        | def clean: tostring | gsub("[|\n]"; " ") | sub("[. ]+$"; "");
+          def list: join(", ");
+          def age: if 5 > . then "now" elif 120 > . then "\(.) s ago" elif 7200 > . then "\(. / 60 | floor) min ago"
+                   elif 172800 > . then "\(. / 3600 | floor) h ago" else "\(. / 86400 | floor) days ago" end;
+          def ans($r; $why; $next; $att): {result: $r, reason: $why, next: $next, attention: $att};
+        ($lines | split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: {st: .[1], why: (.[2] // ""), next: (.[3] // "-")}})
+            | from_entries) as $vd
+        | ($v.status // "" | tostring) as $vs
+        | (($v.service_state.nftband // "") | ascii_upcase) as $daemon
+        | ($vs | test("^(protected|idle|converging|degraded)$")) as $fwread
+
+        | def firewall: ($state | split(":")) as $s | ($s[1] // "") as $code
+            | ([$v.findings[]? | select(.severity == "critical" or .severity == "error") | .message // ""] | first // "" | clean) as $f
+            | if $code == "D-UNVERIFIED" or $s[0] == "" then ans("UNKNOWN"; "The firewall could not be checked, so it is not known whether this server is protected."; "nftban health check"; true)
+              elif $s[0] == "PROTECTED" and $code == "converging" then ans("PROTECTED"; "The rules are in the kernel. A change of mode is still being applied."; null; false)
+              elif $s[0] == "PROTECTED" then ans("PROTECTED"; "The rules are in the kernel\(if $daemon == "RUNNING" then " and nftband runs" else "" end)."; null; false)
+              elif $code == "D-NO-AUTHORITY" then ans("DEGRADED"; "The rules are in the kernel, but NFTBan may not write to the firewall: new bans are not applied."; "nftban health check"; true)
+              elif $code == "D-EMERGENCY" then ans("DEGRADED"; "Only the emergency rules are in the kernel: public services are closed."; "nftban health check"; true)
+              elif $s[0] == "DEGRADED" then ans("DEGRADED"; "The rules are in the kernel, but a check failed: \(if $f == "" then "no detail was given" else $f end)."; "nftban health check"; true)
+              elif $off == 1 then ans("INACTIVE"; "NFTBan is switched off, so its rules are not in the kernel. This is a choice, not a fault."; null; false)
+              else ans("DOWN"; "The firewall does not protect this server\(if $f == "" then "" else ": " + $f end)."; "nftban health check"; true) end;
+
+          # One entry per service and module in use: ok, quiet (works, nothing seen yet), gap, part, nodet, open.
+          def entries:
+            (if $off == 1 or $vd.loginmon.st == "DISABLED" then []
+             elif $login == null then [{n: "login services", k: (if $daemon == "STOPPED" or $daemon == "ERROR" then "gap" else "open" end),
+                 w: (if $daemon == "STOPPED" or $daemon == "ERROR" then "nftband is not running" else "nftband gave no table of them" end), next: "nftban login status"}]
+             else [$login.services[]? | {n: .name, w: ((.reason // "") | gsub("_"; " ") | clean), next: "nftban login status",
+                 k: (if .result == "MONITORED" then "ok" elif .result == "PARTIAL" then "part" elif .result == "NOT_MONITORED" then "gap"
+                     elif .result == "NOT_SUPPORTED" and .installed == "yes" then "nodet"
+                     elif .result == "UNVERIFIED" and .installed == "yes" then "open" else "" end)}] end)
+            + (if $off == 1 then [] elif $cov == null then [{n: "protection modules", k: "open", w: "their state could not be read", next: "nftban health"}]
+               else [$cov.modules[] | . as $m | $vd[.id] as $x | {n: .name, w: (.reason | clean | sub("^The "; "the ") | sub("^It "; "it ")),
+                 next: (if ($x.next // "-") == "-" then "nftban \(.id) status" else $x.next end),
+                 k: (if .result == "MONITORED" then "ok" elif .result == "PARTIAL" then "part" elif .result == "NOT_MONITORED" then "gap"
+                     elif .result != "UNVERIFIED" then ""
+                     elif .id == "botscan" and ($x.why | startswith("not measured yet")) then "quiet"
+                     elif (.id | IN("ddos", "portscan", "botguard")) and $x.st == "ACTIVE" and $daemon == "RUNNING" and $fwread then "quiet"
+                     else "open" end)}] end)
+            | map(select(.k != ""));
+
+          def coverage: entries as $e
+            | def of($k): [$e[] | select(.k == $k)];
+              def names($k): of($k) | map(.n);
+              # Entries with the same cause are named together.
+              def why($k): of($k) | reduce .[] as $i ([]; (map(.w) | index($i.w)) as $p
+                    | if $p == null then . + [{w: $i.w, n: [$i.n]}] else .[$p].n += [$i.n] end)
+                  | map((.n | list) + (if .w == "" then "" else " (\(.w))" end)) | join("; ");
+              def part($k; $t): if (of($k) | length) > 0 then " \($t): \(why($k))." else "" end;
+            ($e | length) as $m | (of("ok") + of("quiet") | length) as $n
+            | (if (of("quiet") | length) > 0 then " Nothing seen yet by \(names("quiet") | list): normal on a quiet server." else "" end
+               + if $off == 0 and $vd.loginmon.st == "DISABLED" then " Login monitoring is switched off." else "" end) as $note
+            | (part("gap"; "Not watched") + part("part"; "Only in part") + part("open"; "Not confirmed")
+               + (if (of("nodet") | length) > 0 then " NFTBan has no detector for \(names("nodet") | list)." else "" end)) as $miss
+            | ((of("gap") + of("part") + of("open"))[0].next // null) as $next
+            | (if $off == 1 then ans("NONE"; "NFTBan is switched off, so nothing is watched."; null; false)
+               elif $m == 0 then ans("NONE"; "No monitoring is in use: it is switched off or has nothing to watch. This is not a fault."; null; false)
+               elif $n == $m then ans("COMPLETE"; "All \($m) services and modules in use are watched.\($note)"; null; false)
+               elif (of("gap") + of("part") + of("nodet") | length) == 0 then ans("UNVERIFIED"; "\($n) of \($m) services and modules are confirmed.\($miss)\($note)"; $next; true)
+               else ans((if $n + (of("part") + of("open") | length) == 0 then "NONE" else "PARTIAL" end);
+                   "\($n) of \($m) services and modules are fully watched.\($miss)\($note)"; $next; $next != null) end)
+              + {watched: $n, in_use: $m, not_watched: names("gap"), in_part: names("part"), not_confirmed: names("open"),
+                 no_detector: names("nodet"), nothing_seen_yet: names("quiet")};
+
+          def config: ([$v.findings[]? | select(.code == "VAL-CONS-001") | .message // "" | split(":")[0]] | unique) as $diff
+            | (if $fwread | not then "unverified" elif ($diff | length) > 0 then "no"
+               elif $v.consistency.kernel_vs_validator == "ok" then "yes" else "unverified" end) as $eff
+            | (if $eff == "no" then $diff else [] end) as $diff
+            | def keyed: map(if .file == "" then .key else "\(.key) in \(.file)" end) | list;
+              def say($l; $t): if ($l | length) > 0 then " \($t)" else "" end;
+            if $cfg == null then ans("UNVERIFIED"; "The settings could not be checked."; "nftban config local doctor"; true) + {in_effect: $eff}
+            else ($cfg.syntax + $cfg.invalid | length) as $bad | ($cfg.review + $cfg.not_applied + $diff | length) as $look
+            | (say($cfg.syntax; "Syntax error in \($cfg.syntax | list).") + say($cfg.invalid; "Value not allowed: \($cfg.invalid | keyed).")
+               + say($cfg.not_read; "This account may not read \($cfg.not_read | list).")
+               + say($diff; "Switched on, but not in the firewall as expected: \($diff | list).")
+               + say($cfg.not_applied; "Port settings that the firewall does not apply: \($cfg.not_applied | list) (use: nftban port add).")
+               + say($cfg.review; "To look at, no fault: \($cfg.review | keyed) (not known, or an old name).")) as $text
+            | (if $eff == "unverified" then " Not checked: whether the firewall follows the settings." else "" end) as $tail
+            | (if $bad + ($cfg.not_read | length) + ($cfg.review | length) > 0 then "nftban config local doctor"
+               elif ($diff | length) > 0 then "nftban health" else null end) as $next
+            | (if $bad > 0 then ans("INVALID"; ($text[1:] + $tail); $next; true)
+               elif ($cfg.not_read | length) > 0 then ans("UNVERIFIED"; ($text[1:] + $tail); $next; true)
+               elif $look > 0 then ans("REVIEW"; ($text[1:] + $tail); $next; ($diff + $cfg.not_applied | length) > 0)
+               elif $cfg.settings == 0 then ans("CLEAN"; "No own settings (*.conf.local): the shipped settings apply.\($tail)"; null; false)
+               else ans("CLEAN"; "The \($cfg.settings) own settings (*.conf.local) are valid.\($tail)"; null; false) end)
+              + {settings_checked: $cfg.settings, invalid: $bad, review: $look, in_effect: $eff} end;
+
+          def freshness:
+            def check($id; $name; $age; $max; $next): {id: $id, name: $name, checked: (if $age == null then null else $now - $age end), age_seconds: $age,
+                limit_seconds: $max, result: (if $age == null then "UNVERIFIED" elif $age > $max then "STALE" else "FRESH" end), next: $next};
+            def since: if type != "number" or . <= 0 or . > $now + 60 then null else [$now - ., 0] | max end;
+            ($run | split(" ")) as $r | ($hc | split("|")) as $h
+            # The validator runs inside this command, so a document older than 10 minutes is not of this run.
+            # nftband looks for login services every 5 minutes: three missed rounds are too many.
+            # A run that could not read the firewall has checked nothing.
+            | [ check("firewall"; "firewall"; (if $fwread or ($vs | IN("down", "emergency")) then (try ($v.timestamp | fromdateiso8601) catch null | since) else null end); 600; "nftban health"),
+                (if $off == 1 or $vd.loginmon.st == "DISABLED" then empty else check("login_services"; "login services"; ($login.checked | since); 900; "nftban login status") end),
+                (if $off == 1 or ($vd.botscan.st | IN("DISABLED", "NOT APPLICABLE")) then empty
+                 elif ($vd.botscan.why // "") | startswith("not measured yet") then check("web_logs"; "web logs"; null; null; null) + {result: "PENDING"}
+                 else check("web_logs"; "web logs"; (if $r[0] == "FRESH" or $r[0] == "STALE" then $r[1] | tonumber else null end); ($r[2] // "null" | tonumber? // null); "nftban botscan status") end),
+                (if $off == 1 then empty else check("daily_health"; "daily health check"; (if ($h[0] // "") != "" then ($h[1] | tonumber? // null) else null end); $hcmax; "nftban health check --cache-status") end)
+              ] as $c
+            | def of($s): [$c[] | select(.result == $s)];
+              def told($s; $t): of($s) | if length > 0 then " \($t): \(map("\(.name)\(if .age_seconds == null then "" else " " + (.age_seconds | age) end)") | list)." else "" end;
+            (told("STALE"; "Too old") + told("UNVERIFIED"; "Not confirmed") + told("FRESH"; "Checked") + told("PENDING"; "First run still to come")) as $text
+            | (of("STALE") + of("UNVERIFIED")) as $bad
+            | ans((if (of("STALE") | length) > 0 then "STALE" elif ($bad | length) > 0 then "UNVERIFIED" else "FRESH" end); $text[1:]; ($bad[0].next // null);
+                  ($bad | map(select(.result == "STALE" or .id != "daily_health")) | length) > 0)
+              + {checks: [$c[] | del(.name, .next)]};
+
+        {firewall_protection: firewall, monitoring_coverage: coverage, configuration_integrity: config, verification_freshness: freshness}' 2>/dev/null
+}
+
+# Args: VALIDATOR_JSON (empty = there is none). For a command that has only this document: nftban health.
+_status_dimensions_from_validator() {
+    local _STATUS_FEEDS_JSON _STATUS_BOTSCAN_FACTS _STATUS_BOTSCAN_RUN lines cov state="DOWN:D-UNVERIFIED"
+    _NFTBAN_VALIDATOR_CACHE="$1"
+    [[ -z "$1" ]] || state=$(_nftban_protection_state 2>/dev/null) || true
+    _status_verdict_prefetch
+    lines="$({ _status_verdict_validator_lines "$1"; _status_verdict_feeds_line "$1"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
+    cov=$(_status_module_coverage "$lines" json) || cov=""
+    _status_dimensions "$state" "$lines" "$cov"
+}
+
+# Args: DIMENSIONS_JSON. The four rows for the administrator. With numbers: the row "Firewall" stays the only one
+# that starts with this word.
+_status_dimensions_text() {
+    local rows name word why line
+    echo "FOUR SEPARATE ANSWERS (none of them changes another)"
+    echo "───────────────────────────────────────────────────────────────"
+    rows=$(jq -r 'def row($n; $w): "\($n)|\($w)|\(.reason)\(if .next then " (next: \(.next))" else "" end)";
+        (.firewall_protection | row("1. Firewall protection"; .result)),
+        (.monitoring_coverage | row("2. Monitoring coverage"; .result)),
+        (.configuration_integrity | row("3. Configuration integrity"; .result + (if .result == "INVALID" then " (\(.invalid))" elif .result == "REVIEW" then " (\(.review))" else "" end))),
+        (.verification_freshness | row("4. Verification freshness"; .result))' <<<"$1" 2>/dev/null) || rows=""
+    [[ -n "$rows" ]] || echo "  not known: the results of the checks could not be read (is jq installed?)"
+    while IFS='|' read -r name word why; do
+        [[ -n "$name" ]] || continue
+        while IFS= read -r line; do
+            if [[ -n "$name" ]]; then nftban_kv "$name" "$line" 27; else printf '  %-27s %s\n' "" "$line"; fi
+            name=""
+        done < <(fold -s -w 72 <<<"$word — $why")
+    done <<<"$rows"
+    echo ""
+}
+
 output_json() {
     # Output JSON format
 
@@ -3431,7 +3952,8 @@ output_json() {
     [[ "$json_reason" == "$json_base_state" ]] && json_reason=""
 
     # v1.241 UX-5: seven-state module verdicts (additive; every existing field is unchanged).
-    local _json_verdicts _json_verdict
+    local _json_verdicts _json_verdict _STATUS_FEEDS_JSON _STATUS_BOTSCAN_FACTS _STATUS_BOTSCAN_RUN
+    _status_verdict_prefetch
     _json_verdicts="$({ _status_verdict_validator_lines "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_feeds_line "${_NFTBAN_VALIDATOR_CACHE:-}"; _status_verdict_botscan_line; } | _status_verdict_switched_off)"
     if _status_switched_off; then _json_verdict=INACTIVE; else _json_verdict=$(_status_verdict_aggregate <<<"$_json_verdicts"); fi
     # Prints the JSON members for one module: "verdict", "verdict_reason", "next".
@@ -3999,6 +4521,13 @@ output_json() {
     echo "    \"feeds\": {\"count\": $feeds_count, $(_json_verdict_members feeds)}"
     echo "  },"
 
+    # v1.243: what is confirmed per module (null = it could not be worked out). Additive.
+    local _json_cov _json_dims
+    _json_cov=$(_status_module_coverage "$_json_verdicts" json) || _json_cov=""
+    echo "  \"module_coverage\": ${_json_cov:-null},"
+    _json_dims=$(_status_dimensions "$json_runtime_raw" "$_json_verdicts" "$_json_cov") || _json_dims=""
+    echo "  \"dimensions\": ${_json_dims:-null},"
+
     # Timers
     echo "  \"timers\": {"
     local timer_list=("nftban-health.timer" "nftban-core-feeds.timer" "nftban-core-geoip.timer" "nftban-maintenance.timer" "nftban-unified-exporter.timer" "nftban-queue.timer" "nftban-suricata-update.timer" "nftban-snapshot.timer" "nftban-rbl-check.timer" "nftban-tunnel.timer" "nftban-pro-inventory.timer" "nftban-pro-license.timer" "nftban-update-check.timer" "nftban-update-apply.timer")
@@ -4123,6 +4652,13 @@ DESCRIPTION:
     • Recent activity statistics
 
 READING THE OUTPUT (plain words):
+  Four separate answers Each has its own evidence; none of them changes another.
+                        1. Firewall protection: are the rules in the kernel?
+                        2. Monitoring coverage: is everything that runs here watched?
+                        3. Configuration integrity: are your settings valid and in effect?
+                        4. Verification freshness: how old is the proof?
+                        UNKNOWN or UNVERIFIED = it could not be checked, never "good".
+                        In --json: "dimensions"; "attention" says whether to act.
   Firewall              PROTECTED = rules loaded, nftband active. DEGRADED or DOWN:
                         run 'nftban health check'. INACTIVE = NFTBan is installed
                         but not active, a normal state: "Activation" says whether

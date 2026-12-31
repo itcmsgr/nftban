@@ -120,12 +120,14 @@ nftban_cmd_port_help() {
     echo "      --proto tcp|udp              Protocol (default: tcp)"
     echo "    allow list [--json]             List all per-IP port rules"
     echo "    allow flush                     Remove all per-IP port rules"
-    echo "  status [options] [ports]          Show port exposure status"
+    echo "  status [options] [ports]          Show which ports are open, listening, blocked"
     echo "    Options:"
-    echo "      --exposure                    Show service exposure (default)"
+    echo "      --full                        Every entry, address and origin (120 columns)"
+    echo "      --exposure                    Show only the inbound part"
     echo "      --outbound                    Show only outbound firewall policy"
     echo "      --active                      Hide ports without active services"
     echo "      --json                        Output as JSON"
+    echo "      A terminal of 120 columns or more also shows who opened the port"
     echo "  detailed [ports]                  Show detailed status with BIND and PROCESS"
     echo "  add <port> <protocol> <direction> Add port to whitelist (ALL args required)"
     echo "  remove <port>                     Remove port from whitelist"
@@ -205,35 +207,29 @@ nftban_cmd_port_help() {
     echo "Note: For full panel management, use: nftban panel directadmin <action>"
     echo "      Actions: enable, disable, status, report, repair, test"
     echo ""
-    echo "EXPOSURE VIEW (v1.50.1):"
+    echo "WHAT THE STATUS SHOWS:"
     echo ""
-    echo "  Section 1: SERVICE EXPOSURE (local view)"
-    echo "    Correlates kernel firewall (nft) + runtime sockets (ss)"
-    echo "    External reachability is not tested (no probe from outside the host)"
-    echo "    Columns: PORT, PROTO, SERVICE, PROCESS, FIREWALL, EXPOSURE, DETAIL"
+    echo "  PORT OVERVIEW              How many ports are in each state; the numbers add up"
+    echo "  INBOUND SERVICES           One line for each port with a listener"
+    echo "  CONFIGURED PORT RANGES     Ten or more ports in a row, such as passive FTP"
+    echo "  ALLOWED, NO LISTENER NOW   Open in the firewall, no service at this moment"
+    echo "  OUTBOUND POLICY            Ports this server may connect to"
+    echo "  PER-IP ACCESS RULES        Ports open for single addresses (nftban port allow)"
     echo ""
-    echo "    EXPOSURE = LISTENING state + FIREWALL state + BIND address"
-    echo "    ! EXPOSED   = Listening on a non-loopback address + allowed by NFTBan"
-    echo "    x BLOCKED   = Not reachable (firewall drops or no rule)"
-    echo "    ~ INTERNAL  = Bound to localhost only (never externally reachable)"
-    echo "    ? MISCONFIG = Listening but firewall blocks (check intention)"
-    echo "    - UNUSED    = Firewall allows but no service running"
-    echo "    . CLOSED    = Not running"
-    echo ""
-    echo "  Section 2: OUTBOUND FIREWALL POLICY"
-    echo "    Shows egress ports (dependencies like Zabbix, DNS, SMTP relay)"
-    echo ""
-    echo "  Section 3: PER-IP ACCESS RULES"
-    echo "    Shows per-IP port grants (nftban port allow)"
+    echo "    LISTENING   Allowed by the firewall, and a service listens on the network"
+    echo "    FILTERED    A service listens on the network, the firewall does not allow it"
+    echo "    LOCAL ONLY  Only programs on this server can connect"
+    echo "    PUBLISHED   A container port that the NFTBan forward rules allow"
+    echo "    UNKNOWN     Could not be read or not decided; never shown as safe or open"
     echo ""
     echo "SOURCES OF TRUTH:"
     echo "  1. nft list ruleset — kernel firewall state (what is enforced)"
     echo "  2. ss -tulpen       — runtime sockets (what is exposed)"
-    echo "  These are correlated into a local exposure view (external reachability is not tested)."
+    echo "  Nothing is tested from outside: the external check is always NOT VERIFIED."
     echo ""
     echo "NOTES:"
     echo "  - Requires a root shell (membership of the nftban group is not enough)"
-    echo "  - Never trusts config files — reads live kernel + runtime state"
+    echo "  - State comes from the live kernel and sockets; files only name the origin of a port"
     echo "  - Detects foreign tables (iptables-nft, Docker, CSF artifacts)"
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -461,6 +457,10 @@ nftban_cmd_port() {
                         show_active_only=1
                         shift
                         ;;
+                    --full)
+                        export NFTBAN_PORT_FULL=1
+                        shift
+                        ;;
                     --listening|--inbound|--exposure)
                         section="exposure"
                         shift
@@ -497,7 +497,7 @@ nftban_cmd_port() {
             nftban_banner
 
             export NFTBAN_PORT_FILTER_PORTS="${1:-}"
-            export NFTBAN_PORT_DETAILED=1
+            export NFTBAN_PORT_DETAILED=1 NFTBAN_PORT_FULL=1
             export NFTBAN_PORT_OUTPUT_FORMAT="table"
             nftban_port_report_status
             return $?

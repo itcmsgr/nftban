@@ -837,6 +837,7 @@ nftban_permissions_check() {
     fi
 
     local issues=0
+    _perms_dirs_scan "${!NFTBAN_FHS_DIRECTORIES[@]}"
 
     # Check ALL paths defined in FHS spec
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
@@ -844,6 +845,9 @@ nftban_permissions_check() {
 
         # Parse spec: mode|owner|group|description
         IFS='|' read -r exp_mode exp_owner exp_group _description <<< "$spec"
+
+        # v1.243: a directory that the scan found right starts no process (as in enforce)
+        _perms_dir_right "$path" "$exp_owner:$exp_group" "$exp_mode" && continue
 
         # v1.241: a link is not the directory of the spec, whatever it points to (enforce refuses it)
         local _lnk

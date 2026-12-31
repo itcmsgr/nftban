@@ -31,7 +31,7 @@ import (
 // bansOf feeds n equal failures in one moment and returns the bans the scorer asks for.
 func bansOf(t *testing.T, addr string, reason uint16, service string, points int16, n int) []detector.BanAction {
 	t.Helper()
-	s := detector.NewScorer(New().buildScorerConfig())
+	s := detector.NewScorer(fixedLimits(New()).buildScorerConfig())
 	var out []detector.BanAction
 	for i := 0; i < n; i++ {
 		if a := s.RecordVerdict(detector.Verdict{IP: netip.MustParseAddr(addr), Reason: reason, ScoreDelta: points, Service: service}); a != nil {
@@ -84,7 +84,7 @@ func TestRecentBanWindow_FailedOrRemovedBanIsAskedAgain(t *testing.T) {
 			if err := m.Init(bus); err != nil { // the real wiring, not only the function
 				t.Fatal(err)
 			}
-			m.scorer = detector.NewScorer(m.buildScorerConfig())
+			fixedLimits(m)
 			fail := func() *detector.BanAction {
 				return m.scorer.RecordVerdict(detector.Verdict{IP: netip.MustParseAddr(addr), Reason: detector.ReasonSSHFailedPassword, ScoreDelta: 1, Service: "ssh"})
 			}

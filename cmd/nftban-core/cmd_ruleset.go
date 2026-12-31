@@ -193,8 +193,15 @@ func cmdRuleset(cfg *nftbanconf.Config) error {
 	if res.Unread != nil {
 		fmt.Fprintf(os.Stderr, "RULESET_UNREAD %s\n", strings.ReplaceAll(res.Unread.Error(), "\n", "; "))
 	}
-	fmt.Fprintf(os.Stderr, "RULESET_CONTENT elements=%d carried=%d expired=%d exempt=%d omitted=%d sets=[%s]\n",
-		res.Elements, res.Carried, res.Expired, res.Exempt, len(res.Omitted), strings.Join(parts, " "))
+	grants := ""
+	if res.GrantsInvalid > 0 {
+		grants = fmt.Sprintf(" port_allow_invalid=%d", res.GrantsInvalid)
+	}
+	if res.GrantsUnread != nil {
+		grants = " port_allow=NOT_READ"
+	}
+	fmt.Fprintf(os.Stderr, "RULESET_CONTENT elements=%d carried=%d expired=%d exempt=%d omitted=%d sets=[%s]%s\n",
+		res.Elements, res.Carried, res.Expired, res.Exempt, len(res.Omitted), strings.Join(parts, " "), grants)
 	return nil
 }
 

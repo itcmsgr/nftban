@@ -9,7 +9,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-06-15"
-# meta:description="Operator-run lab-first validation of the LIVE NFTBan Prometheus/OpenMetrics scrape against the v1.190.0 contract (SOS-4). Captures /metrics from the daemon HTTP endpoint (default http://127.0.0.1:9580/metrics, localhost-only) or a node_exporter textfile, validates the exposition with promtool if available (else a strict grep parser), and asserts the v1.190 contract invariants: parser-valid; nftban_counters_population_phase present == 0 (anti-false-zero gate); canonical nftban_nft_rules_total present; DEPRECATED alias nftban_firewall_rules_total mirrors nft_rules_total when both present; nftban_suricata_rules_total distinct (if Suricata enabled); NO dedicated nftban_nft_anchor_* metric (anchors only via nft_named_counter_*); named-counter family labels stay raw ip/ip6 (NOT relabeled ipv4/ipv6); NO new v1.190 BotScan/BotGuard/Whitelist/FCrDNS counter series (false-zero-free); and nftban health --json reports schema 1.84.0. Read-only: scrapes + reads; mutates nothing."
+# meta:description="Operator-run lab-first validation of the LIVE NFTBan Prometheus/OpenMetrics scrape against the v1.190.0 contract (SOS-4). Captures /metrics from the daemon HTTP endpoint (default http://127.0.0.1:9580/metrics, localhost-only) or a node_exporter textfile, validates the exposition with promtool if available (else a strict grep parser), and asserts the v1.190 contract invariants: parser-valid; nftban_counters_population_phase present == 0 (anti-false-zero gate); canonical nftban_nft_rules_total present; DEPRECATED alias nftban_firewall_rules_total mirrors nft_rules_total when both present; nftban_suricata_rules_total distinct (if Suricata enabled); NO dedicated nftban_nft_anchor_* metric (anchors only via nft_named_counter_*); named-counter family labels stay raw ip/ip6 (NOT relabeled ipv4/ipv6); NO new v1.190 BotScan/BotGuard/Whitelist/FCrDNS counter series (false-zero-free); and nftban health --json reports schema 1.85.0. Read-only: scrapes + reads; mutates nothing."
 # meta:input="live /metrics scrape (HTTP or textfile) + nftban health --json"
 # meta:output="pass/fail report; exit 0 all-pass, 1 on any contract violation"
 # meta:depends="bash,curl-or-cat,grep,awk; promtool optional; jq optional"
@@ -112,7 +112,7 @@ LEAK="$(grep -oE 'nftban_(botscan_(scanned|matched|signals|bans|crawler_verify)|
 if [[ -z "$LEAK" ]]; then ok "no new v1.190 BotScan/BotGuard/Whitelist/FCrDNS counter series (false-zero-free)"
 else no "false-zero risk: new counter series present before population" "$(echo "$LEAK" | tr '\n' ' ')"; fi
 
-# ---- 10. health JSON schema 1.84.0 parses
+# ---- 10. health JSON schema 1.85.0 parses
 if command -v nftban >/dev/null 2>&1; then
     HJ="$(nftban health --json 2>/dev/null || true)"
     if command -v jq >/dev/null 2>&1; then
@@ -120,8 +120,8 @@ if command -v nftban >/dev/null 2>&1; then
     else
         SV="$(printf '%s' "$HJ" | grep -oE '"schema_version":"[^"]*"' | head -1 | cut -d'"' -f4)"
     fi
-    if [[ "$SV" == "1.84.0" ]]; then ok "nftban health --json schema_version = 1.84.0"
-    else no "health --json schema_version != 1.84.0" "got='$SV'"; fi
+    if [[ "$SV" == "1.85.0" ]]; then ok "nftban health --json schema_version = 1.85.0"
+    else no "health --json schema_version != 1.85.0" "got='$SV'"; fi
 else
     ok "health --json schema check skipped (nftban CLI not on PATH)"
 fi

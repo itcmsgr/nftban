@@ -146,10 +146,10 @@ type Config struct {
 	// ==========================================================================
 
 	// Ban thresholds - score needed to trigger ban (scale: 0-100)
-	// Example: ThresholdTempBan=45 means ban when score >= 45
-	ThresholdTempBan   int32 // Score to trigger temp ban (default: 45)
-	ThresholdEscalate  int32 // Score to escalate ban (default: 65)
-	ThresholdPermanent int32 // Score for permanent ban (default: 100)
+	// Example: ThresholdTempBan=70 means ban when score >= 70
+	ThresholdTempBan   int32 // Score to trigger temp ban (default: 70)
+	ThresholdEscalate  int32 // Score to escalate ban (default: 100)
+	ThresholdPermanent int32 // Score for permanent ban (default: 150)
 
 	// Ban durations
 	TempBanDuration   time.Duration   // Initial temp ban (default: 15m)
@@ -184,13 +184,13 @@ type Config struct {
 	FTPAuthFail int16 // Score for FTP auth failure (default: 15)
 
 	// Panel scores
-	DirectAdminLogin int16 // Score for DirectAdmin login failure (default: 20)
-	CPanelLogin      int16 // Score for cPanel login failure (default: 20)
-	PleskLogin       int16 // Score for Plesk login failure (default: 20)
+	DirectAdminLogin int16 // Score for DirectAdmin login failure (default: 14)
+	CPanelLogin      int16 // Score for cPanel login failure (default: 14)
+	PleskLogin       int16 // Score for Plesk login failure (default: 14)
 
 	// WordPress scores
 	WordPressXMLRPC  int16 // Score for WordPress xmlrpc attack (default: 25)
-	WordPressWPLogin int16 // Score for wp-login brute force (default: 20)
+	WordPressWPLogin int16 // Score for wp-login brute force (default: 12)
 
 	// ==========================================================================
 	// LEGACY RISK-BASED CONFIG (for compatibility)
@@ -254,9 +254,9 @@ func DefaultConfig() *Config {
 		ActionMode: ActionModeBoth,
 
 		// Scorer thresholds
-		ThresholdTempBan:    45,
-		ThresholdEscalate:   65,
-		ThresholdPermanent:  100,
+		ThresholdTempBan:    70, // v1.243: 45 before; two or three more mistakes
+		ThresholdEscalate:   100,
+		ThresholdPermanent:  150,
 		TempBanDuration:     constants.LoginmonTempBanDuration,
 		EscalateDurations:   []time.Duration{2 * time.Hour, 4 * time.Hour, 12 * time.Hour, 24 * time.Hour},
 		ScoreDecayInterval:  constants.LoginmonScoreDecayInterval,
@@ -274,11 +274,11 @@ func DefaultConfig() *Config {
 		PostfixSASL:       15,
 		EximAuthFail:      15,
 		FTPAuthFail:       15,
-		DirectAdminLogin:  20,
-		CPanelLogin:       20,
-		PleskLogin:        20,
+		DirectAdminLogin:  14,
+		CPanelLogin:       14,
+		PleskLogin:        14,
 		WordPressXMLRPC:   25,
-		WordPressWPLogin:  20,
+		WordPressWPLogin:  12,
 
 		// Legacy risk-based defaults
 		BlockHighRisk:       0.8,

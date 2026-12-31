@@ -1,6 +1,6 @@
 # Support bundle and incident evidence
 
-**Verified against main @ `4cf715a0`** (`cli/lib/nftban/cli/cmd_support.sh`).
+**Source:** `cli/lib/nftban/cli/cmd_support.sh`.
 
 > The incident evidence below exists as of v1.229.12. The redaction and exit code rules are
 > as of v1.241.1.
@@ -176,7 +176,7 @@ unconditionally:
 > start/end pairs before attributing blame.
 
 The installer's global wall-clock budget is **300 seconds**
-(`cmd/nftban-installer/main.go:51`). As of v1.229.12 it is written to the log
+(`globalTimeout` in `cmd/nftban-installer/main.go`). As of v1.229.12 it is written to the log
 (`installer global budget=300s deadline=...`). An older version does not log it, and the
 bundle reports it as `UNKNOWN`.
 

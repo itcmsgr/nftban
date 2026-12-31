@@ -92,5 +92,19 @@ for a in "--fix" "--fix --brief" "--fix --module login" "--json" "--brief" ""; d
 done
 echo "== 4. the file holds no other writer of settings"
 is "no in-place edit in the code of the doctor" "$(grep -vE '^[[:space:]]*#' "$S" | grep -cE 'sed -i|nftban_config_kv_set|> *"?\$conf_local')" 0
+echo "== 5. v1.243: the state of login and GeoBan, with the real module check"
+# mod MODULE ELEMENTS: "<state> <status>" with nftband running and ELEMENTS addresses in the blacklist set
+mod(){ env NFTBAN_LIB_DIR="$L" NFTBAN_CONFIG_DIR="$E" bash -c '
+        IFS=$'"'\\n\\t'"'; source "$1"; _doctor_config_val(){ [[ "$1" != LOGIN_ENABLED ]] || echo "$LOGINV"; }
+        _doctor_nft_set_elements(){ echo "$N"; }; _doctor_nft_port_set_values(){ echo 22; }; _DOCTOR_SYSTEMD_UNITS="nftband.service loaded active running"
+        N="$3"; _doctor_module_audit "$2" >/dev/null; jq -r "[.state,.status]|join(\" \")" <<< "${_DOCTOR_MODULE_RESULTS[$2]}"' _ "$W/doctor.sh" "$1" "$2" 2>&1; }
+export LOGINV=true; is "login on, nftband runs" "$(mod login 0)" "EFFECTIVE ok"
+export LOGINV=false; is "login off, nftband runs" "$(mod login 0)" "ORPHAN-ACTIVE warning"
+mkdir -p "$D/geoban" "$E/geoban.d"; echo 'GEOBAN_ENABLED="true"' > "$D/geoban/main.conf"
+is "GeoBan of a new installation: no error" "$(mod geoban 0)" "NO-COUNTRY ok"
+is "GeoBan without a country: addresses of the feeds are not counted" "$(mod geoban 500)" "NO-COUNTRY ok"
+: > "$E/geoban.d/50-ban-XX.conf"; is "a country is listed and loaded" "$(mod geoban 500)" "EFFECTIVE ok"
+is "a country is listed, nothing is loaded" "$(mod geoban 0)" "MISSING error"
+echo 'GEOBAN_ENABLED="false"' > "$D/geoban/main.conf.local"; is "GeoBan off" "$(mod geoban 500)" "DISABLED ok"
 echo; echo "RESULT: $P passed, $F failed"
 [[ "$F" -eq 0 ]]

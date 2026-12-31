@@ -465,13 +465,15 @@ if [[ -z "$NFT_CONFIG" ]]; then
         NFT_CONFIG="/etc/sysconfig/nftables.conf"
     elif [ -f "/etc/nftables.conf" ]; then
         NFT_CONFIG="/etc/nftables.conf"
+    elif [ -f "/etc/nftables/rules/main.nft" ]; then
+        NFT_CONFIG="/etc/nftables/rules/main.nft"
     fi
 fi
 
 if [ -n "$NFT_CONFIG" ]; then
     # Test if config can be loaded without errors
     NFT_CHECK=$(nft -c -f "$NFT_CONFIG" 2>&1 || true)
-    if echo "$NFT_CHECK" | grep -qE "xt target|xtables compat"; then
+    if echo "$NFT_CHECK" | grep -E >/dev/null "xt target|xtables compat"; then
         log_warn "Detected incompatible xt target rules in $NFT_CONFIG"
         # =====================================================================
         # v1.229.13 Lane 3E rule P7 — THIS NO LONGER REWRITES THE DISTRO CONFIG.

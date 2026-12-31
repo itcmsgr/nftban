@@ -14,7 +14,7 @@
 # meta:homepage="https://nftban.com"
 # meta:description="Scans listening services and analyzes nftables firewall status per port"
 # meta:input="Port filters, output format options"
-# meta:output="Three-section port status (listeners, inbound policy, outbound policy)"
+# meta:output="Port report: overview, inbound, ranges, outbound, per-IP; JSON, md, csv, HTML"
 # meta:depends="bash,ss,nft"
 # meta:created_date="2025-11-05"
 # meta:updated_date="2026-03-28"
@@ -47,12 +47,23 @@ if ! declare -F nftban_forward_published_dnat >/dev/null 2>&1 \
     source "${BASH_SOURCE[0]%/*}/../lib/nftban_forward.sh" || true
 fi
 
+# v1.243: what is said about each port, and the terminal screen
+if ! declare -F _pv_classify >/dev/null 2>&1; then
+    # shellcheck source=cli/lib/nftban/core/nftban_port_view.sh
+    source "${BASH_SOURCE[0]%/*}/nftban_port_view.sh" || return 1
+fi
+
 # =============================================================================
 # GLOBALS
 # =============================================================================
 
 declare -g -A NFTBAN_PORT_LISTEN_MAP=()    # key: proto_port_family -> "proc:pid"
-declare -g -A NFTBAN_PORT_BIND_ADDR=()     # key: proto_port_family -> local address
+declare -g -A NFTBAN_PORT_BIND_ADDR=()     # key: proto_port_family -> local address (the widest one)
+# v1.243: one port can have many sockets (named: one per address). Every address is kept here.
+declare -g -A NFTBAN_PORT_BINDS=()         # key: port_proto -> all local addresses, separated by a space
+declare -g -A NFTBAN_PORT_PROCS=()         # key: port_proto -> all process names, separated by |
+declare -g -A NFTBAN_PORT_GRANTS=()        # key: port_proto -> addresses for which alone it is open
+declare -g -A NFTBAN_PORT_DNAT_BY=()       # key: port_proto -> table and bridge of its DNAT rules
 declare -g -A NFTBAN_PORT_NFT_RULES=()     # key: port_proto_chain_family -> action
 declare -g -A NFTBAN_PORT_NFT_GENERIC=()   # key: port_proto_chain -> action
 # v1.235 (PORT-REPORT-MISLABELS-DOCKER): published ports and the NFTBan forward verdict,
@@ -67,12 +78,6 @@ declare -g NFTBAN_PORT_DNAT_STATE="unread"      # read | unreadable (JSON rulese
 declare -g NFTBAN_PORT_LISTEN_STATE="unread"    # read | unreadable (ss / netstat / lsof)
 declare -g -A NFTBAN_PORT_SEEN=()          # key: port_proto -> 1
 declare -g -A NFTBAN_PORT_SERVICE_NAME=()  # key: port_proto -> service name
-# v1.229.15: this array had eight writes and zero reads. Its only reader sat inside
-# the HTML generator's table loop, which never ran because that loop iterated an
-# array that was never declared -- a dead loop concealing a dead array. The HTML
-# generator now populates and reads it, which is what "populated in caller" always
-# intended: the state survives the call so a caller can inspect it.
-declare -g -A NFTBAN_PORT_STATUS=()        # key: port/proto/family/direction -> status (populated in caller, not subshell)
 
 # shellcheck disable=SC2034  # Reserved for report headers
 NFTBAN_PORT_TIMESTAMP="$(date --iso-8601=seconds)"
@@ -99,6 +104,7 @@ else
     # shellcheck disable=SC2034  # Symbols for UI rendering
     NFTBAN_PORT_SYM_QUEST="−"
     C_RESET="\e[0m"
+    # shellcheck disable=SC2034  # also for callers
     C_RED="\e[31m"
     C_GREEN="\e[32m"
     C_YELLOW="\e[33m"
@@ -200,7 +206,7 @@ nftban_port_is_loopback() {
     local a="${1-}"
     [[ -z "$a" ]] && return 1
     [[ "$a" == "127.0.0.1" || "$a" == "::1" || "$a" == "localhost" ]] && return 0
-    [[ "$a" =~ ^127\. ]] && return 0
+    [[ "$a" =~ ^127\. || "$a" == ::ffff:127.* || "$a" == *%lo ]] && return 0
     return 1
 }
 
@@ -210,6 +216,50 @@ nftban_port_bind_scope() {
     if nftban_port_is_loopback "$a"; then echo "loopback"; return; fi
     [[ "$a" == "0.0.0.0" || "$a" == "::" || "$a" == "*" ]] && { echo "wildcard"; return; }
     echo "specific"
+}
+
+# _nftban_port_note_listener <proto> <port> <family> <address> <process>: records one socket.
+# v1.243: the last socket used to overwrite the others, so a DNS server on public addresses and
+# on 127.0.0.1 was shown as "localhost only". BIND_ADDR keeps the widest address (any address,
+# then a specific one, then loopback) with its process; BINDS keeps them all.
+_nftban_port_note_listener() {
+    local key="$1_$2_$3" pp="$2_$1" addr="$4" proc="$5" old new=2 was=0
+    [[ "$addr" == "0.0.0.0" || "$addr" == "::" || "$addr" == "*" ]] && new=3
+    nftban_port_is_loopback "$addr" && new=1
+    if [[ -n "${NFTBAN_PORT_BIND_ADDR[$key]+x}" ]]; then
+        old="${NFTBAN_PORT_BIND_ADDR[$key]}"; was=2
+        [[ "$old" == "0.0.0.0" || "$old" == "::" || "$old" == "*" ]] && was=3
+        nftban_port_is_loopback "$old" && was=1
+    fi
+    if (( new > was )) || [[ $new -eq $was && -z "${NFTBAN_PORT_LISTEN_MAP[$key]:-}" ]]; then
+        NFTBAN_PORT_LISTEN_MAP["$key"]="$proc"
+        NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
+    fi
+    if [[ " ${NFTBAN_PORT_BINDS[$pp]:-} " != *" $addr "* ]]; then
+        NFTBAN_PORT_BINDS["$pp"]="${NFTBAN_PORT_BINDS[$pp]:+${NFTBAN_PORT_BINDS[$pp]} }$addr"
+    fi
+    old="${proc%:*}"
+    if [[ -n "$old" && "$old" != "$proc" && "|${NFTBAN_PORT_PROCS[$pp]:-}|" != *"|$old|"* ]]; then
+        NFTBAN_PORT_PROCS["$pp"]="${NFTBAN_PORT_PROCS[$pp]:+${NFTBAN_PORT_PROCS[$pp]}|}$old"
+    fi
+    NFTBAN_PORT_SEEN["$pp"]=1
+}
+
+# nftban_port_bind_class <port> <proto>: where the port listens.
+# LOCAL = loopback only, NETWORK = no loopback address, MIXED = both, NONE = no socket,
+# UNVERIFIED = the sockets could not be read.
+nftban_port_bind_class() {
+    local a loc=0 net=0
+    local -a all=()
+    IFS=' ' read -r -a all <<<"${NFTBAN_PORT_BINDS["$1_$2"]:-}"
+    for a in "${all[@]}"; do
+        if nftban_port_is_loopback "$a"; then loc=1; else net=1; fi
+    done
+    if (( loc && net )); then echo MIXED
+    elif (( net )); then echo NETWORK
+    elif (( loc )); then echo LOCAL
+    elif [[ "$NFTBAN_PORT_LISTEN_STATE" == unreadable ]]; then echo UNVERIFIED
+    else echo NONE; fi
 }
 
 # _nftban_port_forward_verdict <port> <proto>: for a port published by a foreign DNAT
@@ -248,7 +298,15 @@ _nftban_port_forward_verdict() {
     fi
 }
 
+# nftban_port_compute_exposure <port> <proto>: prints "EXPOSURE|FIREWALL|ICON|DETAIL".
 nftban_port_compute_exposure() {
+    _nftban_port_exposure "$1" "$2"
+    printf '%s|%s|%s|%s\n' "$_PE_EXP" "$_PE_FW" "$_PE_ICON" "$_PE_DET"
+}
+
+# v1.243: the same in the variables _PE_EXP, _PE_FW, _PE_ICON and _PE_DET. No program and no
+# subshell for each port: with 1000 ports they took 16 s.
+_nftban_port_exposure() {
     # Correlate listener + firewall + bind → exposure state
     # Args: $1=port $2=proto
     # Output: "EXPOSURE|FIREWALL|ICON|DETAIL"
@@ -260,9 +318,9 @@ nftban_port_compute_exposure() {
 
     # 0. Published by a foreign DNAT rule: its traffic takes the FORWARD path, where the
     #    input-chain rules below do not apply. Report NFTBan's forward verdict instead.
-    local fwd_verdict
-    fwd_verdict="$(_nftban_port_forward_verdict "$port" "$proto")"
-    if [[ -n "$fwd_verdict" ]]; then printf '%s\n' "$fwd_verdict"; return 0; fi
+    local fwd_verdict=""
+    if [[ -n "${NFTBAN_PORT_DNAT["${port}_${proto}"]:-}" ]]; then fwd_verdict="$(_nftban_port_forward_verdict "$port" "$proto")"; fi
+    if [[ -n "$fwd_verdict" ]]; then IFS='|' read -r _PE_EXP _PE_FW _PE_ICON _PE_DET <<<"$fwd_verdict"; return 0; fi
 
     # 1. Is it listening?
     local listening="no"
@@ -270,19 +328,12 @@ nftban_port_compute_exposure() {
     local k4="${proto}_${port}_ipv4" k6="${proto}_${port}_ipv6"
     local b4="${NFTBAN_PORT_BIND_ADDR[$k4]:-}" b6="${NFTBAN_PORT_BIND_ADDR[$k6]:-}"
 
-    if [[ -n "${NFTBAN_PORT_LISTEN_MAP[$k4]:-}" ]] || [[ -n "${NFTBAN_PORT_LISTEN_MAP[$k6]:-}" ]]; then
+    # v1.243: a socket without process information is a listener too.
+    if [[ -n "${NFTBAN_PORT_LISTEN_MAP[$k4]:-}${NFTBAN_PORT_LISTEN_MAP[$k6]:-}$b4$b6" ]]; then
         listening="yes"
-        # Determine bind scope (most permissive wins)
-        local sc4="" sc6=""
-        [[ -n "$b4" ]] && sc4="$(nftban_port_bind_scope "$b4")"
-        [[ -n "$b6" ]] && sc6="$(nftban_port_bind_scope "$b6")"
-        if [[ "$sc4" == "wildcard" || "$sc6" == "wildcard" ]]; then
-            bind_scope="wildcard"
-        elif [[ "$sc4" == "specific" || "$sc6" == "specific" ]]; then
-            bind_scope="specific"
-        elif [[ "$sc4" == "loopback" || "$sc6" == "loopback" ]]; then
-            bind_scope="loopback"
-        fi
+        # Loopback only when no other address is there (the widest address is kept per family)
+        bind_scope="network"
+        if { [[ -z "$b4" ]] || nftban_port_is_loopback "$b4"; } && { [[ -z "$b6" ]] || nftban_port_is_loopback "$b6"; } && [[ -n "$b4$b6" ]]; then bind_scope="loopback"; fi
     fi
 
     # 2. Is it allowed in firewall?
@@ -331,7 +382,12 @@ nftban_port_compute_exposure() {
         fi
     else
         # Not listening
-        if [[ "$fw_status" == "ALLOWED" ]]; then
+        if [[ "$NFTBAN_PORT_LISTEN_STATE" == unreadable ]]; then
+            # v1.243: not read is not "no service".
+            exposure="UNKNOWN"
+            icon="?"
+            detail="UNKNOWN (listening sockets unreadable)"
+        elif [[ "$fw_status" == "ALLOWED" ]]; then
             exposure="UNUSED-RULE"
             icon="-"
             detail="Firewall allows but no service running"
@@ -346,7 +402,7 @@ nftban_port_compute_exposure() {
         fi
     fi
 
-    printf "%s|%s|%s|%s\n" "$exposure" "$fw_status" "$icon" "$detail"
+    _PE_EXP="$exposure"; _PE_FW="$fw_status"; _PE_ICON="$icon"; _PE_DET="$detail"
 }
 
 # =============================================================================
@@ -366,33 +422,27 @@ nftban_port_gather_listeners() {
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
 
-        local proto local_ap port addr family users cmd pid proto_norm key
+        local proto local_ap port addr family cmd pid proto_norm
 
-        # Grab the local address:port from the 5th field
-        proto="$(awk '{print $1}' <<<"$line")"
-        local_ap="$(awk '{print $5}' <<<"$line")"
+        # The local address:port is the 5th field
+        IFS=$' \t' read -r proto _ _ _ local_ap _ <<<"$line"
 
         # Ensure it's an address:port pair
         [[ "$local_ap" =~ : ]] || continue
 
         port="${local_ap##*:}"
         addr="${local_ap%:*}"
-        # Normalize IPv6 [::] / [::ffff:...] -> ::... (strip brackets)
-        addr="${addr#[}"; addr="${addr%]}"
+        # Normalize IPv6 [::] / [::ffff:...] -> ::... (strip brackets, also in [addr]%dev)
+        addr="${addr#[}"; addr="${addr/]/}"
         family="ipv4"; [[ "$addr" =~ : ]] && family="ipv6"
 
-        users="$(sed -n 's/.*users:(\([^)]*\)).*/\1/p' <<<"$line" || true)"
         cmd=""; pid=""
-        if [[ "$users" =~ \"([^\"]+)\"[,[:space:]]*pid=([0-9]+) ]]; then
+        if [[ "$line" =~ \"([^\"]+)\"[,[:space:]]*pid=([0-9]+) ]]; then
             cmd="${BASH_REMATCH[1]}"; pid="${BASH_REMATCH[2]}"
         fi
 
         proto_norm="tcp"; [[ "$proto" =~ udp ]] && proto_norm="udp"
-        key="${proto_norm}_${port}_${family}"
-
-        NFTBAN_PORT_LISTEN_MAP["$key"]="${cmd:+$cmd:}${pid}"
-        NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
-        NFTBAN_PORT_SEEN["${port}_${proto_norm}"]=1
+        _nftban_port_note_listener "$proto_norm" "$port" "$family" "$addr" "${cmd:+$cmd:}${pid}"
     done < <(printf '%s\n' "$_ss_out" 2>/dev/null)
 
     # Fallback 1: netstat (if ss found nothing)
@@ -424,10 +474,7 @@ nftban_port_gather_listeners() {
             addr="${addr#[}"; addr="${addr%]}"
             [[ "$addr" == ":::" ]] && addr="::"
 
-            local key="${proto_norm}_${port}_${family}"
-            NFTBAN_PORT_LISTEN_MAP["$key"]="${cmd:+$cmd:}${pid}"
-            NFTBAN_PORT_BIND_ADDR["$key"]="$addr"
-            NFTBAN_PORT_SEEN["${port}_${proto_norm}"]=1
+            _nftban_port_note_listener "$proto_norm" "$port" "$family" "$addr" "${cmd:+$cmd:}${pid}"
         done <<<"$_ns_out"
     fi
 
@@ -436,16 +483,26 @@ nftban_port_gather_listeners() {
         while IFS= read -r l; do
             # mysqld 1234 ... TCP 0.0.0.0:3306 (LISTEN)  OR TCP [::]:22 (LISTEN)
             [[ "$l" =~ ^([[:alnum:]._-]+)[[:space:]]+([0-9]+).*TCP[[:space:]]+(\[::\]|[^\ :]+):([0-9]+)[[:space:]]+\(LISTEN\) ]] || continue
-            local cmd2 pid2 addr2 port2 family2 key2
+            local cmd2 pid2 addr2 port2 family2
             cmd2="${BASH_REMATCH[1]}"; pid2="${BASH_REMATCH[2]}"; addr2="${BASH_REMATCH[3]}"; port2="${BASH_REMATCH[4]}"
             addr2="${addr2#[}"; addr2="${addr2%]}"
             family2="ipv4"; [[ "$addr2" =~ : ]] && family2="ipv6"
-            key2="tcp_${port2}_${family2}"
-            NFTBAN_PORT_LISTEN_MAP["$key2"]="${cmd2:+$cmd2:}${pid2}"
-            NFTBAN_PORT_BIND_ADDR["$key2"]="$addr2"
-            NFTBAN_PORT_SEEN["${port2}_tcp"]=1
+            _nftban_port_note_listener tcp "$port2" "$family2" "$addr2" "${cmd2:+$cmd2:}${pid2}"
         done < <(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null || true)
     fi
+}
+
+# _nftban_port_set_ports <elements of a port set>: _PS_PORTS = the single ports.
+# v1.243: "35000-35999" is a thousand ports. Before, only its two ends were read.
+_nftban_port_set_ports() {
+    local t i
+    local -a l=()
+    _PS_PORTS=()
+    IFS=',' read -r -a l <<<"$1"
+    for t in "${l[@]}"; do
+        [[ "$t" =~ ^[[:space:]]*([0-9]{1,5})(-([0-9]{1,5}))? ]] || continue
+        for (( i=10#${BASH_REMATCH[1]}; i<=10#${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}; i++ )); do _PS_PORTS+=("$i"); done
+    done
 }
 
 nftban_port_gather_nft_rules() {
@@ -461,8 +518,12 @@ nftban_port_gather_nft_rules() {
     # A DNAT whose dport is not a plain number or a set of numbers is not attributed.
     local rs_json="" dl fam tbl pr pt
     NFTBAN_PORT_DNAT_STATE="unreadable"
-    if command -v jq >/dev/null 2>&1 && rs_json="$(nft -j list ruleset 2>/dev/null)" \
-        && jq -e '.nftables | type == "array"' < <(printf '%s\n' "$rs_json" 2>/dev/null) >/dev/null 2>&1; then
+    # v1.243: the addresses in the ban and feed sets are not needed here and are dropped at once
+    # (400 KB on a busy server, read again by each question below).
+    if command -v jq >/dev/null 2>&1 && rs_json="$(set -o pipefail; nft -j list ruleset 2>/dev/null | jq -ce '
+            if (.nftables | type) == "array" then .nftables |= map(
+                if type == "object" and (.set | type) == "object" and ((.set.name | tostring) | test("^(fwd_publish|port_allow)_") | not) and (.set.type != "inet_service")
+                then del(.set.elem) else . end) else error("no ruleset") end' 2>/dev/null)"; then
         NFTBAN_PORT_DNAT_STATE="read"
         # v1.241 Y1-b: the shared reader (native dnat + iptables-nft xt DNAT). Its failure, or
         # its absence, makes the published-port check UNKNOWN (never "no DNAT").
@@ -472,10 +533,23 @@ nftban_port_gather_nft_rules() {
             while IFS=$'\t' read -r fam tbl pr pt _br _tgt; do
                 [[ "$pt" =~ ^[0-9]+$ ]] || continue
                 NFTBAN_PORT_DNAT["${pt}_${pr}"]+="${fam} ${tbl}"$'\n'
+                NFTBAN_PORT_DNAT_BY["${pt}_${pr}"]+=" ${tbl} ${_br}"
+                NFTBAN_PORT_SEEN["${pt}_${pr}"]=1
             done <<<"$dnat_lines"
         else
             NFTBAN_PORT_DNAT_STATE="unreadable"
         fi
+        # v1.243: ports open for single addresses only (sets of "address . port"). Before, every
+        # number of such a set was taken for a port that is open for all.
+        while IFS=$'\t' read -r pt pr dl; do
+            [[ "$pt" =~ ^[0-9]+$ ]] || continue
+            NFTBAN_PORT_GRANTS["${pt}_${pr}"]+="${NFTBAN_PORT_GRANTS["${pt}_${pr}"]:+ }$dl"
+        done < <(jq -r '.nftables[] | select(type == "object" and has("set")) | .set
+            | select(.table == "nftban" and (.name | tostring | test("^port_allow_(tcp|udp)_ipv[46]$")))
+            | (.name | capture("^port_allow_(?<p>tcp|udp)_").p) as $p | (.elem // [])[]
+            | (if type == "object" and has("elem") then .elem.val else . end)
+            | select(type == "object" and has("concat")) | .concat
+            | [(.[1] | tostring), $p, (.[0] | if type == "object" and has("prefix") then "\(.prefix.addr)/\(.prefix.len)" else tostring end)] | @tsv' < <(printf '%s\n' "$rs_json" 2>/dev/null) 2>/dev/null || true)
         for fam in ip ip6; do
             # v1.235 audit K13: accept rules NFTBan manages (comment "nftban:fwd:...": return path,
             # egress, publish) are not "unknown"; only UNMANAGED accepts make the verdict UNKNOWN.
@@ -498,6 +572,9 @@ nftban_port_gather_nft_rules() {
         done
     fi
 
+    # v1.243: only the lines that the two loops below look at, not every banned address
+    RULESET_RAW="$(grep -E '^[[:space:]]*chain[[:space:]]|dport' < <(printf '%s\n' "$RULESET_RAW" 2>/dev/null) || true)"
+
     # First, gather set-based rules (tcp dport @tcp_ports_in, etc.)
     local set_rules=()
     local line cur_chain=""
@@ -513,6 +590,8 @@ nftban_port_gather_nft_rules() {
         # the direct-rule guard below (BUG FIX v1.19.23).
         [[ "$line" =~ ct[[:space:]]+count[[:space:]]+over ]] && continue
         [[ "$line" =~ limit[[:space:]]+rate ]] && continue
+        # "ip saddr . tcp dport @set": open for single addresses, not for all (NFTBAN_PORT_GRANTS)
+        [[ "$line" =~ saddr[[:space:]]+\.[[:space:]]+(tcp|udp)[[:space:]]+dport ]] && continue
         # Detect set-based rules: tcp dport @tcp_ports_in accept
         # Note: May have 'counter' between set and action
         if [[ "$line" =~ (tcp|udp)[[:space:]]+dport[[:space:]]+@([[:alnum:]_-]+)[[:space:]].*(accept|drop|reject) ]]; then
@@ -521,8 +600,16 @@ nftban_port_gather_nft_rules() {
         fi
     done < <(printf '%s\n' "$RULESET_RAW")
 
+    # v1.243: several rules use the same set with the same result (IPv4, IPv6, SYN limits). Only
+    # the last of the equal ones is worked out; the outcome is the same.
+    local -A last_rule=()
+    local ri
+    for ri in "${!set_rules[@]}"; do last_rule["${set_rules[$ri]}"]="$ri"; done
+
     # Parse sets and expand them to individual ports
-    for rule in "${set_rules[@]}"; do
+    for ri in "${!set_rules[@]}"; do
+        local rule="${set_rules[$ri]}"
+        [[ "${last_rule[$rule]}" == "$ri" ]] || continue
         IFS='|' read -r proto set_name chain action <<< "$rule"
         # Normalize chain name: services_in→input, services_out→output, input_*→input, etc.
         local norm_chain="$chain"
@@ -541,7 +628,7 @@ nftban_port_gather_nft_rules() {
         if [[ -n "$set_contents" ]]; then
             # Parse ports from set (handles: 22, 80, 443, etc.)
             local port
-            for port in $(echo "$set_contents" | tr ',' '\n' | grep -oE '[0-9]+' || true); do
+            _nftban_port_set_ports "$set_contents"; for port in "${_PS_PORTS[@]}"; do
                 NFTBAN_PORT_NFT_GENERIC["${port}_${proto}_${norm_chain}"]="$action"
                 NFTBAN_PORT_SEEN["${port}_${proto}"]=1
             done
@@ -567,7 +654,7 @@ nftban_port_gather_nft_rules() {
 
         if [[ -n "$set_contents" ]]; then
             local port
-            for port in $(echo "$set_contents" | tr ',' '\n' | grep -oE '[0-9]+' || true); do
+            _nftban_port_set_ports "$set_contents"; for port in "${_PS_PORTS[@]}"; do
                 # Only add if not already set (rule-based takes priority)
                 if [[ -z "${NFTBAN_PORT_NFT_GENERIC["${port}_${proto}_${norm_chain}"]:-}" ]]; then
                     NFTBAN_PORT_NFT_GENERIC["${port}_${proto}_${norm_chain}"]="accept"
@@ -701,7 +788,7 @@ nftban_port_detect_service() {
 
     # Priority 2: Fallback to /etc/services (IANA names)
     if [[ -z "$sname" && -r /etc/services ]]; then
-        sname="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
+        _pv_etc_name "$port" "$proto"; sname="$_PV_REPLY"
     fi
 
     [[ -z "$sname" ]] && sname="UNKNOWN"
@@ -791,13 +878,8 @@ nftban_port_render_active_exports() {
 }
 
 # v1.19.24: Outbound enforcement status display
-nftban_port_render_egress_status() {
-    # Show outbound/egress enforcement state
-    # Determines: mode (learning vs enforced), policy, configured ports
-
-    echo ""
-    echo "OUTBOUND ENFORCEMENT"
-    echo "───────────────────────────────────────────────────────────────────────────────────"
+_nftban_port_egress_read() {
+    # Determines: mode (learning vs enforced), policy, configured ports. Results in _PG_*.
 
     # Check output chain policy
     local ipv4_policy="unknown"
@@ -852,6 +934,19 @@ nftban_port_render_egress_status() {
         sed -n 's/.*elements[[:space:]]*=[[:space:]]*{[[:space:]]*\([^}]*\).*/\1/p' | \
         tr -d '[:space:]' || true)
 
+    _PG_MODE="$mode"; _PG_ICON="$mode_icon"; _PG_V4="$ipv4_policy"; _PG_V6="$ipv6_policy"
+    _PG_ACTIVE="$rules_active"; _PG_TCP="$tcp_out_ports"; _PG_UDP="$udp_out_ports"
+}
+
+nftban_port_render_egress_status() {
+    # Show outbound/egress enforcement state, the long form
+    echo ""
+    echo "OUTBOUND ENFORCEMENT"
+    echo "───────────────────────────────────────────────────────────────────────────────────"
+    _nftban_port_egress_read
+    local mode="$_PG_MODE" mode_icon="$_PG_ICON" ipv4_policy="$_PG_V4" ipv6_policy="$_PG_V6"
+    local rules_active="$_PG_ACTIVE" tcp_out_ports="$_PG_TCP" udp_out_ports="$_PG_UDP"
+
     # Display status
     printf "  Mode:        %s %s\n" "$mode_icon" "$mode"
     printf "  IPv4 Policy: %s\n" "$ipv4_policy"
@@ -880,167 +975,133 @@ nftban_port_render_egress_status() {
     echo ""
 }
 
+_nftban_port_json_text() { # escapes one value: _PJ = the text between the quotes
+    _PJ="$1"
+    [[ "$1" == *[\\\"[:cntrl:]]* ]] || return 0
+    _PJ="${1//\\/\\\\}"; _PJ="${_PJ//\"/\\\"}"; _PJ="${_PJ//[[:cntrl:]]/ }"
+}
+
+# _nftban_port_json_action <port> <proto> <input|output> <ipv4|ipv6>: _PJ = the word of the rule
+_nftban_port_json_action() {
+    local a="${NFTBAN_PORT_NFT_RULES["$1_$2_$3_$4"]-${NFTBAN_PORT_NFT_GENERIC["$1_$2_$3"]-none}}"
+    case "$a" in accept) _PJ="Allowed" ;; drop|reject) _PJ="Blocked" ;; none) _PJ="No-rule" ;; *) _PJ="Unknown" ;; esac
+}
+
 nftban_port_render_json() {
     # Render port report as JSON
     # Uses: NFTBAN_PORT_SEEN, NFTBAN_PORT_FILTER_PORTS
+    # v1.243: starts no program and no subshell per port (103 s with 1000 ports before). The
+    # earlier fields keep their names and meaning; process, service_name, identified_by, group,
+    # origin, bind_scope and bind_addresses are added, and overview and ranges at the top.
+    local k port proto svc running status direction b list x o
+    local v4in v4out v6in v6out lis outonly=0 sig head name by
+    local -A tails=()
+    local -a keys=() items=() l=()
+    # shellcheck disable=SC2034 # read by the view
+    NFTBAN_PORT_WIDE=1; _pv_load_origins; _pv_load_ftp_ranges; _pv_classify
 
-    # Parse filter ports if provided
-    local -a filter_ports_arr=()
-    if [[ -n "$NFTBAN_PORT_FILTER_PORTS" ]]; then
-        IFS=',' read -ra filter_ports_arr <<< "$NFTBAN_PORT_FILTER_PORTS"
-    fi
+    (( ${#NFTBAN_PORT_SEEN[@]} == 0 )) || mapfile -t keys < <(printf '%s\n' "${!NFTBAN_PORT_SEEN[@]}" | LC_ALL=C sort -t_ -k1,1n -k2,2)
+    for k in "${keys[@]}"; do
+        port="${k%%_*}"; proto="${k##*_}"
+        [[ -z "$NFTBAN_PORT_FILTER_PORTS" || ",${NFTBAN_PORT_FILTER_PORTS//[[:space:]]/}," == *",$port,"* ]] || continue
 
-    # Sorted iteration
-    local -a keys=()
-    local k
-    for k in "${!NFTBAN_PORT_SEEN[@]}"; do keys+=("$k"); done
-    IFS=$'\n' read -r -d '' -a sorted < <(printf '%s\n' "${keys[@]}" | sort -t_ -k1n -k2 && printf '\0') || true
+        running=no
+        [[ -z "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]+x}${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]+x}" ]] || running=yes
+        (( ! NFTBAN_PORT_ACTIVE_ONLY )) || [[ "$running" == yes ]] || continue
 
-    # Build JSON array
-    local json_ports="["
-    local first=true
+        _nftban_port_json_action "$port" "$proto" input ipv4;  v4in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv4; v4out="$_PJ"
+        _nftban_port_json_action "$port" "$proto" input ipv6;  v6in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv6; v6out="$_PJ"
 
-    for entry in "${sorted[@]}"; do
-        local port="${entry%%_*}" proto="${entry##*_}"
-
-        # Filter (if any)
-        if [[ ${#filter_ports_arr[@]} -gt 0 ]]; then
-            local match=0 pf
-            for pf in "${filter_ports_arr[@]}"; do
-                [[ "$pf" == "$port" ]] && match=1
-            done
-            (( match == 1 )) || continue
+        direction=IN
+        if [[ "$v4out" == Allowed || "$v6out" == Allowed ]]; then
+            direction=OUT
+            [[ "$v4in" != Allowed && "$v6in" != Allowed ]] || direction="IN/OUT"
         fi
+        status=Open
+        if [[ "$running" == yes && "$v4in" != Allowed && "$v6in" != Allowed ]]; then status=Listening
+        elif [[ "$running" == no && "$v4in$v4out$v6in$v6out" == No-ruleNo-ruleNo-ruleNo-rule ]]; then status=Closed; fi
 
-        local svcinfo
-        svcinfo="$(nftban_port_detect_service "$port" "$proto")"
-        local svc running procinfo bind scope
-        svc="$(cut -d'|' -f1 <<<"$svcinfo")"
-        running="$(cut -d'|' -f2 <<<"$svcinfo")"
-        procinfo="$(cut -d'|' -f3 <<<"$svcinfo")"
-        bind="$(cut -d'|' -f4 <<<"$svcinfo")"
-        scope="$(cut -d'|' -f5 <<<"$svcinfo")"
+        svc="${NFTBAN_PORT_SERVICE_NAME[$k]:-${NFTBAN_HOSTING_SERVICES[$k]:-}}"
+        if [[ -z "$svc" ]]; then _pv_etc_name "$port" "$proto"; svc="${_PV_REPLY:-UNKNOWN}"; fi
 
-        # Check if in firewall (input OR output chains)
-        local in_firewall=false
-        if [[ -n "${NFTBAN_PORT_NFT_GENERIC["${port}_${proto}_input"]+x}" ]] || \
-           [[ -n "${NFTBAN_PORT_NFT_RULES["${port}_${proto}_input_ipv4"]+x}" ]] || \
-           [[ -n "${NFTBAN_PORT_NFT_RULES["${port}_${proto}_input_ipv6"]+x}" ]] || \
-           [[ -n "${NFTBAN_PORT_NFT_GENERIC["${port}_${proto}_output"]+x}" ]] || \
-           [[ -n "${NFTBAN_PORT_NFT_RULES["${port}_${proto}_output_ipv4"]+x}" ]] || \
-           [[ -n "${NFTBAN_PORT_NFT_RULES["${port}_${proto}_output_ipv6"]+x}" ]]; then
-            in_firewall=true
-        fi
-
-        # Skip only if: NOT listening AND NOT in firewall
-        if [[ "$running" != "yes" ]] && [[ "$in_firewall" == "false" ]]; then
-            continue
-        fi
-
-        # If --active flag set, skip ports without active services (hides passive FTP ranges etc.)
-        if (( NFTBAN_PORT_ACTIVE_ONLY )) && [[ "$running" != "yes" ]]; then
-            continue
-        fi
-
-        local status_line
-        status_line="$(nftban_port_determine_status "$port" "$proto")"
-        local v4in v4out v6in v6out notes
-        v4in="$(cut -d'|' -f1 <<< "$status_line")"
-        v4out="$(cut -d'|' -f2 <<< "$status_line")"
-        v6in="$(cut -d'|' -f3 <<< "$status_line")"
-        v6out="$(cut -d'|' -f4 <<< "$status_line")"
-        notes="$(cut -d'|' -f5 <<< "$status_line")"
-
-        # Populate array in caller scope (BUG-005 FIX - subshell can't modify parent arrays)
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$v4in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$v4out"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$v6in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$v6out"
-
-        # Determine direction (IN/OUT/BOTH)
-        local direction="IN"
-        if [[ "$v4out" == "Allowed" ]] || [[ "$v6out" == "Allowed" ]]; then
-            if [[ "$v4in" == "Allowed" ]] || [[ "$v6in" == "Allowed" ]]; then
-                direction="IN/OUT"
-            else
-                direction="OUT"
+        # A port without a listener or DNAT: all but its number and name is the same as for the
+        # other ports with the same rules, group and origin. Written once, then reused.
+        sig=""
+        if [[ "$running" == no && -z "${NFTBAN_PORT_DNAT[$k]:-}${NFTBAN_PORT_GRANTS[$k]:-}" ]]; then
+            sig="$proto|$v4in|$v4out|$v6in|$v6out|${_PV_GROUP[$k]:-}|${_PV_ORIGIN[$k]:-}"
+            if [[ -n "${tails[$sig]:-}" ]]; then
+                [[ -n "${_PV_GROUP[$k]:-}" ]] || outonly=$((outonly + 1))
+                b="${_PV_KNOWN[$k]:-}"; b="${b%%|*}"
+                if [[ -z "$b" ]]; then _pv_etc_name "$port" "$proto"; b="$_PV_REPLY"; fi
+                by="port number"; [[ -n "$b" ]] || by=none
+                _nftban_port_json_text "$svc"; x="{\"port\":$port,\"protocol\":\"${proto^^}\",\"direction\":\"$direction\",\"service\":\"$_PJ\","
+                _nftban_port_json_text "$b"
+                items+=("$x${tails[$sig]/@NAME@/\"service_name\":\"$_PJ\",\"identified_by\":\"$by\"}")
+                continue
             fi
         fi
 
-        # Determine status
-        local status="Closed"
-        if [[ "$running" == "yes" ]]; then
-            if [[ "$v4in" == "Allowed" ]] || [[ "$v6in" == "Allowed" ]]; then
-                status="Open"
-            else
-                status="Listening"
-            fi
-        elif [[ "$in_firewall" == "true" ]]; then
-            status="Open"
+        _pv_binds "$port" "$proto"; _pv_state "$port" "$proto"; _pv_identity "$port" "$proto"
+        list=""
+        if [[ -n "${_PV_ADDRS// /}" ]]; then
+            IFS=' ' read -r -a l <<<"$_PV_ADDRS"
+            for b in "${l[@]}"; do _nftban_port_json_text "$b"; list+="${list:+,}\"$_PJ\""; done
         fi
-
-        # Add to JSON array
-        if [[ "$first" == "true" ]]; then
-            first=false
-        else
-            json_ports+=","
+        o=""
+        if [[ "$_PE_FW" == ALLOWED || -n "${NFTBAN_PORT_DNAT[$k]:-}" ]]; then
+            o="${_PV_ORIGIN[$k]:-UNKNOWN}"; o="\"${o// /\",\"}\""
         fi
-
-        # Escape quotes in strings
-        svc="${svc//\"/\\\"}"
-        notes="${notes//\"/\\\"}"
-
-        # Compute exposure (v1.50.1)
-        local exp_result
-        exp_result="$(nftban_port_compute_exposure "$port" "$proto")"
-        local exp_label exp_fw exp_icon exp_detail
-        # shellcheck disable=SC2034  # exp_icon consumed by read but unused in JSON
-        IFS='|' read -r exp_label exp_fw exp_icon exp_detail <<< "$exp_result"
-        exp_detail="${exp_detail//\"/\\\"}"
-
-        json_ports+="{"
-        json_ports+="\"port\":$port,"
-        json_ports+="\"protocol\":\"${proto^^}\","
-        json_ports+="\"direction\":\"$direction\","
-        json_ports+="\"service\":\"$svc\","
-        json_ports+="\"status\":\"$status\","
-        json_ports+="\"listening\":$(if [[ "$running" == "yes" ]]; then echo "true"; else echo "false"; fi),"
-        json_ports+="\"exposure\":\"$exp_label\","
-        json_ports+="\"firewall\":\"$exp_fw\","
-        json_ports+="\"exposure_detail\":\"$exp_detail\","
-        json_ports+="\"ipv4_in\":\"$v4in\","
-        json_ports+="\"ipv4_out\":\"$v4out\","
-        json_ports+="\"ipv6_in\":\"$v6in\","
-        json_ports+="\"ipv6_out\":\"$v6out\""
-        json_ports+="}"
+        lis=true; [[ "$running" == yes ]] || lis=false
+        x="{\"port\":$port,\"protocol\":\"${proto^^}\",\"direction\":\"$direction\","
+        _nftban_port_json_text "$svc"; head="$x\"service\":\"$_PJ\","; x=""
+        x+="\"status\":\"$status\",\"listening\":${lis},"
+        _nftban_port_json_text "$_PE_DET"
+        x+="\"exposure\":\"$_PE_EXP\",\"firewall\":\"$_PE_FW\",\"exposure_detail\":\"$_PJ\","
+        x+="\"ipv4_in\":\"$v4in\",\"ipv4_out\":\"$v4out\",\"ipv6_in\":\"$v6in\",\"ipv6_out\":\"$v6out\","
+        [[ "$_PV_BIND" != FORWARD ]] || _PV_BIND=NONE
+        x+="\"bind_scope\":\"$_PV_BIND\",\"bind_addresses\":[$list],"
+        _nftban_port_json_text "$_PV_PROC_NAME"; x+="\"process\":\"$_PJ\","
+        [[ "$_PV_SVC" != - ]] || _PV_SVC=""
+        b="$_PV_SVC"; [[ "$_PV_BY" != "port number" ]] || { b="${b#(}"; b="${b%)}"; }
+        _nftban_port_json_text "$b"; name="\"service_name\":\"$_PJ\",\"identified_by\":\"${_PV_BY/#-/none}\""; x+="@NAME@,"
+        [[ -n "${_PV_GROUP[$k]:-}" ]] || outonly=$((outonly + 1))
+        IFS=' ' read -r -a l <<<"${NFTBAN_PORT_GRANTS[$k]:-}"
+        x+="\"per_ip_grants\":${#l[@]},"
+        x+="\"group\":\"${_PV_GROUP[$k]:-outbound}\",\"origin\":[$o]}"
+        [[ -z "$sig" ]] || tails[$sig]="$x"
+        items+=("$head${x/@NAME@/$name}")
     done
 
-    json_ports+="]"
-
     # Build per-IP access rules JSON
-    local per_ip_json="["
-    local per_ip_first=true
-    local per_ip_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/access.d/port_allow.conf"
-    if [[ -f "$per_ip_config" ]] && [[ -s "$per_ip_config" ]]; then
+    local per_ip_json="" per_ip_config="${NFTBAN_CONFIG_DIR:-/etc/nftban}/access.d/port_allow.conf"
+    local pa_port pa_ip pa_proto pa_timeout pa_comment pa_date
+    if [[ -s "$per_ip_config" ]]; then
         while IFS='|' read -r pa_port pa_ip pa_proto pa_timeout pa_comment pa_date; do
-            [[ -z "$pa_port" || "$pa_port" == "#"* ]] && continue
-            if [[ "$per_ip_first" == "true" ]]; then
-                per_ip_first=false
-            else
-                per_ip_json+=","
-            fi
-            pa_comment="${pa_comment//\"/\\\"}"
-            per_ip_json+="{\"port\":${pa_port},\"ip\":\"${pa_ip}\",\"protocol\":\"${pa_proto}\",\"timeout\":${pa_timeout:-0},\"comment\":\"${pa_comment}\",\"added\":\"${pa_date}\"}"
+            [[ "$pa_port" =~ ^[0-9]+$ ]] || continue
+            _nftban_port_json_text "$pa_comment"
+            per_ip_json+="${per_ip_json:+,}{\"port\":${pa_port},\"ip\":\"${pa_ip}\",\"protocol\":\"${pa_proto}\",\"timeout\":${pa_timeout:-0},\"comment\":\"$_PJ\",\"added\":\"${pa_date}\"}"
         done < "$per_ip_config"
     fi
-    per_ip_json+="]"
 
-    # Output JSON
+    local ov="" ranges_json="" a c n li pur fw
+    for k in service published filtered local range idle closed unknown total; do ov+="${ov:+,}\"$k\":${_PV_CNT[$k]}"; done
+    ov+=",\"outbound_only\":$outonly"   # total + outbound_only = the entries of "ports"
+    for x in "${_PV_RANGES[@]}"; do
+        IFS=' ' read -r a c b n li pur <<<"${x%%|*}"; fw="${x#*|}"; o="${fw#*|}"; fw="${fw%%|*}"
+        _nftban_port_json_text "$pur"
+        ranges_json+="${ranges_json:+,}{\"from\":$a,\"to\":$c,\"protocol\":\"${b^^}\",\"ports\":$n,\"listening\":$li,\"purpose\":\"$_PJ\",\"firewall\":\"$fw\",\"origin\":\"$o\"}"
+    done
+
     echo "{"
     echo "  \"timestamp\":\"$(date --iso-8601=seconds)\","
-    echo "  \"total\":$(echo "$json_ports" | { grep -o '{' || true; } | wc -l),"
-    echo "  \"ports\":$json_ports,"
-    echo "  \"per_ip_access\":$per_ip_json"
+    echo "  \"total\":${#items[@]},"
+    (IFS=','; printf '  "ports":[%s],\n' "${items[*]}")
+    echo "  \"per_ip_access\":[$per_ip_json],"
+    echo "  \"overview\":{$ov},"
+    echo "  \"ranges\":[$ranges_json],"
+    echo "  \"external_check\":\"NOT_VERIFIED\""
     echo "}"
 
     return 0
@@ -1049,7 +1110,7 @@ nftban_port_render_json() {
 # =============================================================================
 # PORT STATUS DISPLAY (v1.50.1 — Exposure View)
 # =============================================================================
-# Section 1: SERVICE EXPOSURE — correlated kernel (nft) + runtime (ss) state
+# Inbound part — correlated kernel (nft) + runtime (ss) state
 #            Computes: EXPOSED, BLOCKED, INTERNAL, MISCONFIG, UNUSED-RULE
 # Section 2: OUTBOUND FIREWALL POLICY — egress dependencies
 # Section 3: PER-IP ACCESS RULES — per-IP port grants
@@ -1060,155 +1121,7 @@ nftban_port_render_json() {
 NFTBAN_PORT_SECTION="${NFTBAN_PORT_SECTION:-all}"  # all, exposure, outbound
 NFTBAN_PORT_SECTION_NO=0  # v1.241 U5: running section number, reset by nftban_port_render_table
 
-nftban_port_render_section_exposure() {
-    # Section 1: SERVICE EXPOSURE (v1.50.1)
-    # Correlates kernel nft state + runtime ss state → a LOCAL exposure view
-    # (v1.241 UX-L1 U7: nothing here tests reachability from outside the host).
-    # Sources of truth: nft -j list ruleset (firewall), ss -tulpen (listeners)
-
-    echo ""
-    echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-    NFTBAN_PORT_SECTION_NO=$((${NFTBAN_PORT_SECTION_NO:-0} + 1))
-    printf '│  %-80s│\n' "SECTION ${NFTBAN_PORT_SECTION_NO}: SERVICE EXPOSURE (local view)"
-    echo "│  Kernel rules (nft) + listening sockets (ss); external reachability not tested   │"
-    echo "└──────────────────────────────────────────────────────────────────────────────────┘"
-    echo ""
-    printf "%-7s %-5s %-16s %-14s %-10s %-12s %s\n" \
-        "PORT" "PROTO" "SERVICE" "PROCESS" "FIREWALL" "EXPOSURE" "DETAIL"
-    echo "──────────────────────────────────────────────────────────────────────────────────────"
-
-    local count_exposed=0 count_blocked=0 count_internal=0 count_misconfig=0 count_unused=0 count_total=0 count_hidden=0
-
-    # Collect ALL ports — from both listeners AND firewall rules
-    local -A all_ports=()
-    local k
-
-    # From listeners
-    for k in "${!NFTBAN_PORT_LISTEN_MAP[@]}"; do
-        local _proto="${k%%_*}"
-        local _rest="${k#*_}"
-        local _port="${_rest%%_*}"
-        local _family="${_rest##*_}"
-        # Skip ipv6 dups when ipv4 exists
-        [[ "$_family" == "ipv6" ]] && [[ -n "${NFTBAN_PORT_LISTEN_MAP["${_proto}_${_port}_ipv4"]:-}" ]] && continue
-        all_ports["${_port}_${_proto}"]=1
-    done
-
-    # From firewall (input rules only)
-    for k in "${!NFTBAN_PORT_NFT_GENERIC[@]}"; do
-        [[ "$k" != *_input ]] && continue
-        local _port="${k%%_*}"
-        local _rest="${k#*_}"
-        local _proto="${_rest%%_*}"
-        all_ports["${_port}_${_proto}"]=1
-    done
-    for k in "${!NFTBAN_PORT_NFT_RULES[@]}"; do
-        [[ "$k" != *_input_* ]] && continue
-        local _port="${k%%_*}"
-        local _rest="${k#*_}"
-        local _proto="${_rest%%_*}"
-        all_ports["${_port}_${_proto}"]=1
-    done
-
-    # Sort by port number
-    local -a sorted_keys=()
-    for k in "${!all_ports[@]}"; do sorted_keys+=("$k"); done
-    IFS=$'\n' read -r -d '' -a sorted_keys < <(printf '%s\n' "${sorted_keys[@]}" | sort -t_ -k1n -k2 && printf '\0') || true
-
-    for entry in "${sorted_keys[@]}"; do
-        local port="${entry%%_*}" proto="${entry##*_}"
-
-        # Service detection
-        local svc="${NFTBAN_HOSTING_SERVICES["${port}_${proto}"]:-}"
-        if [[ -z "$svc" ]] && [[ -r /etc/services ]]; then
-            svc="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
-        fi
-        [[ -z "$svc" ]] && svc="unknown"
-
-        # Process info
-        local k4="${proto}_${port}_ipv4" k6="${proto}_${port}_ipv6"
-
-        # v1.241 UX-L1 U4: --active (NFTBAN_PORT_ACTIVE_ONLY) hides rows with no listener here
-        # too, as the JSON and md/csv renderers already did; the footer says how many.
-        if (( NFTBAN_PORT_ACTIVE_ONLY )) && [[ -z "${NFTBAN_PORT_LISTEN_MAP[$k4]+x}${NFTBAN_PORT_LISTEN_MAP[$k6]+x}" ]]; then
-            count_hidden=$((count_hidden + 1))
-            continue
-        fi
-        local proc="${NFTBAN_PORT_LISTEN_MAP[$k4]:-${NFTBAN_PORT_LISTEN_MAP[$k6]:-}}"
-        local proc_display="-"
-        if [[ -n "$proc" ]]; then
-            proc_display="${proc:0:14}"
-            [[ ${#proc} -gt 14 ]] && proc_display="${proc:0:12}.."
-        else
-            # v1.241 UX-L1 U15: no listener, so the name is only the registry/IANA name for
-            # the port, not an installed service. PROCESS stays the authority.
-            if [[ "$svc" == "unknown" ]]; then svc="-"; else svc="(${svc:0:14})"; fi
-        fi
-
-        # Compute exposure
-        local exp_result
-        exp_result="$(nftban_port_compute_exposure "$port" "$proto")"
-        local exposure fw_label icon detail
-        IFS='|' read -r exposure fw_label icon detail <<< "$exp_result"
-
-        # Color-code firewall column
-        local fw_display
-        case "$fw_label" in
-            ALLOWED) fw_display="${C_GREEN:-}ALLOWED${C_RESET:-}" ;;
-            BLOCKED) fw_display="${C_RED:-}BLOCKED${C_RESET:-}" ;;
-            UNKNOWN) fw_display="${C_YELLOW:-}UNKNOWN${C_RESET:-}" ;;
-            *)       fw_display="${C_YELLOW:-}NO-RULE${C_RESET:-}" ;;
-        esac
-
-        # Color-code exposure column
-        local exp_display
-        case "$exposure" in
-            EXPOSED)     exp_display="${C_RED:-}! EXPOSED${C_RESET:-}";   count_exposed=$((count_exposed + 1)) ;;
-            BLOCKED)     exp_display="${C_GREEN:-}x BLOCKED${C_RESET:-}"; count_blocked=$((count_blocked + 1)) ;;
-            INTERNAL)    exp_display="${C_YELLOW:-}~ INTERNAL${C_RESET:-}"; count_internal=$((count_internal + 1)) ;;
-            MISCONFIG)   exp_display="${C_RED:-}? MISCONFIG${C_RESET:-}"; count_misconfig=$((count_misconfig + 1)) ;;
-            UNUSED-RULE) exp_display="${C_YELLOW:-}- UNUSED${C_RESET:-}";  count_unused=$((count_unused + 1)) ;;
-            NOT-RUNNING) exp_display=". CLOSED";  ;;
-            *)           exp_display="  $exposure" ;;
-        esac
-
-        printf "%-7s %-5s %-16s %-14s %-10b %-22b %s\n" \
-            "$port" "${proto^^}" "$svc" "$proc_display" "$fw_display" "$exp_display" "$detail"
-
-        count_total=$((count_total + 1))
-    done
-
-    if [[ $count_total -eq 0 ]]; then
-        echo "  (No services or firewall rules detected)"
-    fi
-
-    # Summary
-    echo ""
-    echo "──────────────────────────────────────────────────────────────────────────────────────"
-    printf "  Total: %d" "$count_total"
-    [[ $count_exposed -gt 0 ]] && printf "  |  ${C_RED:-}EXPOSED: %d${C_RESET:-}" "$count_exposed"
-    [[ $count_internal -gt 0 ]] && printf "  |  INTERNAL: %d" "$count_internal"
-    [[ $count_blocked -gt 0 ]] && printf "  |  BLOCKED: %d" "$count_blocked"
-    [[ $count_misconfig -gt 0 ]] && printf "  |  ${C_RED:-}MISCONFIG: %d${C_RESET:-}" "$count_misconfig"
-    [[ $count_unused -gt 0 ]] && printf "  |  UNUSED: %d" "$count_unused"
-    (( NFTBAN_PORT_ACTIVE_ONLY )) && printf "  |  Hidden: %d (no listener; --active)" "$count_hidden"
-    echo ""
-    echo ""
-
-    # Actionable warnings
-    if [[ $count_misconfig -gt 0 ]]; then
-        echo -e "  ${C_RED:-}WARNING:${C_RESET:-} $count_misconfig service(s) are listening but firewall blocks traffic."
-        # UX-13d (v1.241): a rebuild re-applies only ports that are already configured; it
-        # never opens a port nobody configured, so it is not the fix for a blocked listener.
-        echo "  If intentional, ignore. If not, open it (as root): nftban port add <port> <tcp|udp|both> in"
-        echo "  (a 'nftban firewall rebuild' only re-applies configured ports and the detected SSH/panel ports)"
-        echo ""
-    fi
-    if [[ $count_unused -gt 0 ]]; then
-        echo -e "  ${C_YELLOW:-}NOTE:${C_RESET:-} $count_unused port/protocol entries are allowed by NFTBan with no running service."
-        echo ""
-    fi
-}
+# nftban_port_render_section_exposure: core/nftban_port_view.sh (v1.243)
 
 nftban_port_render_section_inbound() {
     # Section 2: Inbound Firewall Policy
@@ -1247,15 +1160,16 @@ nftban_port_render_section_inbound() {
         # Get service name
         local svc="${NFTBAN_HOSTING_SERVICES["${port}_${proto}"]:-}"
         if [[ -z "$svc" ]] && [[ -r /etc/services ]]; then
-            svc="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
+            _pv_etc_name "$port" "$proto"; svc="$_PV_REPLY"
         fi
         [[ -z "$svc" ]] && svc="Unknown"
 
         # Check if listening
         local listening="No"
-        if [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]:-}" ]] || \
-           [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]:-}" ]]; then
+        if [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]+x}${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]+x}" ]]; then
             listening="Yes"
+        elif [[ "$NFTBAN_PORT_LISTEN_STATE" == unreadable ]]; then
+            listening="?"
         fi
 
         # IPv4/IPv6 status (generic rules apply to both)
@@ -1297,15 +1211,16 @@ nftban_port_render_section_inbound() {
         # Get service name
         local svc="${NFTBAN_HOSTING_SERVICES["${port}_${proto}"]:-}"
         if [[ -z "$svc" ]] && [[ -r /etc/services ]]; then
-            svc="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
+            _pv_etc_name "$port" "$proto"; svc="$_PV_REPLY"
         fi
         [[ -z "$svc" ]] && svc="Unknown"
 
         # Check if listening
         local listening="No"
-        if [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]:-}" ]] || \
-           [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]:-}" ]]; then
+        if [[ -n "${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]+x}${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]+x}" ]]; then
             listening="Yes"
+        elif [[ "$NFTBAN_PORT_LISTEN_STATE" == unreadable ]]; then
+            listening="?"
         fi
 
         # IPv4/IPv6 status (family-specific)
@@ -1357,7 +1272,7 @@ nftban_port_render_section_outbound() {
     local -A seen_ports=()
 
     # Collect ports from output chains
-    for key in "${!NFTBAN_PORT_NFT_GENERIC[@]}"; do
+    for key in $(printf '%s\n' "${!NFTBAN_PORT_NFT_GENERIC[@]}" | LC_ALL=C sort -n); do
         # Key format: port_proto_chain (e.g., 10051_tcp_output)
         [[ "$key" != *_output ]] && continue
 
@@ -1375,7 +1290,7 @@ nftban_port_render_section_outbound() {
         # Get service name
         local svc="${NFTBAN_HOSTING_SERVICES["${port}_${proto}"]:-}"
         if [[ -z "$svc" ]] && [[ -r /etc/services ]]; then
-            svc="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
+            _pv_etc_name "$port" "$proto"; svc="$_PV_REPLY"
         fi
         [[ -z "$svc" ]] && svc="Unknown"
 
@@ -1412,7 +1327,7 @@ nftban_port_render_section_outbound() {
         # Get service name
         local svc="${NFTBAN_HOSTING_SERVICES["${port}_${proto}"]:-}"
         if [[ -z "$svc" ]] && [[ -r /etc/services ]]; then
-            svc="$(awk -v P="$port" -v R="$proto" '!/^#/ && NF >= 2 { if ($2 ~ P"/"R) { print $1; exit; } }' /etc/services 2>/dev/null || true)"
+            _pv_etc_name "$port" "$proto"; svc="$_PV_REPLY"
         fi
         [[ -z "$svc" ]] && svc="Unknown"
 
@@ -1513,48 +1428,34 @@ nftban_port_render_table() {
     local section="${NFTBAN_PORT_SECTION:-all}"
 
     if [[ "$NFTBAN_PORT_OUTPUT_FORMAT" == "table" ]]; then
-        local short_ts
-        short_ts=$(date +"%Y-%m-%d %H:%M")
-        echo ""
-        echo "╔══════════════════════════════════════════════════════════════════════════════════╗"
-        printf "║  Port Status                    %-12s                                      ║\n" "$short_ts"
-        echo "╚══════════════════════════════════════════════════════════════════════════════════╝"
-
-        # Render requested sections. v1.241 UX-L1 U5: sections are numbered in the order they
-        # are shown (the inbound section is not shown by default; outbound alone is SECTION 1).
+        # v1.243: the screen is in core/nftban_port_view.sh. --full has every entry and the long
+        # outbound form.
+        printf 'PORT STATUS   %(%Y-%m-%d %H:%M)T\n' -1
         NFTBAN_PORT_SECTION_NO=0
         case "$section" in
-            listening|inbound|exposure)
-                nftban_port_render_section_exposure
-                ;;
             outbound)
                 nftban_port_render_section_outbound
+                nftban_port_render_egress_status
                 ;;
-            all|*)
+            listening|inbound|exposure)
                 nftban_port_render_section_exposure
-                nftban_port_render_section_outbound
-                nftban_port_render_section_per_ip_access
+                _pv_words
+                ;;
+            *)
+                nftban_port_render_section_exposure
+                if [[ "$NFTBAN_PORT_FULL" == 1 ]]; then
+                    nftban_port_render_section_outbound
+                    nftban_port_render_egress_status
+                    nftban_port_render_section_per_ip_access
+                    _pv_kernel_grants
+                    nftban_port_render_active_exports
+                else
+                    _pv_rest
+                fi
+                _pv_words
                 ;;
         esac
-
-        # Outbound Enforcement Status
-        nftban_port_render_egress_status
-
-        # Legend
-        echo "Legend:"
-        echo -e "  ! EXPOSED   = Listening on a non-loopback address + allowed by NFTBan"
-        echo -e "                (local view; external reachability not tested)"
-        echo -e "  x BLOCKED   = Not reachable (firewall drops or no rule)"
-        echo -e "  ~ INTERNAL  = Bound to localhost only (never reachable externally)"
-        echo -e "  ? MISCONFIG = Listening but firewall blocks (check config)"
-        echo -e "  - UNUSED    = Firewall allows but no service running"
-        echo -e "  . CLOSED    = Not running"
-        echo ""
-        echo "Sources: nft (kernel firewall state) + ss (runtime sockets)"
-        echo ""
-
-        # v1.19.21 FIX: Active exports (E1)
-        nftban_port_render_active_exports
+        [[ -z "${_NFTBAN_PORT_T0:-}" ]] || _pv_took
         return 0
     fi
 
@@ -1644,12 +1545,6 @@ nftban_port_render_table() {
         local _exp_label=""
         IFS='|' read -r _exp_label _ _ _ <<< "$exp_result_legacy"
         [[ -n "$_exp_label" ]] && notes="$(nftban_port_trim "$notes $_exp_label")"
-
-        # Populate array in caller scope
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$v4in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$v4out"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$v6in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$v6out"
 
         # Add note if port is open but not listening
         if [[ "$running" != "yes" ]] && [[ "$in_firewall" == "true" ]]; then
@@ -1841,65 +1736,56 @@ nftban_port_generate_html_report() {
     local local_ports=0
     local table_rows=""
 
-    local entry
+    local entry _w
+    local -A _sym=()
+    for _w in Allowed Blocked No-rule Unknown; do _sym[$_w]="$(nftban_port_status_symbol "$_w")"; done
     for entry in "${_sorted_keys[@]}"; do
         local port="${entry%%_*}" proto="${entry##*_}"
 
-        local svcinfo
-        svcinfo="$(nftban_port_detect_service "$port" "$proto")"
-        local service running process bind scope
-        service="$(cut -d'|' -f1 <<< "$svcinfo")"
-        running="$(cut -d'|' -f2 <<< "$svcinfo")"
-        process="$(cut -d'|' -f3 <<< "$svcinfo")"
-        bind="$(cut -d'|' -f4 <<< "$svcinfo")"
-        scope="$(cut -d'|' -f5 <<< "$svcinfo")"
+        # v1.243: no program and no subshell per port (152 s with 1000 ports before).
+        local service running=no process bind p4 p6
+        p4="${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv4"]:-}"; p6="${NFTBAN_PORT_LISTEN_MAP["${proto}_${port}_ipv6"]:-}"
+        process="${p4}${p4:+${p6:+ / }}${p6}"
+        _pv_binds "$port" "$proto"
+        bind="${_PV_ADDRS# }"; bind="${bind% }"; bind="${bind// /, }"
+        [[ "$_PV_BIND" == @(NONE|UNVERIFIED) ]] || running=yes
+        service="${NFTBAN_PORT_SERVICE_NAME[$entry]:-${NFTBAN_HOSTING_SERVICES[$entry]:-}}"
+        if [[ -z "$service" ]]; then _pv_etc_name "$port" "$proto"; service="${_PV_REPLY:-UNKNOWN}"; fi
 
         [[ "$running" == "yes" ]] && running_services=$((running_services + 1)) || true
-        case "$scope" in
-            public) public_ports=$((public_ports + 1)) ;;
-            local)  local_ports=$((local_ports + 1)) ;;
-            *)      : ;;
+        # v1.243: these two compared words that nothing returns; both counters were always 0.
+        local bind_badge="-"
+        case "$_PV_BIND" in
+            NETWORK|MIXED) public_ports=$((public_ports + 1)); bind_badge="<span class=\"badge badge-public\">$_PV_BIND</span>" ;;
+            LOCAL)         local_ports=$((local_ports + 1));   bind_badge="<span class=\"badge badge-local\">LOCAL</span>" ;;
+            *)             : ;;
         esac
 
-        local status_line
-        status_line="$(nftban_port_determine_status "$port" "$proto")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$(cut -d'|' -f1 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$(cut -d'|' -f2 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$(cut -d'|' -f3 <<< "$status_line")"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$(cut -d'|' -f4 <<< "$status_line")"
-
         local ipv4_in ipv4_out ipv6_in ipv6_out
-        ipv4_in="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]:-?}"
-        ipv4_out="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]:-?}"
-        ipv6_in="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]:-?}"
-        ipv6_out="${NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]:-?}"
+        _nftban_port_json_action "$port" "$proto" input ipv4;  ipv4_in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv4; ipv4_out="$_PJ"
+        _nftban_port_json_action "$port" "$proto" input ipv6;  ipv6_in="$_PJ"
+        _nftban_port_json_action "$port" "$proto" output ipv6; ipv6_out="$_PJ"
 
         local status_badge="<span class=\"badge badge-stopped\">Stopped</span>"
         [[ "$running" == "yes" ]] && status_badge="<span class=\"badge badge-running\">Running</span>"
 
-        local bind_badge="-"
-        case "$scope" in
-            public) bind_badge="<span class=\"badge badge-public\">PUBLIC</span>" ;;
-            local)  bind_badge="<span class=\"badge badge-local\">LOCAL</span>" ;;
-            *)      : ;;
-        esac
-
         local ipv4_in_html ipv4_out_html ipv6_in_html ipv6_out_html
-        ipv4_in_html="<span class=\"status-${ipv4_in}\">$(nftban_port_status_symbol "$ipv4_in")</span>"
-        ipv4_out_html="<span class=\"status-${ipv4_out}\">$(nftban_port_status_symbol "$ipv4_out")</span>"
-        ipv6_in_html="<span class=\"status-${ipv6_in}\">$(nftban_port_status_symbol "$ipv6_in")</span>"
-        ipv6_out_html="<span class=\"status-${ipv6_out}\">$(nftban_port_status_symbol "$ipv6_out")</span>"
+        ipv4_in_html="<span class=\"status-${ipv4_in,,}\">${_sym[$ipv4_in]}</span>"
+        ipv4_out_html="<span class=\"status-${ipv4_out,,}\">${_sym[$ipv4_out]}</span>"
+        ipv6_in_html="<span class=\"status-${ipv6_in,,}\">${_sym[$ipv6_in]}</span>"
+        ipv6_out_html="<span class=\"status-${ipv6_out,,}\">${_sym[$ipv6_out]}</span>"
 
         # Externally influenced: service name comes from /etc/services, process
         # name and bind address from ss/netstat/lsof. A process can choose its own
         # name, so these are attacker-influenceable on a compromised host and are
         # interpolated into HTML with no escaping engine anywhere in the path.
-        local e_service e_process e_bind e_port e_proto
-        e_service="$(_nftban_report_esc "$service")"
-        e_process="$(_nftban_report_esc "$process")"
-        e_bind="$(_nftban_report_esc "$bind")"
-        e_port="$(_nftban_report_esc "$port")"
-        e_proto="$(_nftban_report_esc "$proto")"
+        # Port and protocol are digits and tcp or udp by now.
+        local e_service e_process="" e_bind="" e_port="$port" e_proto="$proto"
+        e_service="$service"
+        [[ "$service" == *[!A-Za-z0-9_-]* ]] && e_service="$(_nftban_report_esc "$service")"
+        [[ -z "$process" ]] || e_process="$(_nftban_report_esc "$process")"
+        [[ -z "$bind" ]] || e_bind="$(_nftban_report_esc "$bind")"
 
         table_rows+="                <tr>
                     <td>${e_service}</td>
@@ -1923,7 +1809,7 @@ nftban_port_generate_html_report() {
 
     # Get system info
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     local server_ip
     server_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "N/A")
     local current_date
@@ -1977,8 +1863,8 @@ nftban_port_generate_html_report() {
 }
 
 nftban_port_status_symbol() {
-    # Convert status to symbol for HTML
-    case "$1" in
+    # Convert status to symbol for HTML. v1.243: "Allowed" and "allowed" are the same word.
+    case "${1,,}" in
         allowed) echo "✔ Allowed" ;;
         blocked) echo "✖ Blocked" ;;
         no-rule) echo "? No-Rule" ;;
@@ -1995,8 +1881,10 @@ nftban_port_report_status() {
     # Called by CLI handler
 
     # Gather data
+    _NFTBAN_PORT_T0="${EPOCHREALTIME/[.,]/}"
     nftban_port_gather_listeners
     nftban_port_gather_nft_rules
+    _pv_etc_name 0 tcp   # reads /etc/services once, also for the md, csv and HTML reports
 
     # Render report
     nftban_port_render_table

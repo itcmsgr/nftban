@@ -497,21 +497,22 @@ nftban_nft_validate_tables() {
     local status=0
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
+    existing_tables=$'\n'"$existing_tables"$'\n'
 
     # Check required tables
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV4}$"; then
+    if [[ "$existing_tables" != *$'\n'"table ${NFTBAN_TABLE_IPV4}"$'\n'* ]]; then
         echo "ERROR: Missing required table: ${NFTBAN_TABLE_IPV4}" >&2
         status=1
     fi
 
-    if ! echo "$existing_tables" | grep -q "^table ${NFTBAN_TABLE_IPV6}$"; then
+    if [[ "$existing_tables" != *$'\n'"table ${NFTBAN_TABLE_IPV6}"$'\n'* ]]; then
         echo "WARNING: Missing IPv6 table: ${NFTBAN_TABLE_IPV6}" >&2
         echo "  (IPv6 support disabled)" >&2
     fi
 
     # Check for deprecated tables
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if [[ "$existing_tables" == *$'\n'"table ${deprecated_table}"$'\n'* ]]; then
             echo "INFO: Legacy table exists: ${deprecated_table}" >&2
             echo "  Reason: ${NFTBAN_DEPRECATED_TABLES[$deprecated_table]}" >&2
             echo "  Action: Can be removed after migration to ip/ip6 tables" >&2
@@ -520,7 +521,7 @@ nftban_nft_validate_tables() {
 
     # v1.40.0: Check for iptables-nft foreign tables
     for foreign_table in "${!NFTBAN_IPTABLES_NFT_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${foreign_table}$"; then
+        if [[ "$existing_tables" == *$'\n'"table ${foreign_table}"$'\n'* ]]; then
             echo "WARNING: iptables-nft table detected: ${foreign_table}" >&2
             echo "  Source: ${NFTBAN_IPTABLES_NFT_TABLES[$foreign_table]}" >&2
             echo "  Action: iptables -F && iptables -X (if not needed)" >&2
@@ -530,15 +531,48 @@ nftban_nft_validate_tables() {
     return $status
 }
 
+# _nftban_nft_table_facts (v1.243): what the checks below need, from ONE read per table in place of up
+# to three `nft list` calls per set (each prints all entries of the set). One line per object:
+#   <ip|ip6>|set|<name>|<type>|<flags>      <ip|ip6>|chain|<name>|<policy>|
+# A table that is absent or cannot be read gives no line: all its sets and chains are then missing.
+_nftban_nft_table_facts() {
+    local fam
+    for fam in ip ip6; do
+        { nft list table "$fam" nftban 2>/dev/null || true; } | awk -v fam="$fam" '
+            function flush() { if (kind != "") print fam "|" kind "|" name "|" a "|" b; kind = "" }
+            /^\t(set|chain) / { flush(); kind = $1; name = $2; a = b = ""; n = 0; next }
+            /^\t}/ || /^}/ { flush(); next }
+            kind == "" { next }
+            { n++ }
+            kind == "set" && a == "" && match($0, /type [a-z0-9_ .]+/) { a = substr($0, RSTART + 5, RLENGTH - 5); sub(/ *$/, "", a) }
+            kind == "set" && b == "" && match($0, /flags [a-z,]+/) { b = substr($0, RSTART + 6, RLENGTH - 6) }
+            kind == "chain" && n == 1 && match($0, /policy [a-z]+/) { a = substr($0, RSTART + 7, RLENGTH - 7) }
+            END { flush() }'
+    done
+    return 0
+}
+
+# Fills the caller's associative array _nft_have ("<family> <set|chain> <name>" -> "<field>|<field>"),
+# from $_NFTBAN_NFT_FACTS when a caller of several checks has read the tables already.
+_nftban_nft_facts_load() {
+    local fam kind name rest
+    while IFS='|' read -r fam kind name rest; do
+        [[ -n "$name" ]] && _nft_have["$fam $kind $name"]="$rest"
+    done <<< "${_NFTBAN_NFT_FACTS-$(_nftban_nft_table_facts)}"
+    return 0
+}
+
 nftban_nft_validate_sets() {
     # Check if required sets exist in correct tables
     # Returns: 0 if valid, 1 if invalid
 
     local status=0
+    local -A _nft_have=()
+    _nftban_nft_facts_load
 
     # Validate IPv4 table sets
     for set_name in "${!NFTBAN_IPV4_SETS[@]}"; do
-        if ! nft list set "${NFTBAN_TABLE_IPV4}" "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip set $set_name]+x}" ]]; then
             echo "ERROR: Missing set in ${NFTBAN_TABLE_IPV4}: $set_name" >&2
             status=1
         fi
@@ -546,19 +580,19 @@ nftban_nft_validate_sets() {
 
     # Validate IPv6 table sets (warn only)
     for set_name in "${!NFTBAN_IPV6_SETS[@]}"; do
-        if ! nft list set "${NFTBAN_TABLE_IPV6}" "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip6 set $set_name]+x}" ]]; then
             echo "WARNING: Missing set in ${NFTBAN_TABLE_IPV6}: $set_name" >&2
         fi
     done
 
     # Validate optional module sets (warning only — these sets exist only when module is enabled)
     for set_name in "${!NFTBAN_IPV4_MODULE_SETS[@]}"; do
-        if ! nft list set "${NFTBAN_TABLE_IPV4}" "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip set $set_name]+x}" ]]; then
             echo "INFO: Optional module set not present in ${NFTBAN_TABLE_IPV4}: $set_name" >&2
         fi
     done
     for set_name in "${!NFTBAN_IPV6_MODULE_SETS[@]}"; do
-        if ! nft list set "${NFTBAN_TABLE_IPV6}" "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip6 set $set_name]+x}" ]]; then
             echo "INFO: Optional module set not present in ${NFTBAN_TABLE_IPV6}: $set_name" >&2
         fi
     done
@@ -739,7 +773,7 @@ nftban_nft_count_set() {
             comma_count=$(echo "$output" | grep -o "," | wc -l)
             if [[ "$comma_count" -eq 0 ]]; then
                 # Check if there's at least one element
-                if echo "$output" | grep -q "elements"; then
+                if echo "$output" | grep >/dev/null "elements"; then
                     echo "1"
                 else
                     echo "0"
@@ -1141,6 +1175,8 @@ nftban_nft_validate_chains() {
     local chain_name chain_spec chain_type chain_hook chain_priority chain_policy
     # shellcheck disable=SC2034  # Structured read - actual_hook/actual_type validated elsewhere
     local actual_type actual_hook actual_policy
+    local -A _nft_have=()
+    _nftban_nft_facts_load
 
     # Validate IPv4 chains
         # shellcheck disable=SC2034  # Structured read - only some fields validated
@@ -1149,19 +1185,14 @@ nftban_nft_validate_chains() {
         IFS='|' read -r chain_type chain_hook chain_priority chain_policy _ <<< "$chain_spec"
 
         # Check if chain exists
-        if ! nft list chain ip nftban "$chain_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip chain $chain_name]+x}" ]]; then
             echo "ERROR: Missing chain in ip nftban: $chain_name" >&2
             status=1
             continue
         fi
 
-        # Get actual chain properties
-        local chain_info
-        chain_info=$(nft list chain ip nftban "$chain_name" 2>/dev/null || true)
-        chain_info=$(echo "$chain_info" | head -3)
-
         # Check policy
-        actual_policy=$(echo "$chain_info" | grep -oP 'policy \K[a-z]+' || echo "")
+        actual_policy="${_nft_have[ip chain $chain_name]%%|*}"
         if [[ -n "$actual_policy" && "$actual_policy" != "$chain_policy" ]]; then
             echo "ERROR: Wrong policy on ip nftban $chain_name: expected '$chain_policy', got '$actual_policy'" >&2
             status=1
@@ -1170,7 +1201,7 @@ nftban_nft_validate_chains() {
 
     # Validate IPv6 chains (warning only)
     for chain_name in "${!NFTBAN_IPV6_CHAINS[@]}"; do
-        if ! nft list chain ip6 nftban "$chain_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip6 chain $chain_name]+x}" ]]; then
             echo "WARNING: Missing chain in ip6 nftban: $chain_name" >&2
         fi
     done
@@ -1185,6 +1216,8 @@ nftban_nft_validate_set_flags() {
     local status=0
     local set_name set_spec expected_type expected_flags
     local actual_type actual_flags
+    local -A _nft_have=()
+    _nftban_nft_facts_load
 
     # Validate IPv4 sets
     for set_name in "${!NFTBAN_IPV4_SETS[@]}"; do
@@ -1192,20 +1225,14 @@ nftban_nft_validate_set_flags() {
         IFS='|' read -r expected_type expected_flags _ <<< "$set_spec"
 
         # Check if set exists
-        if ! nft list set ip nftban "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip set $set_name]+x}" ]]; then
             echo "ERROR: Missing set in ip nftban: $set_name" >&2
             status=1
             continue
         fi
 
-        # Get actual set properties
-        local set_info
-        set_info=$(nft list set ip nftban "$set_name" 2>/dev/null)
-
         # Check type (v1.41.0: supports concat types like "ipv4_addr . inet_service")
-        actual_type=$(echo "$set_info" | grep -oP 'type \K[a-z0-9_ .]+' | sed 's/ *$//' || true)
-        actual_type=$(echo "$actual_type" | head -1)
-        [[ -z "$actual_type" ]] && actual_type=""
+        actual_type="${_nft_have[ip set $set_name]%%|*}"
         if [[ "$actual_type" != "$expected_type" ]]; then
             echo "ERROR: Wrong type on ip nftban $set_name: expected '$expected_type', got '$actual_type'" >&2
             status=1
@@ -1213,13 +1240,13 @@ nftban_nft_validate_set_flags() {
 
         # Check flags (if expected)
         if [[ -n "$expected_flags" ]]; then
-            actual_flags=$(echo "$set_info" | grep -oP 'flags \K[a-z,]+' || true)
-            actual_flags=$(echo "$actual_flags" | head -1)
-            [[ -z "$actual_flags" ]] && actual_flags=""
-            # Sort flags for comparison
-            local sorted_expected sorted_actual
-            sorted_expected=$(echo "$expected_flags" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
-            sorted_actual=$(echo "$actual_flags" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
+            actual_flags="${_nft_have[ip set $set_name]#*|}"
+            # Sort flags for comparison, when the order can matter
+            local sorted_expected="$expected_flags" sorted_actual="$actual_flags"
+            if [[ "$expected_flags" != "$actual_flags" ]]; then
+                sorted_expected=$(echo "$expected_flags" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
+                sorted_actual=$(echo "$actual_flags" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
+            fi
             if [[ "$sorted_expected" != "$sorted_actual" ]]; then
                 echo "WARNING: Different flags on ip nftban $set_name: expected '$expected_flags', got '$actual_flags'" >&2
             fi
@@ -1232,25 +1259,33 @@ nftban_nft_validate_set_flags() {
         IFS='|' read -r expected_type expected_flags _ <<< "$set_spec"
 
         # Check if set exists
-        if ! nft list set ip6 nftban "$set_name" &>/dev/null; then
+        if [[ -z "${_nft_have[ip6 set $set_name]+x}" ]]; then
             echo "WARNING: Missing set in ip6 nftban: $set_name" >&2
             continue
         fi
 
-        # Get actual set properties
-        local set_info
-        set_info=$(nft list set ip6 nftban "$set_name" 2>/dev/null)
-
         # Check type (v1.41.0: supports concat types like "ipv6_addr . inet_service")
-        actual_type=$(echo "$set_info" | grep -oP 'type \K[a-z0-9_ .]+' | sed 's/ *$//' || true)
-        actual_type=$(echo "$actual_type" | head -1)
-        [[ -z "$actual_type" ]] && actual_type=""
+        actual_type="${_nft_have[ip6 set $set_name]%%|*}"
         if [[ "$actual_type" != "$expected_type" ]]; then
             echo "WARNING: Wrong type on ip6 nftban $set_name: expected '$expected_type', got '$actual_type'" >&2
         fi
     done
 
     return $status
+}
+
+# _nftban_nft_handle_of <variable> <rules> <ERE>: sets the variable to the handle of the first rule that
+# matches, 0 when there is none.
+_nftban_nft_handle_of() {
+    local _line
+    printf -v "$1" 0
+    while IFS= read -r _line; do
+        if [[ "$_line" =~ $3 && "$_line" =~ handle\ ([0-9]+) ]]; then
+            printf -v "$1" '%s' "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done <<< "$2"
+    return 0
 }
 
 nftban_nft_validate_rule_order() {
@@ -1287,20 +1322,13 @@ nftban_nft_validate_rule_order() {
         local established_handle=0
 
         # Find handles for key rules
-        whitelist_handle=$(echo "$rules" | grep -E "@${whitelist_set}.*accept" | grep -oP 'handle \K[0-9]+' || true)
-        whitelist_handle=$(echo "$whitelist_handle" | head -1)
-        [[ -z "$whitelist_handle" ]] && whitelist_handle=0
-        blacklist_handle=$(echo "$rules" | grep -E "@${blacklist_set}.*drop" | grep -oP 'handle \K[0-9]+' || true)
-        blacklist_handle=$(echo "$blacklist_handle" | head -1)
-        [[ -z "$blacklist_handle" ]] && blacklist_handle=0
-        established_handle=$(echo "$rules" | grep -E 'ct state.*established' | grep -oP 'handle \K[0-9]+' || true)
-        established_handle=$(echo "$established_handle" | head -1)
-        [[ -z "$established_handle" ]] && established_handle=0
+        _nftban_nft_handle_of whitelist_handle "$rules" "@${whitelist_set}.*accept"
+        _nftban_nft_handle_of blacklist_handle "$rules" "@${blacklist_set}.*drop"
+        _nftban_nft_handle_of established_handle "$rules" 'ct state.*established'
 
         # v1.41.0: Find port_allow handle
         local port_allow_handle=0
-        port_allow_handle=$(echo "$rules" | grep -E "port_allow_tcp.*accept" | grep -oP 'handle \K[0-9]+' | head -1 || true)
-        [[ -z "$port_allow_handle" ]] && port_allow_handle=0
+        _nftban_nft_handle_of port_allow_handle "$rules" 'port_allow_tcp.*accept'
 
         # Validate order: whitelist < blacklist < port_allow < established
         if [[ $whitelist_handle -gt 0 && $blacklist_handle -gt 0 ]]; then
@@ -1334,10 +1362,8 @@ nftban_nft_validate_rule_order() {
         # dropped. External INVALID traffic is still dropped (the rule just moves after the
         # loopback carve-out). Handle order: iif "lo" accept < ct state invalid drop.
         local loopback_handle=0 invalid_handle=0
-        loopback_handle=$(echo "$rules" | grep -E 'iif "?lo"?.*accept' | grep -oP 'handle \K[0-9]+' | head -1 || true)
-        [[ -z "$loopback_handle" ]] && loopback_handle=0
-        invalid_handle=$(echo "$rules" | grep -E 'ct state invalid.*drop' | grep -oP 'handle \K[0-9]+' | head -1 || true)
-        [[ -z "$invalid_handle" ]] && invalid_handle=0
+        _nftban_nft_handle_of loopback_handle "$rules" 'iif "?lo"?.*accept'
+        _nftban_nft_handle_of invalid_handle "$rules" 'ct state invalid.*drop'
         if [[ $loopback_handle -gt 0 && $invalid_handle -gt 0 ]]; then
             if [[ $loopback_handle -gt $invalid_handle ]]; then
                 echo "CRITICAL: ${family} nftban: Loopback (iif lo) MUST come BEFORE 'ct state invalid' drop!" >&2
@@ -1494,7 +1520,7 @@ nftban_nft_validate_full() {
     local existing_tables
     existing_tables=$(nft list tables 2>/dev/null)
     for deprecated_table in "${!NFTBAN_DEPRECATED_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${deprecated_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${deprecated_table}$"; then
             echo "   ⚠️  Legacy table: ${deprecated_table}"
             # v1.19.20 FIX
             ((deprecated_found++)) || true
@@ -1509,7 +1535,7 @@ nftban_nft_validate_full() {
     echo "   iptables-nft tables:"
     local foreign_found=0
     for foreign_table in "${!NFTBAN_IPTABLES_NFT_TABLES[@]}"; do
-        if echo "$existing_tables" | grep -q "^table ${foreign_table}$"; then
+        if echo "$existing_tables" | grep >/dev/null "^table ${foreign_table}$"; then
             echo "   ⚠️  ${foreign_table}: ${NFTBAN_IPTABLES_NFT_TABLES[$foreign_table]}"
             ((foreign_found++)) || true
         fi
@@ -1576,6 +1602,7 @@ nftban_nft_report_status() {
 # =============================================================================
 
 export -f nftban_nft_validate_tables
+export -f _nftban_nft_table_facts _nftban_nft_facts_load _nftban_nft_handle_of
 export -f nftban_nft_validate_sets
 export -f nftban_nft_validate_chains
 export -f nftban_nft_validate_set_flags

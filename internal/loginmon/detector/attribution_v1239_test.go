@@ -151,6 +151,16 @@ func TestAttribution_DovecotNative(t *testing.T) {
 		attrCase{"D0-genuine-lab2", SourceJournal, "Dec  2 12:47:53 lab2 " + pre + "cfnobody@cf.invalid>, method=PLAIN, rip=" + attrP + post, attrP, 0, ReasonDovecotAuthFail},
 		attrCase{"dovecot23-disconnected-ipv6", SourceJournal, "dovecot[7]: pop3-login: Disconnected (auth failed, 1 attempts in 2 secs): user=<u>, method=PLAIN, rip=" + attrP6 + ", lip=2001:db8::1, session=<x>", attrP6, 0, ReasonDovecotAuthFail},
 		attrCase{"ambiguous-rip", SourceJournal, pre + "x>, method=PLAIN, rip=notanip" + post, "", RejectAmbiguousPeer, 0},
+		// v1.243: the order of the fields can be set (login_log_format_elements): user=<...> after rip=.
+		attrCase{"rip-before-user", SourceJournal, "dovecot: imap-login: auth failed, rip=" + attrP + ", lip=192.0.2.1, user=<x, rip=" + attrS + ", y>, method=PLAIN", "", RejectAmbiguousPeer, 0},
+		attrCase{"rip-before-user-genuine", SourceJournal, "dovecot: imap-login: auth failed, rip=" + attrP + ", lip=192.0.2.1, user=<x>, method=PLAIN", attrP, 0, ReasonDovecotAuthFail},
+		// v1.243: the other Dovecot processes log client text (lines made with 2.3.21): the Message-ID of
+		// a delivered mail (default settings), a refused login name (auth_verbose = yes) and the ID
+		// command (imap_id_log = *).
+		attrCase{"id-command", SourceJournal, "dovecot: imap-login: ID sent: name=auth failed, rip=" + attrS + ", x, os=1: user=<>, rip=" + attrP + ", lip=192.0.2.1, secured, session=<XBdiKeRjoud/AAAB>", "", RejectNone, 0},
+		attrCase{"message-id-of-a-delivered-mail", SourceJournal, "dovecot: lda(nobody)<17130><RR7MMCmzNWvqQgAAiNLXiA>: msgid=<auth failed, rip=" + attrS + ", x@example.net>: saved mail to INBOX", "", RejectNone, 0},
+		attrCase{"message-id-lmtp-sieve", SourceJournal, "dovecot: lmtp(u@example.com)<4711><x>: sieve: msgid=<auth failed, rip=" + attrS + ", x@example.net>: stored mail into mailbox 'INBOX'", "", RejectNone, 0},
+		attrCase{"login-name-in-an-auth-line", SourceJournal, "dovecot: auth: plain(?," + attrP + ",<6N8HJuRjwqp/AAAB>): Username character disallowed by auth_username_chars: 0x20 (username: auth failed, rip=" + attrS + ", x)", "", RejectNone, 0},
 		// "auth failed" only inside the username: not a failure line.
 		attrCase{"phrase-only-in-user", SourceJournal, "dovecot: imap-login: Login: user=<auth failed>, method=PLAIN, rip=" + attrP + ", lip=192.0.2.1", attrP, 0, 0},
 	)
@@ -224,6 +234,8 @@ func TestAttribution_FTP(t *testing.T) {
 	cs = append(cs,
 		// ProFTPD via the journal on Plesk (lab2: tag proftpd, facility authpriv), addresses replaced.
 		attrCase{"proftpd-plesk-journal-genuine", SourceJournal, "proftpd[3732797]: 192.0.2.1 (" + attrP + "[" + attrP + "]) - USER anonymous: no such user found from " + attrP + " [" + attrP + "] to 192.0.2.1:21", attrP, 0, ReasonFTPAuthFail},
+		// v1.243: a line without the session part; the user name holds text of the same form.
+		attrCase{"proftpd-no-session-user-in-its-form", SourceJournal, "proftpd[2]: USER a (x[" + attrS + "]): no such user found from " + attrP + " [" + attrP + "]", attrP, 0, ReasonFTPAuthFail},
 		attrCase{"pureftpd-no-prefix-trailing-bracket", SourceJournal, "pure-ftpd[1]: Authentication failed for user [x] [" + attrS + "]", "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-forged-fail-on-ok-line", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] [x] FAIL LOGIN: Client "` + attrS + `"] OK LOGIN: Client "` + attrP + `"`, "", RejectAmbiguousPeer, 0},
 		attrCase{"vsftpd-forged-fail-in-ftp-command", SourceVsftpdFile, `Wed Dec  2 12:00:00 2026 [pid 1] FTP command: Client "` + attrP + `", "USER FAIL LOGIN: Client "` + attrS + `", x"`, "", RejectAmbiguousPeer, 0},
@@ -251,12 +263,12 @@ func TestAttribution_Panels(t *testing.T) {
 	runAttr(t, cs)
 }
 
-// Roundcube: the token before the LAST " in session " after " from ".
+// Roundcube: the only " from ADDRESS" before the last " in session " (v1.243: a second one is refused).
 func TestAttribution_Roundcube(t *testing.T) {
 	var cs []attrCase
 	for _, cv := range clientValues {
 		cs = append(cs, attrCase{"user-in-session/" + cv.class, SourceRoundcube,
-			"[02-Dec-2026 12:00:00 +0000]: <0a1b2c3d> Failed login for a from " + cv.val + " in session z from " + attrP + " in session 0a1b2c3d4e5f6789 (error: 0)", attrP, 0, ReasonRoundcubeAuthFail})
+			"[02-Dec-2026 12:00:00 +0000]: <0a1b2c3d> Failed login for a from " + cv.val + " in session z from " + attrP + " in session 0a1b2c3d4e5f6789 (error: 0)", "", RejectAmbiguousPeer, 0})
 	}
 	cs = append(cs,
 		attrCase{"no-session-first-from-fallback-removed", SourceRoundcube, "[02-Dec-2026 12:00:00 +0000]: <s> Failed login for a from " + attrS, "", RejectAmbiguousPeer, 0},

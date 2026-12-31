@@ -142,7 +142,7 @@ fault() {
     [[ "$(line 'BotScan' "$D")" == *WARNING ]] || e+=" diag-row[$(line 'BotScan' "$D")]"
     [[ "$N" == "WARNING - "*"warnings=1"*$'\n'"RC=1" ]] || e+=" nagios[$N]"
     [[ "$(line 'System Status' "$S")" == *" · Modules: "* ]] || e+=" headline[$(line 'System Status' "$S")]"
-    grep -qE 'botscan: .*\(next: ' <<<"$S" || e+=" status-line"
+    grep -qE 'botscan: .*\(next: ' < <(tr -s '\n ' ' ' <<<"$S") || e+=" status-line" # v1.243: the line is wrapped
     [[ "$B" == "PROTECTED | "*"| info RC=0" ]] || e+=" brief[$B]"
     [[ -z "$e" ]] && ok "$l: health, cache, diagnostics, nagios, status and brief all report it" || bad "$l:$e"
 }

@@ -453,9 +453,20 @@ BuildRequires:  make
 
 Requires:       nftables >= 0.9.0
 # v1.235 I2: uptime/free/ps/pgrep are called by the CLI (~40 sites); minimal images lack them.
+# Leap 16.1 qualification: openSUSE ships ps/pgrep/free/uptime as 'procps' and
+# groupadd/useradd as 'shadow'; neither 'procps-ng' nor 'shadow-utils' is provided there,
+# so zypper refused the package ("nothing provides 'procps-ng'"). EL builds are unchanged.
+%if 0%{?suse_version}
+Requires:       procps
+%else
 Requires:       procps-ng
+%endif
 # v1.242: ip is called by the CLI and the scriptlets; minimal images lack it.
+%if 0%{?suse_version}
+Requires:       iproute2
+%else
 Requires:       iproute
+%endif
 Requires:       systemd
 Requires:       bash >= 4.0
 Requires:       bash-completion
@@ -487,7 +498,17 @@ Recommends:     bind-utils
 Recommends:     mailx
 Recommends:     netmask
 Recommends:     newt
+%if 0%{?suse_version}
+Requires(pre):  shadow
+# rpm >= 4.19 on openSUSE turns every %%attr owner into a hard user()/group() Requires.
+# The accounts are created by this package's own %%pre (groupadd/useradd below), so the
+# package provides them; without this zypper refused: "nothing provides 'group(nftban)'".
+Provides:       user(nftban)
+Provides:       group(nftban)
+Provides:       group(nftban-auditor)
+%else
 Requires(pre):  shadow-utils
+%endif
 # v1.235 F1 (owner 2026-10-08): the pre-install scriptlet runs the forward preflight, which needs
 # nft; an absent nft is UNKNOWN -> STOP, so the package manager must install nftables BEFORE it.
 Requires(pre):  nftables >= 0.9.0
@@ -684,6 +705,11 @@ while IFS= read -r unit; do
     case "\$unit" in '#'*) continue ;; esac
     install -D -m 0644 "install/systemd/\$unit" "%{buildroot}/usr/lib/systemd/system/\$unit"
 done < %{_sourcedir}/nftban-systemd-install.list
+# v1.243: SUSE's nftables.service has Conflicts=firewalld.service. With this Wants= every start of
+# nftband would start it and so stop a running firewalld. nftables.service is enabled by itself.
+%if 0%{?suse_version}
+sed -i '/^Wants=nftables\.service$/d' %{buildroot}/usr/lib/systemd/system/nftband.service
+%endif
 
 # v1.107.1: ship boot-delay helper referenced by nftban-firewall-init.service ExecStart=
 # (matches source-install staging at internal/installer/payload/payload.go install/helpers entry)
@@ -921,7 +947,11 @@ echo ""
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo "  NFTBan v%{version} - Installation Prerequisite Checks"
 echo "════════════════════════════════════════════════════════════════════════════════"
+%if 0%{?suse_version}
+echo "  TIP: Use 'zypper install --allow-unsigned-rpm ./nftban-suse16-x86_64.rpm' for automatic dependency resolution"
+%else
 echo "  TIP: Use 'dnf install ./nftban-core-*.rpm' for automatic dependency resolution"
+%endif
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -939,6 +969,9 @@ if [ -f /etc/os-release ]; then
     case "\$ID" in
         rhel|rocky|almalinux|centos|fedora)
             echo "[✓] Supported OS family: RHEL/Rocky/AlmaLinux/CentOS/Fedora"
+            ;;
+        opensuse-leap|sles)
+            echo "[✓] Supported OS family: openSUSE Leap/SUSE Linux Enterprise Server"
             ;;
         *)
             echo "[!] Warning: Untested OS: \$ID (may work, but not officially supported)"
@@ -1001,7 +1034,7 @@ LEGACY_FOUND=0
 if command -v iptables >/dev/null 2>&1 || command -v ip6tables >/dev/null 2>&1; then
     # Differentiate iptables-nft (conflicts) vs iptables-legacy (co-exists)
     IPT_VERSION=\$(iptables --version 2>/dev/null || echo "")
-    if echo "\$IPT_VERSION" | grep -q "nf_tables"; then
+    if echo "\$IPT_VERSION" | grep >/dev/null "nf_tables"; then
         # v1.160: soften to advisory wording (CHECK 4 remains the authoritative
         # active-conflict gate). Detection unchanged: iptables --version | grep nf_tables.
         echo "[i] INFO: iptables-nft detected (advisory)"
@@ -1133,6 +1166,7 @@ fi
 # -----------------------------------------------------------------------------
 # CHECK 5: Required Repositories (Information Only)
 # -----------------------------------------------------------------------------
+%if ! 0%{?suse_version}
 echo ""
 echo "Checking available repositories..."
 
@@ -1145,6 +1179,7 @@ else
     echo "    To enable: dnf install -y epel-release"
     echo ""
 fi
+%endif
 
 # NOTE: CRB/PowerTools NOT required - all NFTBan deps are in base/AppStream repos
 
@@ -1973,7 +2008,11 @@ esac
 _pr_class=\$(sed -n 's/^RECOVERY_CLASS=//p' /var/lib/nftban/state/install_state 2>/dev/null | head -1)
 echo "[NFTBan ERROR] PACKAGE STEP FAILED: the NFTBan installer ended with exit \$INSTALLER_EXIT."
 if [ "\$INSTALLER_EXIT" -eq 127 ]; then
+%if 0%{?suse_version}
+    echo "[NFTBan ERROR] To recover, install the package again: zypper install --allow-unsigned-rpm --force <the nftban .rpm file>"
+%else
     echo "[NFTBan ERROR] To recover, install the package again: dnf reinstall <the nftban .rpm file>"
+%endif
 elif [ "\$INSTALLER_EXIT" -eq 75 ]; then
     echo "[NFTBan ERROR] To recover, wait until no other NFTBan installer is running, then:"
     echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
@@ -1982,7 +2021,11 @@ elif [ "\$_pr_class" = "REPAIR" ]; then
     echo "[NFTBan ERROR]   /usr/lib/nftban/bin/nftban-installer --repair"
 else
     echo "[NFTBan ERROR] To recover, remove the cause named above, then install the package again:"
+%if 0%{?suse_version}
+    echo "[NFTBan ERROR]   zypper install --allow-unsigned-rpm --force <the nftban .rpm file>"
+%else
     echo "[NFTBan ERROR]   dnf reinstall <the nftban .rpm file>"
+%endif
 fi
 exit 1
 
@@ -2279,10 +2322,15 @@ if [ \$1 -eq 0 ]; then
         ' "\$_f" > "\$_tmp" 2>/dev/null || { rm -f "\$_tmp" 2>/dev/null || true; return 0; }
         if [ -s "\$_tmp" ] || [ ! -s "\$_f" ]; then
             cat "\$_tmp" > "\$_f" 2>/dev/null || true
+        elif [ "\$_f" = /etc/nftables/rules/main.nft ]; then
+            # openSUSE: the installer CREATED this file holding only the fenced include
+            # (the distro ships none). Nothing else is left in it, so remove it; keeping
+            # the include made nftables.service fail ("File not found") after removal.
+            rm -f "\$_f" 2>/dev/null || true
         fi
         rm -f "\$_tmp" 2>/dev/null || true
     }
-    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf; do
+    for nft_conf in /etc/sysconfig/nftables.conf /etc/nftables.conf /etc/nftables/rules/main.nft; do
         _nftban_strip_conf_include "\$nft_conf"
     done
 

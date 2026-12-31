@@ -1,8 +1,8 @@
 # Production baseline
 
-**Last verified: v1.218.5.**
+**Last verified: v1.242.1 (against the source code).**
 
-This page describes what a healthy NFTBan production host looks like on v1.218.5 and the commands an
+This page describes what a healthy NFTBan production host looks like and the commands an
 operator uses to confirm it. Use it after an install, an update, or an incident to establish that the
 host is back to a known-good state.
 
@@ -13,10 +13,10 @@ host is back to a known-good state.
 
 ## 1. Version
 
-`VERSION` is the single source of truth. On a baseline v1.218.5 host:
+`VERSION` is the single source of truth. On a baseline host:
 
 ```bash
-nftban version            # Version: 1.218.5  (CLI and Core components report the same version)
+nftban version            # Version: 1.242.1  (CLI and Core components report the same version)
 nftband --version         # daemon binary; version is injected at build time
 ```
 
@@ -33,7 +33,7 @@ nftban health
 DISABLED**. The overall verdict is derived from the counts: no errors and no warnings → **OK**; no
 errors but some warnings → **WARNING**; any error → **ERROR**.
 
-Two components matter for baseline truth on v1.218.5:
+Two components matter for baseline truth:
 
 - **Communication (central-comms)** — shown under *optional features*. On a host with no alert
   producer needing email, it reads **INFO / NOT CONFIGURED** (a healthy state, exit code 0). It warns
@@ -57,6 +57,25 @@ It reports **Config, Structure, Runtime, Effective** axes for the `botguard`, `d
 **1.84.0** and warns on a mismatch. (This `schema_version` is the validator's JSON contract version —
 it is not the `nft(8)` binary version.)
 
+### Four separate answers (from v1.243)
+
+From v1.243 `nftban status` and `nftban health` begin with four answers. On a baseline host:
+
+| Answer | Baseline | Also no fault |
+|---|---|---|
+| Firewall protection | `PROTECTED` | `INACTIVE`: switched off by the administrator |
+| Monitoring coverage | `COMPLETE` | `PARTIAL` when only a service without a detector is missing; `NONE` when nothing is in use |
+| Configuration integrity | `CLEAN` | `REVIEW` when it says "To look at, no fault" |
+| Verification freshness | `FRESH` | `UNVERIFIED` when only the daily health check has not run yet |
+
+No answer changes another, and the exit code does not depend on the last three. In JSON (`--json`) they are in the
+object `dimensions`; `attention: true` marks an answer that an administrator should look at. The schema of
+`nftban health --json` is then **1.85.0**; the document of `nftban validate --json` stays at **1.84.0**.
+
+`nftban status` also has the block "Confirmed now". "Not confirmed" for DDoS, PortScan and BotGuard is normal
+on a quiet server: the rules are in place, but nothing has happened yet that shows it. All words and what to do:
+[Health Model](https://github.com/itcmsgr/nftban/wiki/Health-Model).
+
 ## 3. Status and validate
 
 ```bash
@@ -64,16 +83,16 @@ nftban status
 ```
 
 `status` renders `SYSTEM`, `FIREWALL`, `AUTHORITY`, `SERVICES`, `PROTECTION MODULES`, and `HEALTH`
-sections, with a one-line summary of the form `<state> | v1.218.5 | N banned | N whitelisted |
+sections, with a one-line summary of the form `<state> | v1.242.1 | N banned | N whitelisted |
 <health>`. The banned/whitelisted counts are read from the kernel sets, not from a cache.
 
 ```bash
 nftban validate
 ```
 
-`validate` checks the nftables structure and owns the exit code. The contract is: **rc 0 = PROTECTED
-or IDLE** (all structure checks passed; warnings are allowed), rc 1 = DEGRADED, rc 2 = DOWN, rc 3 =
-validator crashed or unreachable. It also prints a *Communication (central-comms)* dry-run block, but
+`validate` checks the nftables structure and owns the exit code. The contract is: **rc 0 = PROTECTED,
+IDLE or CONVERGING** (warnings are allowed), rc 1 = DEGRADED or EMERGENCY, rc 2 = DOWN or UNKNOWN,
+rc 3 = validator crashed or unreachable. It also prints a *Communication (central-comms)* dry-run block, but
 that block does **not** change the nftables-structure exit code. The structure checks require the
 `ip nftban` and `ip6 nftban` tables, forbid `inet filter` / `ip filter`, require the base sets
 (`whitelist_ipv4`, `blacklist_ipv4`, `tcp_ports_in`, …), and expect chain policies input=drop,

@@ -426,7 +426,7 @@ _detect_system_pkg_manager() {
     # Check for RPM-based systems
     if [[ -f /etc/redhat-release ]] || [[ -f /etc/centos-release ]] || \
        [[ -f /etc/fedora-release ]] || [[ -f /etc/rocky-release ]] || \
-       [[ -f /etc/almalinux-release ]]; then
+       [[ -f /etc/almalinux-release ]] || [[ -f /etc/products.d/baseproduct ]]; then
         echo "rpm"
         return 0
     fi
@@ -438,7 +438,7 @@ _detect_system_pkg_manager() {
     fi
 
     # Fallback: check available package managers
-    if command -v dnf &>/dev/null || command -v yum &>/dev/null; then
+    if command -v dnf &>/dev/null || command -v yum &>/dev/null || command -v zypper &>/dev/null; then
         echo "rpm"
         return 0
     fi
@@ -473,6 +473,12 @@ _detect_distro() {
                 family="rpm"
                 distro="fedora"
                 version="${VERSION_ID}"
+                ;;
+            opensuse-leap|sles)
+                # v1.243: one package for openSUSE Leap and SUSE Linux Enterprise Server
+                family="rpm"
+                distro="suse"
+                version="${VERSION_ID%%.*}"
                 ;;
             debian)
                 family="deb"
@@ -526,6 +532,7 @@ _nftban_published_packages() {
     printf '%s\n' \
         "nftban-el9-x86_64.rpm" \
         "nftban-el10-x86_64.rpm" \
+        "nftban-suse16-x86_64.rpm" \
         "nftban-ubuntu22.04-amd64.deb" \
         "nftban-ubuntu24.04-amd64.deb" \
         "nftban-ubuntu26.04-amd64.deb" \
@@ -577,6 +584,9 @@ _get_distro_package_name() {
                     else
                         echo "nftban-el9-x86_64.rpm"
                     fi
+                    ;;
+                suse)
+                    echo "nftban-suse${version}-x86_64.rpm"
                     ;;
                 *)
                     echo "nftban-el9-x86_64.rpm"  # Safe fallback
@@ -636,10 +646,18 @@ _validate_package_for_system() {
 
         # Extract target OS from package name (e.g., nftban-el10-x86_64.rpm -> el10)
         local pkg_target
-        pkg_target=$(basename "$pkg_file" | grep -oP 'el\d+' || echo "")
+        pkg_target=$(basename "$pkg_file" | grep -oP '(el|suse)\d+' || echo "")
+
+        # v1.243: an EL package does not install on SUSE, and a SUSE package not on EL.
+        if [[ -n "$pkg_target" && "${pkg_target%%[0-9]*}" != "$distro" && ( "$pkg_target" == suse* || "$distro" == "suse" ) ]]; then
+            _update_log ERROR "This package was built for another distribution: $pkg_target"
+            _update_log INFO "Expected package: $(_get_distro_package_name)"
+            return 1
+        fi
 
         if [[ -n "$pkg_target" ]]; then
-            local pkg_version="${pkg_target#el}"
+            local pkg_version="${pkg_target##*[a-z]}" os_word="EL"
+            [[ "$pkg_target" == suse* ]] && os_word="SUSE "
             local sys_version="$version"
 
             # Version mismatch detection (both directions)
@@ -648,16 +666,16 @@ _validate_package_for_system() {
                 expected_pkg=$(_get_distro_package_name)
                 if [[ "$pkg_version" -gt "$sys_version" ]]; then
                     _update_log ERROR "Package incompatibility detected"
-                    _update_log ERROR "Package built for: EL${pkg_version}"
-                    _update_log ERROR "System version: EL${sys_version}"
+                    _update_log ERROR "Package built for: ${os_word}${pkg_version}"
+                    _update_log ERROR "System version: ${os_word}${sys_version}"
                     _update_log INFO "Packages built for newer OS may have library incompatibilities"
                     _update_log INFO "Use: nftban update github  (auto-selects correct package)"
                     _update_log INFO "Expected package: $expected_pkg"
                     return 1
                 else
                     _update_log WARN "Package version mismatch detected"
-                    _update_log WARN "Package built for: EL${pkg_version}"
-                    _update_log WARN "System version: EL${sys_version}"
+                    _update_log WARN "Package built for: ${os_word}${pkg_version}"
+                    _update_log WARN "System version: ${os_word}${sys_version}"
                     _update_log INFO "Expected package: $expected_pkg"
                     _update_log INFO "Use: nftban update github  (auto-selects correct package)"
                 fi

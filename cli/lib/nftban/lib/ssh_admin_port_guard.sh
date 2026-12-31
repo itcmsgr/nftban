@@ -192,7 +192,7 @@ _nftban_ssh_external_admin_risk_ports() {
     while IFS= read -r p; do
         [[ -z "$p" ]] && continue
         # If the declared port is a real listener it is in-authority (no risk); skip it.
-        printf '%s\n' "$listeners" | grep -qx "$p" || printf '%s\n' "$p"
+        printf '%s\n' "$listeners" | grep -x >/dev/null "$p" || printf '%s\n' "$p"
     done <<< "$declared"
 }
 

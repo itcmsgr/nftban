@@ -568,7 +568,7 @@ nftban_tunnel_scan() {
             [[ -n "$resolvers" ]] && echo "  Current resolvers: ${resolvers}"
             echo ""
             echo "  To use tunnel scanning, install a local resolver:"
-            echo "    apt install unbound   # or: yum install unbound"
+            echo "    apt install unbound   # or: yum install unbound, zypper install unbound"
             echo "  Then: nftban tunnel enable"
         fi
         return 1
@@ -753,7 +753,7 @@ _tunnel_maybe_alert() {
     fi
     if declare -F nftban_mail_alert >/dev/null 2>&1; then
         local hostname
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
         local subject="[NFTBan] DNS Tunnel Suspicion — $high_count HIGH on $hostname"
         local body
         body=$(printf '%s\n' \

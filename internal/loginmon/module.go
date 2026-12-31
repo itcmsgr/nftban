@@ -43,6 +43,7 @@ package loginmon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -150,8 +151,34 @@ type Module struct {
 	// source). Module-level so the mail re-scan (runCleanup) never starts a second watcher
 	// on a path. Guarded by mu.
 	watchedPaths map[string]bool
+	// v1.243: web access logs with a watcher and how to end it, the paths that were missing in
+	// the last scan, and the last journal line per scanned source. Used only by the goroutine
+	// that scans (scanFileSources).
+	webGlobs    []string // tests only: replaces webAccessLogGlobs
+	webWatchers map[string]context.CancelFunc
+	webMissing  map[string]bool
+	// v1.243: logs found per panel, and what the last scan found installed and running
+	// (coverage.go). Guarded by mu.
+	panelLogs  map[string][]string
+	ftpLogs    map[string][]string
+	units      map[string]unitState
+	unitsAt    int64
+	selfTest   map[string][]string // formats that failed the self-test, per service
+	selfTested bool
+	scanLogged map[string]string
+	// v1.243: what the last scan found of Roundcube (guarded by mu), and its failures.
+	roundcube       *roundcubeScan
+	roundcubeEvents roundcubeEvents
+	// v1.243: when each source gave its last line and its last login event.
+	activity sourceActivityTable
 	// v1.242: file watchers that do not run, per input source and path. Guarded by mu.
 	downWatchers map[string]map[string]string
+	// v1.243: the reader of each watched file and what the scans saw of it (sourcelife.go).
+	// Guarded by mu.
+	readers map[string]*fileReader
+	life    map[string]fileLife
+	// v1.243: what was confirmed per login service, on disk (coveragebaseline.go).
+	baseline coverageBaseline
 	// quietResolve silences resolveSourcePath's binding lines during a periodic re-scan
 	// (set and read only by the goroutine running the scan).
 	quietResolve bool
@@ -196,6 +223,7 @@ func New() *Module {
 		mode:             ModeAuto,
 		detectedServices: make(map[string]bool),
 		inputSources:     make(map[string]string),
+		roundcubeEvents:  roundcubeEvents{since: time.Now().Unix()},
 		// v1.176 watcher-respawn defaults (production): 1s → 60s, reset after 30s healthy.
 		watcherBackoffMin:   1 * time.Second,
 		watcherBackoffMax:   60 * time.Second,
@@ -212,8 +240,8 @@ func (m *Module) Name() string {
 func (m *Module) Init(bus *eventbus.Bus) error {
 	m.bus = bus
 
-	// Subscribe to login events from other sources (e.g., Suricata processor)
-	bus.Subscribe(eventbus.EventLoginFailed, m.handleExternalLoginEvent)
+	// v1.243: no EventLoginFailed subscription. Only this module publishes that event, after it has
+	// counted the failure, so the handler counted each failure a second time in event_count.
 
 	// Load configuration
 	if err := m.loadConfig(); err != nil {
@@ -245,6 +273,7 @@ func (m *Module) Init(bus *eventbus.Bus) error {
 	m.status.Enabled = m.config.Enabled
 
 	m.followBanOutcome(bus)
+	m.baseline.path = filepath.Join(nftbanconf.MustLoad().DataDir, "state", coverageBaselineName)
 
 	// v1.80 Phase E: subscribe to ban events for the pipeline aggregator.
 	// When a ban is issued by the legacy scorer, the pipeline records it so
@@ -649,6 +678,18 @@ type LoginMonStatusExtra struct {
 	// v1.240: web access logs read, and web log locations nftband cannot open (status says
 	// "LoginMon does not monitor this log"). nil before the web discovery ran.
 	WebSources *WebSources `json:"web_sources,omitempty"`
+
+	// v1.243: per source, when it gave the last line, the last login event and how many of
+	// each since the start of nftband. It separates "quiet" from "not understood".
+	SourceActivity map[string]SourceActivity `json:"source_activity,omitempty"`
+	// v1.243: Unix time of the last login event per service since the start of nftband.
+	ServiceLastEvent map[string]int64 `json:"service_last_event,omitempty"`
+	// v1.243: is each login service of this server watched? (coverage.go)
+	Coverage *CoverageReport `json:"coverage,omitempty"`
+	// v1.243: is each log source quiet, broken, moved or changed? (sourcelife.go)
+	SourceLife []SourceLife `json:"source_life,omitempty"`
+	// v1.243: is Roundcube here, is it watched, what is to do. nil before the first scan.
+	Roundcube *RoundcubeStatus `json:"roundcube,omitempty"`
 }
 
 // MailSource values, decided by startFileWatchers from facts the daemon holds.
@@ -732,6 +773,21 @@ func (e LoginMonStatusExtra) ToExtraInfo() module.ExtraInfo {
 	if e.WebSources != nil && (len(e.WebSources.Read) > 0 || len(e.WebSources.NotRead) > 0) {
 		out["web_sources"] = e.WebSources
 	}
+	if len(e.SourceActivity) > 0 {
+		out["source_activity"] = e.SourceActivity
+	}
+	if len(e.ServiceLastEvent) > 0 {
+		out["service_last_event"] = e.ServiceLastEvent
+	}
+	if len(e.SourceLife) > 0 {
+		out["source_life"] = e.SourceLife
+	}
+	if e.Coverage != nil {
+		out["coverage"] = e.Coverage
+	}
+	if e.Roundcube != nil {
+		out["roundcube"] = e.Roundcube
+	}
 	return out
 }
 
@@ -799,11 +855,18 @@ func (m *Module) Status() module.Status {
 	}
 	if m.webSources != nil {
 		ws := WebSources{
-			Read:    append([]string(nil), m.webSources.Read...),
-			NotRead: append([]WebLogNotRead(nil), m.webSources.NotRead...),
+			Read:      append([]string(nil), m.webSources.Read...),
+			NotRead:   append([]WebLogNotRead(nil), m.webSources.NotRead...),
+			OverLimit: m.webSources.OverLimit,
+			Limit:     m.webSources.Limit,
 		}
 		extra.WebSources = &ws
 	}
+	extra.SourceActivity = m.activity.snapshot()
+	extra.ServiceLastEvent = m.activity.services()
+	extra.Coverage = m.coverageReportLocked()
+	extra.SourceLife = m.sourceLifeLocked(time.Now())
+	extra.Roundcube = m.roundcubeStatusLocked()
 	status.Extra = extra.ToExtraInfo()
 
 	return status
@@ -1268,7 +1331,7 @@ func (m *Module) runJournalWatcher(ctx context.Context) {
 			state = inputStateWatcherDown
 		}
 		m.recordInputStateReason("journal", state, "watcher_respawn")
-		m.status.RecordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
+		m.recordError(fmt.Errorf("journal watcher exited (ran %s): %v — respawning in %s",
 			time.Since(start).Round(time.Millisecond), err, backoff))
 		log.Printf("[LOGINMON] journal: state=%s reason=watcher_respawn ran=%s err=%v",
 			state, time.Since(start).Round(time.Millisecond), err)
@@ -1333,7 +1396,7 @@ func (m *Module) runJournalWatcherOnce(ctx context.Context, attempt int) error {
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("Journal watcher %s", verb)))
 
-	err = readLogLines(ctx, stdout, m.processJournalEntry)
+	err = readLogLines(ctx, stdout, m.processJournalEntry, func() { m.activity.skipped(detector.SourceJournal, time.Now()) })
 	endWatcherChild(cmd)
 	if ctx.Err() != nil {
 		return nil
@@ -1349,8 +1412,8 @@ const maxLogLine = 64 * 1024
 
 // readLogLines gives every line of r to each, until the stream ends or ctx is cancelled. A line
 // longer than maxLogLine is skipped and counted (error_type="line_too_long"); reading goes on with
-// the next line (v1.242: before, such a line ended the reader).
-func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
+// the next line (v1.242: before, such a line ended the reader). tooLong is told about each one.
+func readLogLines(ctx context.Context, r io.Reader, each func([]byte), tooLong func()) error {
 	br := bufio.NewReaderSize(r, maxLogLine)
 	for {
 		line, more, err := br.ReadLine()
@@ -1368,6 +1431,7 @@ func readLogLines(ctx context.Context, r io.Reader, each func([]byte)) error {
 			_, more, err = br.ReadLine()
 		}
 		metrics.RecordError(ModuleName, errLineTooLong)
+		tooLong()
 	}
 }
 
@@ -1418,6 +1482,7 @@ var mailLogPaths = map[string][]string{
 var sharedSyslogPaths = map[string]bool{
 	"/var/log/maillog": true, "/var/log/mail.log": true, "/var/log/mail.err": true,
 	"/var/log/mail.warn": true, "/var/log/mail.info": true,
+	"/var/log/mail": true, // SUSE
 	"/var/log/secure": true, "/var/log/auth.log": true,
 	"/var/log/messages": true, "/var/log/syslog": true,
 }
@@ -1566,7 +1631,9 @@ func queryEximLogPath() (string, error) {
 	}
 	// #nosec G204 -- exim path comes from PATH lookup, not user input.
 	// Arguments are hard-coded constants. This is a system tool query, not user dispatch.
-	cmd := procenv.Command(exim, "-bP", "log_file_path")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := procenv.CommandContext(ctx, exim, "-bP", "log_file_path")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("exim -bP failed: %w", err)
@@ -1598,7 +1665,9 @@ func queryPostfixMaillogPath() (string, error) {
 	}
 	// #nosec G204 -- postconf path comes from PATH lookup, not user input.
 	// Arguments are hard-coded constants. This is a system tool query, not user dispatch.
-	cmd := procenv.Command(postconf, "-h", "maillog_file")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := procenv.CommandContext(ctx, postconf, "-h", "maillog_file")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("postconf -h maillog_file failed: %w", err)
@@ -1628,10 +1697,7 @@ func queryPostfixMaillogPath() (string, error) {
 func (m *Module) startFileWatchers(ctx context.Context) {
 	// v1.239: every watcher carries the SOURCE of its file; only the detectors of that
 	// source parse its lines (detector.Registry.DetectFrom). v1.240: the dedup set is
-	// module-level (m.watchedPaths) so the periodic mail re-scan shares it.
-	startWatcher := func(service string, src detector.Source, path string) {
-		m.startWatcherOnce(ctx, service, src, path)
-	}
+	// module-level (m.watchedPaths) so the periodic scans share it.
 
 	// === exim / postfix / dovecot / sendmail (v1.240 mailsources.go) ===
 	// Running state and the source read per service; exim's own mainlog, postfix's own
@@ -1640,126 +1706,9 @@ func (m *Module) startFileWatchers(ctx context.Context) {
 	// runCleanup, so a mail service started after nftband is picked up without a restart.
 	m.scanMailSources(ctx)
 
-	// === BUG-2: directadmin (login.log + security.log, both via distroconf) ===
-	if m.detectedServices["directadmin"] {
-		if p, na := m.resolveDirectAdminLoginLogPath(); !na {
-			startWatcher("directadmin", detector.SourceDirectAdmin, p)
-		}
-		if p, na := m.resolveDirectAdminSecurityLogPath(); !na {
-			startWatcher("directadmin", detector.SourceDirectAdmin, p)
-		}
-	}
-
-	// === Other panel services (cPanel, Plesk) — still on legacy hard-coded list ===
-	// These have no distroconf keys yet; they remain on the legacy resolution
-	// path until added to the BUG-14 schema in a follow-up PR.
-	for service, paths := range panelLogPaths {
-		if service == "directadmin" {
-			continue // handled above via layered resolver
-		}
-		if !m.detectedServices[service] {
-			continue
-		}
-		src := detector.SourcePleskPanel
-		if service == "cpanel" {
-			src = detector.SourceCPanelAccess
-		}
-		for _, logPath := range paths {
-			if _, err := os.Stat(logPath); err != nil {
-				continue
-			}
-			startWatcher(service, src, logPath)
-		}
-	}
-
-	// === v1.179: web access logs (auth_failure: HTTP basic-auth 401/403 + WordPress
-	// wp-login failed-credential). LoginMon owns ONLY auth_failure on these logs;
-	// web_abuse (xmlrpc/floods/scanners) stays with BotScan->BotGuard. The root daemon
-	// (CAP_DAC_OVERRIDE) reads these DIRECTLY — no collector/spool. Health is journal-
-	// visible (resolved_by=discovery state=...) so zero-input never looks healthy. ===
-	// v1.240 (owner spec 2026-12-08, part 3): a web log location nftband cannot open (SELinux
-	// or file permissions) is named, so status never shows it as watched with 0 failures.
-	webGlobs := m.webAccessLogGlobs()
-	webLogs, webNotRead := splitWebLogsByAccess(webGlobs, discoverFromGlobs(webGlobs))
-	m.recordWebSources(WebSources{Read: webLogs, NotRead: webNotRead})
-	for _, nr := range webNotRead {
-		log.Printf("[LOGINMON] webauth: NOT_MONITORED path=%s reason=%s (nftband cannot open it; HTTP login failures in it are not counted)", nr.Path, nr.Reason)
-	}
-	switch {
-	case len(webLogs) > 0:
-		log.Printf("[LOGINMON] webauth: state=OK resolved_by=discovery files=%d not_monitored=%d", len(webLogs), len(webNotRead))
-		m.recordInputState("webauth", inputStateOK)
-		for _, p := range webLogs {
-			startWatcher("webauth", detector.SourceWebAccess, p)
-		}
-	case len(webNotRead) > 0:
-		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 not_monitored=%d reason=web_logs_unreadable", len(webNotRead))
-		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_logs_unreadable")
-	case m.webStackDetected():
-		log.Printf("[LOGINMON] webauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=web_stack_present_no_access_logs")
-		m.recordInputStateReason("webauth", inputStateWarnNoLogs, "web_stack_present_no_access_logs")
-	default:
-		log.Printf("[LOGINMON] webauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_web_stack")
-		m.recordInputStateReason("webauth", inputStateNoLogs, "no_web_stack")
-	}
-
-	// === v1.186: Roundcube webmail userlogins.log (auth_failure: interactive webmail
-	// login failures → ReasonRoundcubeAuthFail via RoundcubeDetector). DirectAdmin-only
-	// coverage claim (Gate-0 captured the real client IP in the central
-	// /var/log/roundcube/userlogins.log). cPanel (per-user log) + Plesk are DEFERRED and
-	// not discovered. The root daemon (CAP_DAC_OVERRIDE) reads the central log directly —
-	// Option A; the webapps log dir is drwx--x--- so a cap-scoped nftban-user collector
-	// cannot traverse it. The detector's mandatory public-IP-only guard keeps a proxied /
-	// non-default host that logs 127.0.0.1 a safe no-op. Health is journal-visible so an
-	// enabled-but-starved Roundcube source (log_logins off) never looks healthy. ===
-	rcLogs := m.discoverRoundcubeLogs()
-	switch {
-	case len(rcLogs) > 0:
-		log.Printf("[LOGINMON] roundcube: state=OK resolved_by=discovery files=%d", len(rcLogs))
-		m.recordInputState("roundcube", inputStateOK)
-		for _, p := range rcLogs {
-			startWatcher("roundcube", detector.SourceRoundcube, p)
-		}
-	case m.roundcubeDetected():
-		log.Printf("[LOGINMON] roundcube: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=roundcube_present_log_logins_off_or_no_userlogins")
-		m.recordInputStateReason("roundcube", inputStateWarnNoLogs, "roundcube_present_log_logins_off_or_no_userlogins")
-	default:
-		log.Printf("[LOGINMON] roundcube: state=NO_LOGS resolved_by=discovery files=0 reason=no_roundcube")
-		m.recordInputStateReason("roundcube", inputStateNoLogs, "no_roundcube")
-	}
-
-	// === v1.180: FTP daemon logs (auth_failure: pure-ftpd / vsftpd / proftpd
-	// authentication failures → ReasonFTPAuthFail via the existing FTPDetector).
-	// LoginMon is the sole owner + ban authority for FTP auth_failure. The root daemon
-	// (CAP_DAC_OVERRIDE) reads directly — no collector/spool. Two source paths, by how
-	// each daemon actually logs (verified against live fleet traffic):
-	//   - pure-ftpd → syslog facility ftp (11), consumed by runJournalWatcher (its
-	//     dedicated file is stats-only). No file watcher → no double-count.
-	//   - vsftpd / proftpd → their own log files, consumed by FTP file watchers below.
-	// Health is journal-visible (state=...) so an enabled-but-starved FTP source never
-	// looks healthy. ===
-	ftpFileLogs := m.discoverFTPLogs() // vsftpd/proftpd files only (pure-ftpd is journal)
-	journalCovered := m.ftpJournalDaemonDetected()
-	switch {
-	case len(ftpFileLogs) > 0 || journalCovered:
-		log.Printf("[LOGINMON] ftpauth: state=OK resolved_by=journal+files files=%d journal_ftp=%t",
-			len(ftpFileLogs), journalCovered)
-		m.recordInputState("ftpauth", inputStateOK)
-		// v1.239: one source per daemon, so one daemon's client text never reaches the
-		// other daemon's parser.
-		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("vsftpd")) {
-			startWatcher("ftp", detector.SourceVsftpdFile, p)
-		}
-		for _, p := range discoverFromGlobs(m.ftpDaemonLogGlobs("proftpd")) {
-			startWatcher("ftp", detector.SourceProftpdFile, p)
-		}
-	case m.ftpFileDaemonDetected():
-		log.Printf("[LOGINMON] ftpauth: state=WARN_NO_LOGS resolved_by=discovery files=0 reason=ftp_file_daemon_present_no_logs")
-		m.recordInputStateReason("ftpauth", inputStateWarnNoLogs, "ftp_file_daemon_present_no_logs")
-	default:
-		log.Printf("[LOGINMON] ftpauth: state=NO_LOGS resolved_by=discovery files=0 reason=no_ftp_daemon")
-		m.recordInputStateReason("ftpauth", inputStateNoLogs, "no_ftp_daemon")
-	}
+	// === panels, web access logs, Roundcube, FTP files (v1.243 sourcescan.go) ===
+	// Looked for again every sourceRescanInterval from runCleanup.
+	m.scanFileSources(ctx)
 }
 
 // input-state vocabulary (v1.182) — aligned with the BotScan (v1.177) + LoginMon
@@ -1933,8 +1882,9 @@ func (m *Module) runFileWatcher(ctx context.Context, service string, src detecto
 			state = inputStateWatcherDown
 		}
 		m.recordFileWatcherState(service, logPath, state)
-		m.status.RecordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
+		m.recordError(fmt.Errorf("file watcher %s exited (ran %s): %v — respawning in %s",
 			service, time.Since(start).Round(time.Millisecond), err, backoff))
+		log.Printf("[LOGINMON] %s: state=%s reason=watcher_respawn path=%s err=%v", service, state, logPath, err)
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventError, ModuleName).
 			WithMessage(fmt.Sprintf("File watcher DOWN: %s (%s) — respawning in %s", service, logPath, backoff)))
 		select {
@@ -1959,18 +1909,24 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 		cmd = m.newWatcherCmd(ctx, logPath)
 	} else {
 		cmd = procenv.CommandContext(ctx, "tail", "-F", "-n", "0", logPath)
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C") // tailMessages reads its messages
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("pipe: %w", err)
 	}
 	defer stdout.Close()
+	msgs := &tailMessages{cmd: cmd}
+	cmd.Stderr = msgs
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
 	m.registerWatcherCmd(cmd)
 	defer m.unregisterWatcherCmd(cmd)
+	reader := m.readerOf(service, src, logPath)
+	reader.started.Store(time.Now().Unix())
+	defer reader.started.Store(0)
 
 	verb := "started"
 	if attempt > 0 {
@@ -1979,15 +1935,50 @@ func (m *Module) runFileWatcherOnce(ctx context.Context, service string, src det
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage(fmt.Sprintf("File watcher %s: %s (%s)", verb, service, logPath)))
 
-	err = readLogLines(ctx, stdout, func(line []byte) { m.processLine(src, line) })
-	endWatcherChild(cmd)
+	err = readLogLines(ctx, countedStream{stdout, &reader.bytes}, func(line []byte) { m.processLine(src, line) },
+		func() { m.activity.skipped(src, time.Now()) })
+	endWatcherChild(cmd) // waits for stderr too: msgs is complete
 	if ctx.Err() != nil {
 		return nil
+	}
+	if msgs.blind != "" {
+		return fmt.Errorf("the log cannot be followed (%s); with SELinux check the label of the file", msgs.blind)
 	}
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
 	return fmt.Errorf("log stream ended (child exited)")
+}
+
+// tailMessages reads the stderr of a tail child (v1.243). When tail may not put a watch on the file
+// it says "cannot watch", keeps running and never delivers a line: the source was shown as OK and
+// read nothing. The child is ended, so the watcher is reported as down. When inotify has no free
+// watch, tail says something else and polls the file: that works and is left alone.
+type tailMessages struct {
+	cmd   *exec.Cmd
+	last  []byte // the end of an incomplete line
+	blind string
+}
+
+func (t *tailMessages) Write(p []byte) (int, error) {
+	t.last = append(t.last, p...)
+	for {
+		i := bytes.IndexByte(t.last, '\n')
+		if i < 0 {
+			break
+		}
+		line := t.last[:i]
+		t.last = t.last[i+1:]
+		// "cannot watch parent directory of ...": tail polls the file then, and that works too.
+		if t.blind == "" && bytes.Contains(line, []byte("cannot watch")) && !bytes.Contains(line, []byte("cannot watch parent directory")) {
+			t.blind = string(line)
+			_ = t.cmd.Process.Kill()
+		}
+	}
+	if len(t.last) > 4096 { // no message is that long
+		t.last = nil
+	}
+	return len(p), nil
 }
 
 // registerWatcherCmd / unregisterWatcherCmd keep m.fileWatcherCmds equal to the
@@ -2024,6 +2015,8 @@ const (
 	errProvenanceUnconfirmed = "provenance_unconfirmed"
 	// errLineTooLong: a log line above maxLogLine, skipped without parsing (v1.242).
 	errLineTooLong = "line_too_long"
+	// errUnsupportedForm: a line that begins like a failed login in a form that is not known (v1.243).
+	errUnsupportedForm = "unsupported_form"
 )
 
 // processJournalEntry handles one `journalctl -o json` record: the program name selects the
@@ -2044,8 +2037,10 @@ func (m *Module) processJournalEntry(raw []byte) {
 		return
 	}
 	res := m.registry.DetectFrom(detector.SourceJournal, line)
+	defer func() { m.activity.record(detector.SourceJournal, res, start) }()
 	if res.Matched && !provenanceConfirmed(&entry, res.Verdict.Service) {
 		metrics.RecordError(ModuleName, errProvenanceUnconfirmed)
+		res = detector.Result{Reject: detector.RejectUntagged} // counted as rejected, not as an event
 		return
 	}
 	m.handleResult(res, start)
@@ -2054,7 +2049,21 @@ func (m *Module) processJournalEntry(raw []byte) {
 // processLine processes a single line from a source whose provenance is the file itself.
 func (m *Module) processLine(src detector.Source, line []byte) {
 	start := time.Now()
-	m.handleResult(m.registry.DetectFrom(src, line), start)
+	res := m.registry.DetectFrom(src, line)
+	m.activity.record(src, res, start)
+	switch src {
+	case detector.SourceRoundcube, detector.SourceRoundcubeErrors: // v1.243
+		if src == detector.SourceRoundcubeErrors {
+			m.roundcubeEvents.noteForm(res)
+		}
+		if res.Matched && !res.Verdict.Success {
+			if m.roundcubeEvents.isCopy(src, line, res.Verdict, start) {
+				return
+			}
+			m.roundcubeEvents.count(res.Verdict.User, start)
+		}
+	}
+	m.handleResult(res, start)
 }
 
 // handleResult acts on a routed detection result. A rejected candidate is counted and
@@ -2066,6 +2075,9 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 		return
 	case detector.RejectUntagged:
 		metrics.RecordError(ModuleName, errUntaggedAuthLine)
+		return
+	case detector.RejectUnsupportedForm:
+		metrics.RecordError(ModuleName, errUnsupportedForm)
 		return
 	}
 	if !res.Matched {
@@ -2088,7 +2100,7 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 	// state that could influence another detector. Roundcube uses this (untrustworthy webmail
 	// log attribution); the underlying attribution problem is tracked for permanent remediation.
 	if verdict.AlertOnly {
-		m.status.RecordEvent()
+		m.recordEvent()
 		metrics.RecordLoginmonDetection(detector.ReasonName[verdict.Reason], verdict.Service)
 		metrics.RecordLoginmonDetectionLatency(time.Since(startTime).Seconds())
 		m.bus.Publish(eventbus.NewEvent(eventbus.EventLoginAlert, ModuleName).
@@ -2114,7 +2126,7 @@ func (m *Module) handleResult(res detector.Result, startTime time.Time) {
 		}
 	}
 
-	m.status.RecordEvent()
+	m.recordEvent()
 
 	// Record detection metrics
 	reasonName := detector.ReasonName[verdict.Reason]
@@ -2264,10 +2276,18 @@ func (m *Module) triggerBan(action *detector.BanAction) {
 	m.bus.Publish(ev)
 }
 
-// handleExternalLoginEvent handles login events from other sources
-func (m *Module) handleExternalLoginEvent(e eventbus.Event) {
-	// External events are already processed, just log them
+// recordEvent and recordError change the module status, which Status() copies under m.mu, from
+// the log readers (v1.243). The caller must not hold m.mu.
+func (m *Module) recordEvent() {
+	m.mu.Lock()
 	m.status.RecordEvent()
+	m.mu.Unlock()
+}
+
+func (m *Module) recordError(err error) {
+	m.mu.Lock()
+	m.status.RecordError(err)
+	m.mu.Unlock()
 }
 
 // runScoreDecay periodically decays IP scores
@@ -2294,6 +2314,8 @@ func (m *Module) runCleanup(ctx context.Context) {
 	defer ticker.Stop()
 	mailTicker := time.NewTicker(mailRescanInterval)
 	defer mailTicker.Stop()
+	sourceTicker := time.NewTicker(sourceRescanInterval) // v1.243: web, Roundcube and FTP logs
+	defer sourceTicker.Stop()
 
 	for {
 		select {
@@ -2304,6 +2326,9 @@ func (m *Module) runCleanup(ctx context.Context) {
 		case <-mailTicker.C:
 			m.quietResolve = true
 			m.scanMailSources(ctx)
+		case <-sourceTicker.C:
+			m.quietResolve = true
+			m.scanFileSources(ctx)
 		}
 	}
 }

@@ -526,7 +526,7 @@ EOF
             if [[ -n "$raw_rule" ]]; then
                 # Check if SSH port is in the port list of this rule
                 # The rule looks like: tcp dport { 22, 80, 443, ... } ... notrack
-                if echo "$raw_rule" | grep -qwE "(dport ${SSH_PORT}[^0-9]|[{,] *${SSH_PORT}[},[:space:]])"; then
+                if echo "$raw_rule" | grep -wE >/dev/null "(dport ${SSH_PORT}[^0-9]|[{,] *${SSH_PORT}[},[:space:]])"; then
                     log "WARN" "SSH port ${SSH_PORT} found in SYNPROXY notrack rules (${family}) — lockout risk!"
                     log "INFO" "Removing SYNPROXY raw rule containing SSH port..."
 

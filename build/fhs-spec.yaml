@@ -2921,6 +2921,15 @@ file_permissions:
     exact: true
     type: file
     note: "ruleset fingerprint baseline (nftband/nftban-core write)."
+  - path: /var/lib/nftban/state
+    artifact_class: state
+    pattern: "coverage_baseline.json"
+    mode: "0640"
+    owner: root
+    group: nftban
+    exact: true
+    type: file
+    note: "v1.243: login services that were confirmed as watched (nftband writes, on change)."
   # v1.241 FS-NOFOLLOW (D13 B): three files nftband (root) writes, moved out of service-account
   # directories (botguard/, botscan/). Copies left at the old paths are not read.
   - path: /var/lib/nftban/state

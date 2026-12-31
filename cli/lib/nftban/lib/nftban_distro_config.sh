@@ -265,8 +265,10 @@ nftban_distro_install_packages() {
         return 1
     fi
 
-    # Execute installation
-    $install_cmd "${packages[@]}"
+    # Execute installation. The CLI runs with an IFS without the space: split the command explicitly.
+    local -a cmd=()
+    IFS=' ' read -ra cmd <<< "$install_cmd"
+    "${cmd[@]}" "${packages[@]}"
 }
 
 # Restart service using correct service name

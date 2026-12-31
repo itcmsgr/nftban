@@ -858,7 +858,7 @@ nftban_health_check_loginmon_mail_journal() {
         local mf
         mf=$(timeout "$t" postconf -h maillog_file 2>/dev/null) || mf=""
         case "$mf" in
-            ""|/var/log/maillog|/var/log/mail.log|/var/log/mail.err|/var/log/mail.warn|/var/log/mail.info|/var/log/messages|/var/log/syslog) ;;
+            ""|/var/log/mail|/var/log/maillog|/var/log/mail.log|/var/log/mail.err|/var/log/mail.warn|/var/log/mail.info|/var/log/messages|/var/log/syslog) ;;
             *) [[ -f "$mf" ]] && postfix_units=() ;;
         esac
     fi
@@ -932,9 +932,12 @@ nftban_health_check_hung_processes() {
     local line
     while IFS= read -r line; do
         local pid elapsed cmd
-        pid=$(echo "$line" | awk '{print $1}')
-        elapsed=$(echo "$line" | awk '{print $2}')
-        cmd=$(echo "$line" | awk '{$1=$2=""; print $0}' | sed 's/^ *//')
+        local -a words=()
+        IFS=$' \t' read -r -a words <<< "$line"
+        pid="${words[0]:-}"
+        elapsed="${words[1]:-}"
+        printf -v cmd '%s ' "${words[@]:2}"
+        cmd="${cmd% }"
 
         # Skip long-running services and internal mechanisms
         [[ "$cmd" == *nftband* ]] && continue            # Go daemon (always running)

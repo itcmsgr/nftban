@@ -38,6 +38,32 @@ func TestEnableNftables_Success(t *testing.T) {
 	}
 }
 
+// SUSE: nftables.service has Conflicts=firewalld.service, so its start stops a running firewalld.
+func TestEnableNftables_NeverStopsAnotherFirewall(t *testing.T) {
+	const key = "systemctl:show:-p:Conflicts:--value:nftables.service"
+	for _, c := range []struct {
+		name, conflicts string
+		firewalld, want, enable bool
+		tables                  string
+	}{
+		{"SUSE, firewalld runs", "shutdown.target firewalld.service", true, false, false, ""},
+		{"SUSE, firewalld stopped", "shutdown.target firewalld.service", false, true, false, "table inet nftban_install_emergency\n"},
+		{"SUSE, Docker rules loaded: a start would clear them", "shutdown.target firewalld.service", false, false, false, "table ip nat\ntable ip nftban\n"},
+		{"Debian and EL, firewalld runs", "shutdown.target", true, true, true, "table ip nat\n"},
+	} {
+		mock := executor.NewMockExecutor()
+		mock.RunResults[key] = executor.Result{Stdout: c.conflicts + "\n"}
+		mock.RunResults["nft:list:tables"] = executor.Result{Stdout: c.tables}
+		mock.Services["firewalld.service"] = c.firewalld
+		if err := EnableNftables(mock, nil, newTestLogger()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if mock.Services["nftables"] != c.want || mock.ServicesEnabled["nftables"] != c.enable {
+			t.Errorf("%s: started=%v enabled=%v, want %v %v", c.name, mock.Services["nftables"], mock.ServicesEnabled["nftables"], c.want, c.enable)
+		}
+	}
+}
+
 func TestEnableNftables_NotActive(t *testing.T) {
 	// Mock auto-activates on ServiceStart, so we can't easily test the failure case.
 	// The code is straightforward — skip.

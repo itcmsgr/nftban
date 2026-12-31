@@ -39,7 +39,7 @@ Every release must pass this checklist.
 
 - [ ] `/etc/nftban` is root-owned
 - [ ] `/var/lib/nftban` is root:nftban
-- [ ] Daemon-writable dirs are nftban:nftban
+- [ ] Subdirectories have the owner and mode of `build/fhs-spec.yaml`
 - [ ] `/run/nftban` created via tmpfiles
 - [ ] Executables have +x
 
@@ -91,6 +91,14 @@ For each fix that touches addresses, CIDRs, sets or rules, the PR and the releas
 
 ## G. Documentation Freeze
 
+Required for every release from v1.243:
+
+- [ ] Reviewed against the release, together: `README.md`, `AI_ASSISTED_DEVELOPMENT.md`,
+      `docs/architecture/NFTBAN_ARCHITECTURE_AND_AI_CONTEXT.md`, `SECURITY.md` and the Wiki
+- [ ] A new feature is described as available only after it was verified in the built packages
+- [ ] A setting is not described as a function: the code that reads it was checked
+- [ ] Statements about an earlier version ("in v1.242.1 ...") are updated or removed
+- [ ] No placeholder is left, and counts (feeds, detectors, platforms) match the code
 - [ ] README platform table unchanged or intentionally updated
 - [ ] CONTRIBUTING.md unchanged or intentionally updated
 - [ ] Any contract change documented and approved
@@ -110,12 +118,13 @@ Before tagging a release:
 - [ ] **Repository authority confirmed** (`./tools/repo-authority-guard.sh`) — the clone is the
       canonical repository on the post-rewrite history epoch, with no borrowed object store and
       full tag parity. Releasing from a wrong-epoch clone would ship pre-rewrite sources.
-- [ ] VERSION file updated
+- [ ] VERSION and VERSION_DATE files updated
 - [ ] CHANGELOG.md updated with release notes
 - [ ] All generated files regenerated (`./build/generate-fhs-outputs.sh`)
 - [ ] Pre-commit hooks pass
 - [ ] Health check passes (`.github/ci/health_check.sh`)
-- [ ] Git tag created with version
+- [ ] Git tag created with version (the release workflow creates a draft)
+- [ ] After the acceptance checks: draft published with the `release-publish.yml` workflow
 
 ---
 

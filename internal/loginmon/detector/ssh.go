@@ -71,23 +71,24 @@ func (d *SSHDetector) Name() string {
 
 // sshForm describes one sshd failure message shape.
 type sshForm struct {
-	phrase   []byte // must start the message
-	fromForm bool   // peer is written as "from <ip>"
-	preauth  bool   // message must end with "[preauth]" (else it is not a failure)
+	format   FormatID // its rule in Formats
+	phrase   []byte   // must start the message
+	fromForm bool     // peer is written as "from <ip>"
+	preauth  bool     // message must end with "[preauth]" (else it is not a failure)
 	reason   uint16
 	score    int16
 }
 
 var sshForms = []sshForm{
-	{phrase: []byte("Failed password for "), fromForm: true, reason: ReasonSSHFailedPassword, score: 10},
-	{phrase: []byte("Invalid user "), fromForm: true, reason: ReasonSSHInvalidUser, score: 15},
-	{phrase: []byte("Disconnected from "), preauth: true, reason: ReasonSSHPreauth, score: 20},
-	{phrase: []byte("error: maximum authentication attempts exceeded for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
-	{phrase: []byte("Too many authentication failures for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
-	{phrase: []byte("Disconnecting authenticating user "), reason: ReasonSSHTooManyFailures, score: 30},
-	{phrase: []byte("Disconnecting invalid user "), reason: ReasonSSHTooManyFailures, score: 30},
-	{phrase: []byte("Connection closed by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
-	{phrase: []byte("Connection reset by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+	{format: FormatSSHFailedPassword, phrase: []byte("Failed password for "), fromForm: true, reason: ReasonSSHFailedPassword, score: 10},
+	{format: FormatSSHInvalidUser, phrase: []byte("Invalid user "), fromForm: true, reason: ReasonSSHInvalidUser, score: 15},
+	{format: FormatSSHDisconnected, phrase: []byte("Disconnected from "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+	{format: FormatSSHMaxAttempts, phrase: []byte("error: maximum authentication attempts exceeded for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
+	{format: FormatSSHTooMany, phrase: []byte("Too many authentication failures for "), fromForm: true, reason: ReasonSSHTooManyFailures, score: 30},
+	{format: FormatSSHDisconnectingAuth, phrase: []byte("Disconnecting authenticating user "), reason: ReasonSSHTooManyFailures, score: 30},
+	{format: FormatSSHDisconnectingInvalid, phrase: []byte("Disconnecting invalid user "), reason: ReasonSSHTooManyFailures, score: 30},
+	{format: FormatSSHConnectionClosed, phrase: []byte("Connection closed by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
+	{format: FormatSSHConnectionReset, phrase: []byte("Connection reset by authenticating user "), preauth: true, reason: ReasonSSHPreauth, score: 20},
 }
 
 var (
@@ -229,7 +230,7 @@ func (d *SSHDetector) detectSource(src Source, line []byte) Result {
 		return rejected(RejectAmbiguousPeer)
 	}
 	user := sshUser(msg, f, tokStart)
-	v := Verdict{IP: addr, Reason: f.reason, ScoreDelta: f.score, User: user, Service: "ssh"}
+	v := Verdict{IP: addr, Format: f.format, Reason: f.reason, ScoreDelta: f.score, User: user, Service: "ssh"}
 	if f.reason == ReasonSSHFailedPassword {
 		userSeg := msg[len(f.phrase):tokStart]
 		if bytes.HasPrefix(userSeg, sshInvalidUserPfx) {

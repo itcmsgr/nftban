@@ -453,7 +453,7 @@ nftban_login_digest_send() {
     fi
 
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     local timestamp
     # Use timestamp library with graceful fallback
     if declare -f nftban_timestamp_local &>/dev/null; then
@@ -613,7 +613,7 @@ nftban_login_send_alert() {
     fi
 
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     local timestamp
     # Use timestamp library with graceful fallback
     if declare -f nftban_timestamp_date &>/dev/null && declare -f nftban_timestamp_time &>/dev/null; then

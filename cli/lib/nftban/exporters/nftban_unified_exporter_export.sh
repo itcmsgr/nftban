@@ -258,7 +258,7 @@ export_zabbix() {
         return 1
     fi
 
-    [[ "$hostname" == "auto" ]] && hostname=$(hostname -f 2>/dev/null || hostname)
+    [[ "$hostname" == "auto" ]] && hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
 
     # Check transport: require nc or ncat for Zabbix trapper protocol
     if ! command -v nc &>/dev/null && ! command -v ncat &>/dev/null; then
@@ -415,7 +415,7 @@ export_connectors() {
     local timestamp
     timestamp=$(date -Iseconds)
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
 
     # Build JSON payload once
     # Skip string metrics (|STRING|) and metrics with labels for clean JSON
@@ -593,7 +593,7 @@ export_portal() {
     fi
     if [[ -z "$host_key" ]]; then
         local hostname mac
-        hostname=$(hostname -f 2>/dev/null || hostname)
+        hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
         mac=$(ip link show 2>/dev/null | awk '/link\/ether/ {print $2; exit}' || echo "00:00:00:00:00:00")
         host_key=$(echo -n "${mac}${hostname}" | sha256sum | cut -d' ' -f1)
     fi
@@ -601,7 +601,7 @@ export_portal() {
     local timestamp hostname fqdn primary_ip primary_if
     timestamp=$(date -Iseconds)
     hostname=$(hostname -s 2>/dev/null || hostname)
-    fqdn=$(hostname -f 2>/dev/null || hostname)
+    fqdn=$(timeout 2 hostname -f 2>/dev/null || hostname)
     # (awk reads to the end — no early exit downstream of a pipe under pipefail)
     primary_ip=$(ip route get 1 2>/dev/null | awk '!d{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); d=1; break}}')
     primary_if=$(ip route get 1 2>/dev/null | awk '!d{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); d=1; break}}')

@@ -53,6 +53,7 @@ declare -g -A NFTBAN_FHS_STATUS=()       # key: path -> "OK|ERROR|WARNING"
 # subscript an associative key (string), and the existing fallback handles
 # the "not populated yet" case.
 declare -g -A NFTBAN_FHS_ACTUAL=()       # key: path -> actual filesystem state ("perms|owner|group") or empty
+declare -g -A _NFTBAN_FHS_STAT=()         # key: path -> "perms|owner|group", filled by nftban_fhs_check_all for its own loop
 declare -g NFTBAN_FHS_TIMESTAMP
 NFTBAN_FHS_TIMESTAMP="$(date --iso-8601=seconds)"
 declare -g NFTBAN_FHS_OUTPUT_FORMAT="${NFTBAN_FHS_OUTPUT_FORMAT:-table}"
@@ -166,9 +167,13 @@ nftban_fhs_check_directory() {
 
     # Get actual values
     local act_perms act_owner act_group
-    act_perms="$(nftban_fhs_get_perms "$path")"
-    act_owner="$(nftban_fhs_get_owner "$path")"
-    act_group="$(nftban_fhs_get_group "$path")"
+    if [[ -n "${_NFTBAN_FHS_STAT[$path]:-}" ]]; then
+        IFS='|' read -r act_perms act_owner act_group <<< "${_NFTBAN_FHS_STAT[$path]}"
+    else
+        act_perms="$(nftban_fhs_get_perms "$path")"
+        act_owner="$(nftban_fhs_get_owner "$path")"
+        act_group="$(nftban_fhs_get_group "$path")"
+    fi
 
     # v1.229.15: record what was actually observed. The HTML and JSON reports
     # read NFTBAN_FHS_ACTUAL[$path]; until now nothing ever wrote to it, so the
@@ -218,11 +223,21 @@ nftban_fhs_check_all() {
 
     nftban_fhs_define_directories
 
-    local path
+    # v1.243: one stat for all directories. It names only the paths it could read; any other path is
+    # read on its own below, as before.
+    local path act
+    _NFTBAN_FHS_STAT=()
+    while IFS= read -r act; do
+        [[ "$act" == *"|"*"|"*"|"* ]] || continue
+        path="${act#*|*|*|}"
+        _NFTBAN_FHS_STAT["$path"]="${act%"|$path"}"
+    done < <(stat -c '%a|%U|%G|%n' "${!NFTBAN_FHS_DIRECTORIES[@]}" 2>/dev/null || true)
+
     for path in "${!NFTBAN_FHS_DIRECTORIES[@]}"; do
         # Ignore return value - missing/incorrect directories are tracked in NFTBAN_FHS_STATUS
         nftban_fhs_check_directory "$path" || true
     done
+    _NFTBAN_FHS_STAT=()
 }
 
 # =============================================================================
@@ -591,7 +606,7 @@ nftban_fhs_generate_html_report() {
 
     # Get system info
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname)
     local server_ip
     server_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "N/A")
     local current_date

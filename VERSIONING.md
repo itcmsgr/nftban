@@ -23,7 +23,8 @@ VERSION file (1.0.5)
 1.0.5
 ```
 
-That's it! One file, one line, one truth.
+The release date is in `VERSION_DATE` (`YYYY-MM-DD`). The release workflow checks that `VERSION`,
+`VERSION_DATE` and `CHANGELOG.md` agree.
 
 ## Making a Release
 
@@ -43,14 +44,17 @@ That's it! One file, one line, one truth.
 ./scripts/bump-version.sh 1.2.3
 ```
 
+The script writes `VERSION` and `VERSION_DATE`.
+
 ### Option 2: Manual Update
 
 ```bash
-# Edit VERSION file
+# Edit the VERSION and VERSION_DATE files
 echo "1.0.6" > VERSION
+date -u +%F > VERSION_DATE
 
 # Commit
-git add VERSION
+git add VERSION VERSION_DATE
 git commit -m "chore: Bump version to 1.0.6"
 ```
 
@@ -60,16 +64,18 @@ git commit -m "chore: Bump version to 1.0.6"
 # After bumping version, create a tag
 git tag v1.0.6 -m "Release v1.0.6"
 
-# Push tag (triggers GitHub release workflow)
+# Push tag (triggers the release workflow)
 git push origin v1.0.6
 ```
 
 **The release workflow automatically:**
 1. Reads version from `VERSION` file
 2. Builds all packages
-3. Creates GitHub Release
-4. Uploads packages to release
-5. Makes them available at download URLs
+3. Creates a **draft** GitHub Release
+4. Uploads packages to the draft
+
+The draft is not public. The manual workflow `release-publish.yml` publishes it after the acceptance
+checks; it builds and uploads nothing.
 
 ## No More Manual Updates!
 
@@ -222,7 +228,8 @@ publish under a level the contents no longer justify.
 
 **Before each release:**
 1. `./scripts/bump-version.sh patch` (or minor/major)
-2. `git add VERSION && git commit -m "chore: Bump version to X.Y.Z"`
+2. Update `CHANGELOG.md`, then `git add VERSION VERSION_DATE CHANGELOG.md && git commit -m "chore: Bump version to X.Y.Z"`
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`
+4. After the acceptance checks, run `release-publish.yml`
 
-**That's it!** All packages will be built with the correct version automatically.
+All packages will be built with the correct version automatically.

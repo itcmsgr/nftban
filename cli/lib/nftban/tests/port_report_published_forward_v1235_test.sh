@@ -160,8 +160,9 @@ t="$(env -i PATH="$SB/bin:/usr/bin:/bin" FIX="$d" MOD="$MOD" bash -c '
     nftban_port_render_table
 ' 2>&1 || true)"
 row="$(grep -E '^5432 ' <<<"$t" || true)"
-[[ "$row" == *UNKNOWN* && "$row" != *NO-RULE* && "$row" == *"NFTBan verdict UNKNOWN"* ]] \
-    && ok "P8 table view: firewall column UNKNOWN, detail carries the forward verdict" || no "P8 table row" "${row:-<no 5432 row>}"
+t="${t//$'\n'/ }"
+[[ "$row" == *UNKNOWN* && "$row" != *"NO RULE"* && "$row" != *BLOCKED* && "$t" == *"5432/tcp: published by "*"NFTBan verdict UNKNOWN"* ]] \
+    && ok "P8 table view: firewall column UNKNOWN, a line below carries the forward verdict" || no "P8 table row" "${row:-<no 5432 row>}"
 
 # P12-P14 (v1.241 Y1-b): Docker with iptables-nft writes the DNAT target as an xt expression.
 # Real shape (Docker 29, nft 1.0.9 and 1.1.6): match(iifname != bridge), match(tcp dport N),

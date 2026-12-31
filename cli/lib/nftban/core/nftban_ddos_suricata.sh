@@ -341,10 +341,10 @@ _nftban_ddos_suricata_calculate_score() {
     esac
 
     # Bonus for specific attack types
-    if echo "$signature" | grep -qi "syn.*flood"; then
+    if echo "$signature" | grep -i >/dev/null "syn.*flood"; then
         score=$(echo "$score + ${DDOS_SURICATA_SCORE_SYN_FLOOD:-0.15}" | bc -l)
     fi
-    if echo "$signature" | grep -qi "amplification\|reflection"; then
+    if echo "$signature" | grep -i >/dev/null "amplification\|reflection"; then
         score=$(echo "$score + ${DDOS_SURICATA_SCORE_AMPLIFICATION:-0.20}" | bc -l)
     fi
 
@@ -375,7 +375,7 @@ _nftban_ddos_suricata_calculate_score() {
             local country
             country=$(nftban_geoip_lookup "$ip" 2>/dev/null)
             # High-risk countries (configurable)
-            if echo "$country" | grep -qE "^(CN|RU|KP|IR)$"; then
+            if echo "$country" | grep -E >/dev/null "^(CN|RU|KP|IR)$"; then
                 score=$(echo "$score + $DDOS_SURICATA_SCORE_HIGH_RISK_GEO" | bc -l)
             fi
         fi
@@ -458,7 +458,7 @@ _nftban_ddos_suricata_process_alerts() {
         [[ -z "$ip" ]] && continue
 
         # Skip private/local IPs
-        if echo "$ip" | grep -qE "^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)"; then
+        if echo "$ip" | grep -E >/dev/null "^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)"; then
             continue
         fi
 

@@ -309,7 +309,9 @@ func (m *Module) Start(ctx context.Context) error {
 
 	// Enable DDoS protection
 	if err := m.enable(); err != nil {
+		m.mu.Lock()
 		m.status.RecordError(err)
+		m.mu.Unlock()
 		// Don't fail start, just log
 	}
 
@@ -329,13 +331,14 @@ func (m *Module) Start(ctx context.Context) error {
 		}
 	}
 
-	// Start periodic check goroutine
+	// Start periodic check goroutine (it can change m.mode)
+	mode := m.mode
 	go m.runPeriodicCheck(ctx)
 
 	// Publish module start event
 	m.bus.Publish(eventbus.NewEvent(eventbus.EventModuleStart, ModuleName).
 		WithMessage("DDoS protection module started").
-		WithData("mode", m.mode))
+		WithData("mode", mode))
 
 	return nil
 }
@@ -416,20 +419,25 @@ func (m *Module) Status() module.Status {
 	return status
 }
 
-// detectMode detects the current DDoS protection mode
+// detectMode detects the current DDoS protection mode. It runs in the periodic check too, so
+// the fields that Status() reads are set under m.mu (v1.243), never while a script runs.
 func (m *Module) detectMode() {
 	scriptPath := getDDOSScript()
 	// VULN-20: quote path via $1
 	out, err := procenv.Command("bash", "-c", "source \"$1\" && nftban_ddos_get_mode", "_", scriptPath).Output()
 	if err != nil {
+		m.mu.Lock()
 		m.mode = "classic" // Default fallback
+		m.mu.Unlock()
 		return
 	}
-	m.mode = strings.TrimSpace(string(out))
+	mode := strings.TrimSpace(string(out))
 
 	// Check Suricata availability
 	out, _ = procenv.Command("bash", "-c", "source \"$1\" && nftban_ddos_suricata_available && echo yes || echo no", "_", scriptPath).Output()
-	m.suricataAvail = strings.TrimSpace(string(out)) == "yes"
+	m.mu.Lock()
+	m.mode, m.suricataAvail = mode, strings.TrimSpace(string(out)) == "yes"
+	m.mu.Unlock()
 }
 
 // runReconcile invokes the shell reconcile root (nftban_ddos_reconcile). It is

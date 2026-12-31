@@ -137,6 +137,11 @@ install_package() {
             apt-get install -y prometheus-node-exporter
             ;;
 
+        opensuse-leap|sles)
+            info "Installing golang-github-prometheus-node_exporter..."
+            zypper --non-interactive install golang-github-prometheus-node_exporter
+            ;;
+
         *)
             error "Unsupported distribution: $distro"
             error "Please use --method binary for manual installation"
@@ -480,7 +485,7 @@ main() {
     # Determine installation method
     if [[ -z "$method" ]]; then
         case "$distro" in
-            fedora|rhel|centos|rocky|almalinux|debian|ubuntu)
+            fedora|rhel|centos|rocky|almalinux|debian|ubuntu|opensuse-leap|sles)
                 method="package"
                 info "Using package installation (recommended)"
                 ;;

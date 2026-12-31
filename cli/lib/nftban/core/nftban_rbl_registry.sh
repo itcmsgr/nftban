@@ -320,7 +320,7 @@ nftban_rbl_registry_test_zone() {
     st="$(printf '%s\n' "$out" | sed -n 's/.*status: \([A-Z]*\),.*/\1/p' | head -1)"
     case "$st" in
         NOERROR)
-            if printf '%s\n' "$out" | grep -qE '[[:space:]]IN[[:space:]]+A[[:space:]]+127\.'; then printf 'LISTED_TESTPOINT'; else printf 'REACHABLE_NOANSWER'; fi ;;
+            if printf '%s\n' "$out" | grep -E >/dev/null '[[:space:]]IN[[:space:]]+A[[:space:]]+127\.'; then printf 'LISTED_TESTPOINT'; else printf 'REACHABLE_NOANSWER'; fi ;;
         NXDOMAIN) printf 'CLEAN' ;;
         REFUSED)  printf 'REFUSED' ;;
         SERVFAIL) printf 'SERVFAIL' ;;

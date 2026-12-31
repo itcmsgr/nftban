@@ -1206,7 +1206,7 @@ nftban_ddos_status() {
             # Explain WHY it's not available (same pattern as portscan)
             if ! type -t nftban_ddos_suricata_binary_exists &>/dev/null || ! nftban_ddos_suricata_binary_exists; then
                 echo "  Reason:    Binary not installed"
-                echo "  Fix:       apt install suricata / dnf install suricata"
+                echo "  Fix:       apt install suricata / dnf install suricata (openSUSE Leap 16.1: only in the repository server:monitoring)"
             elif ! type -t nftban_ddos_suricata_service_running &>/dev/null || ! nftban_ddos_suricata_service_running; then
                 echo "  Reason:    Service not running"
                 echo "  Fix:       systemctl start suricata"

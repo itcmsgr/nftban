@@ -46,7 +46,7 @@ func TestLoginWhitelistKeys_NotReadByNftband_v1241(t *testing.T) {
 		if err := os.WriteFile(paths[0], []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		want := *DefaultConfig()
+		want := *fixedLimits(New()).config
 		want.Enabled = true
 		for _, p := range paths { // exactly loadConfig's loop
 			if data, err := os.ReadFile(p); err == nil {

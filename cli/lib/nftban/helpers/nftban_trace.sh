@@ -192,7 +192,7 @@ nftban_trace_find_orphans() {
 
     for trace_id in $start_ids; do
         # Check if this trace has an END
-        if ! echo "$end_ids" | grep -q "^${trace_id}$"; then
+        if ! echo "$end_ids" | grep >/dev/null "^${trace_id}$"; then
             # Found orphan - check age
             local trace_time
             trace_time=$(grep "\[${trace_id}\]" "$trace_log" | head -1 | sed 's/\[\([^]]*\)\].*/\1/')

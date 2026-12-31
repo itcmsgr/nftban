@@ -28,7 +28,8 @@ INTEG="$ROOT/cli/lib/nftban/tests/test_distro_integration.sh"
 PARSER="$ROOT/cli/lib/nftban/lib/nftban_distro_config.sh"
 FIXTURES="$ROOT/etc/nftban/distros"
 # v1.239: 21 -> 23 (rhel-9.conf, rhel-10.conf added deliberately; RHEL-DISTRO-CONFIG).
-EXPECTED_POPULATION=23
+# v1.243: 23 -> 25 (opensuse-leap-16.conf, sles-16.conf added deliberately; SUSE support).
+EXPECTED_POPULATION=25
 P=0; F=0
 ok(){ printf '  [PASS] %s\n' "$1"; P=$((P+1)); }
 bad(){ printf '  [FAIL] %s\n' "$1"; F=$((F+1)); }

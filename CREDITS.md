@@ -142,7 +142,7 @@ Usage: FORMAT SUPPORT. All are optional. Licence: not stated in this repository.
 
 Usage: BUILD AND TEST. Source: `.github/workflows/`. Licence: not stated in this repository.
 
-- Build systems: AlmaLinux, Debian, Rocky Linux and Ubuntu container images
+- Build systems: AlmaLinux, Debian, Rocky Linux and Ubuntu container images; from v1.243 also openSUSE Leap
 - Checks: actionlint, CodeQL, Dependency Review, gitleaks, gosec, govulncheck, lychee,
   OpenSSF Scorecard, OSV-Scanner, REUSE (FSFE), Semgrep, ShellCheck, shfmt, Socket, staticcheck,
   Trivy, yamllint

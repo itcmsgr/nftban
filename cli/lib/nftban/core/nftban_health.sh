@@ -711,6 +711,10 @@ nftban_health_check_all() {
     # Read by the renderers: nothing wrong was found, but nothing protects either.
     export NFTBAN_HEALTH_SWITCHED_OFF=$_NFTBAN_HEALTH_OFF
 
+    # The one long part of health brief, summary, diagnostics, nagios and status --json.
+    local _progress=0
+    if declare -F nftban_progress_start >/dev/null 2>&1; then nftban_progress_start "health checks" && _progress=1; fi
+
     # Run core checks
     nftban_health_check_binaries || { ((errors++)) || true; }
     nftban_health_check_binary_integrity || { ((errors++)) || true; }
@@ -794,6 +798,8 @@ nftban_health_check_all() {
     nftban_health_check_v030_helpers 2>/dev/null || true
     nftban_health_check_bash_completion 2>/dev/null || true
     nftban_health_check_pro 2>/dev/null || true
+
+    (( _progress == 0 )) || nftban_progress_end
 
     # Auto-heal if requested
     if [[ "$auto_heal" == "1" ]] && [[ $errors -gt 0 || $warnings -gt 0 ]]; then

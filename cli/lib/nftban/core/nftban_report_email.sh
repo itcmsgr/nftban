@@ -131,7 +131,7 @@ nftban_report_email_generate() {
 
     # Get hostname and date
     local hostname
-    hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
+    hostname=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || uname -n)
     local date_now
     date_now=$(date '+%Y-%m-%d %H:%M')
     local report_id

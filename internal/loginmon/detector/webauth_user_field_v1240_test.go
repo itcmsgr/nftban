@@ -132,20 +132,20 @@ func TestWebAuth401_NormalLoginsNeverBan(t *testing.T) {
 	if !ok || st.Score != scoreHTTP401 || st.Detections != 1 {
 		t.Fatalf("wrong password: state=%+v ok=%v, want score %d, 1 detection", st, ok, scoreHTTP401)
 	}
-	// Continue to the threshold: 6 × 8 = 48 ≥ 45 → ban on the 6th wrong password, same IP.
+	// Continue to the threshold: 9 × 8 = 72 ≥ 70 → ban on the 9th wrong password, same IP.
 	var ban *BanAction
 	n := 1
 	for ban == nil && n < 20 {
 		ban = feed(apacheWrongPass)
 		n++
 	}
-	if ban == nil || ban.IP != netip.MustParseAddr("203.0.113.11") || n != 6 {
-		t.Fatalf("ban=%+v after %d wrong passwords, want a ban of 203.0.113.11 at the 6th", ban, n)
+	if ban == nil || ban.IP != netip.MustParseAddr("203.0.113.11") || n != 9 {
+		t.Fatalf("ban=%+v after %d wrong passwords, want a ban of 203.0.113.11 at the 9th", ban, n)
 	}
 }
 
 // Each attempt counts once: a cPanel /login/ 401 (even with a user in the field) is the panel
-// detector's (+20) and never also WebAuth's; a Roundcube form login answered 401 has no
+// detector's and never also WebAuth's; a Roundcube form login answered 401 has no
 // Basic-auth user ('-') so the web access log adds nothing next to the Roundcube detector.
 func TestWebAuth401_CountedOnceWithPanel(t *testing.T) {
 	r := NewRegistry()
@@ -154,8 +154,8 @@ func TestWebAuth401_CountedOnceWithPanel(t *testing.T) {
 		`203.0.113.20 - someuser [09/Dec/2026:08:00:00 -0000] "POST /login/?login_only=1 HTTP/1.1" 401 0 "-" "x"`,
 	} {
 		res := r.DetectFrom(SourceCPanelAccess, []byte(l))
-		if !res.Matched || res.Verdict.Reason != ReasonCPanelLogin || res.Verdict.ScoreDelta != 20 {
-			t.Errorf("cPanel /login/ 401: %+v, want one cpanel verdict (+20)", res)
+		if !res.Matched || res.Verdict.Reason != ReasonCPanelLogin || res.Verdict.ScoreDelta != scorePanelFail {
+			t.Errorf("cPanel /login/ 401: %+v, want one cpanel verdict (+%d)", res, scorePanelFail)
 		}
 		if v, ok := NewWebAuthDetector().Detect([]byte(l)); ok {
 			t.Errorf("WebAuth also matched the cPanel login line: %+v", v)

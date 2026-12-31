@@ -731,7 +731,7 @@ _collect_system() {
 
     _safe_cmd "$sys_dir/uname.txt" "Kernel info (uname)" uname -a
     _safe_cmd "$sys_dir/os-release.txt" "OS release" cat /etc/os-release
-    _safe_cmd "$sys_dir/hostname.txt" "Hostname" hostname -f
+    _safe_cmd "$sys_dir/hostname.txt" "Hostname" timeout 2 hostname -f
     _safe_cmd "$sys_dir/uptime.txt" "Uptime" uptime
     _safe_cmd "$sys_dir/date.txt" "System time" date -Iseconds
 
@@ -1912,7 +1912,7 @@ _collect_firewall_conflicts() {
             all_tables=$(nft list tables 2>/dev/null) || all_tables=""
             local ghost_candidates=("ip filter" "ip6 filter" "ip nat" "ip6 nat" "ip mangle" "ip6 mangle" "ip security" "ip6 security" "inet firewalld" "inet filter")
             for gt in "${ghost_candidates[@]}"; do
-                if echo "$all_tables" | grep -qF "table $gt"; then
+                if echo "$all_tables" | grep -F >/dev/null "table $gt"; then
                     echo "  FOUND: $gt"
                 else
                     echo "  clean: $gt"
@@ -2251,6 +2251,9 @@ _collect_boot_safety() {
         elif [[ -f /etc/nftables.conf ]]; then
             echo "Source: /etc/nftables.conf"
             grep -n 'include.*nftban' /etc/nftables.conf 2>/dev/null || echo "No nftban include found"
+        elif [[ -f /etc/nftables/rules/main.nft ]]; then
+            echo "Source: /etc/nftables/rules/main.nft"
+            grep -n 'include.*nftban' /etc/nftables/rules/main.nft 2>/dev/null || echo "No nftban include found"
         fi
         echo ""
 
@@ -2347,6 +2350,8 @@ _collect_postinst_history() {
             dnf history list 2>/dev/null | head -20 || echo "dnf history unavailable"
         elif command -v yum &>/dev/null; then
             yum history list 2>/dev/null | head -20 || echo "yum history unavailable"
+        elif [[ -r /var/log/zypp/history ]]; then
+            grep -i nftban /var/log/zypp/history | tail -20 || echo "No nftban entries in the zypper history"
         fi
         echo ""
 
@@ -2606,7 +2611,7 @@ _cmd_support_bundle() {
 
         # Prepare email body
         local hostname_val
-        hostname_val="$(hostname -f 2>/dev/null || hostname)"
+        hostname_val="$(timeout 2 hostname -f 2>/dev/null || hostname)"
         local email_body gen_ts
         gen_ts="$(date -Iseconds)"
         email_body=$(cat <<EOF

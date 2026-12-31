@@ -178,7 +178,7 @@ nftban_geoip_cmd_lookup() {
         echo "" >&2
         echo "Solutions:" >&2
         echo "  1. Install full NFTBan package:" >&2
-        echo "     dnf install nftban  (or: apt install nftban)" >&2
+        echo "     dnf install nftban  (or: apt install nftban; SUSE: zypper install --force <the nftban .rpm file>)" >&2
         echo "" >&2
         echo "  2. Check if binary exists:" >&2
         echo "     ls -la ${NFTBAN_LIB_DIR}/bin/nftban-core" >&2
@@ -262,7 +262,7 @@ nftban_geoip_cmd_status() {
         echo "" >&2
         echo "Solutions:" >&2
         echo "  1. Install full NFTBan package:" >&2
-        echo "     dnf install nftban  (or: apt install nftban)" >&2
+        echo "     dnf install nftban  (or: apt install nftban; SUSE: zypper install --force <the nftban .rpm file>)" >&2
         echo "" >&2
         echo "  2. Check if binary exists:" >&2
         echo "     ls -la ${NFTBAN_LIB_DIR}/bin/nftban-core" >&2
@@ -343,7 +343,7 @@ nftban_geoip_cmd_update() {
         echo "" >&2
         echo "Solutions:" >&2
         echo "  1. Install full NFTBan package:" >&2
-        echo "     dnf install nftban  (or: apt install nftban)" >&2
+        echo "     dnf install nftban  (or: apt install nftban; SUSE: zypper install --force <the nftban .rpm file>)" >&2
         echo "" >&2
         echo "  2. Check if binary exists:" >&2
         echo "     ls -la ${NFTBAN_LIB_DIR}/bin/nftban-core" >&2

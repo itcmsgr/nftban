@@ -10,7 +10,7 @@
 # meta:version="1.0.0"
 # meta:owner="Antonios Voulvoulis <contact@nftban.com>"
 # meta:created_date="2026-12-20"
-# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: an EXPOSED row says 'local view; external reachability not tested', never 'Publicly reachable' / 'Effective Reachability'. U15: a row with no listener shows the registered name in parentheses (PROCESS '-' stays the authority). U5: sections are numbered in the order shown (1,2,3 by default; outbound alone = 1) and counts say port/protocol entries, not rules. U4: --active omits rows with no listener from the exposure section with a 'Hidden: N' footer; NFTBAN_PORT_COLLAPSE_RANGES (no reader) is removed. Set PRP_SUBJECT_ROOT to an older tree: the U3, U7, U15a, U5a-c and U4a,b,d arms FAIL there."
+# meta:description="v1.241 UX-L1 (ux_reconciliation_v1241.md). Drives the REAL core/nftban_report_port.sh (its own IFS=$'\\n\\t' plane) against a stub nft that joins its arguments like the real nft (documentation data only). U3: the configured out-port list has no TAB, is headed 'not enforced: policy accept' in learning mode, the advice names 'nftban egress audit' and no longer says to uncomment log lines, and an unreadable output chain is UNKNOWN, not Learning. U7: the overview says that the external check is NOT VERIFIED, never 'Publicly reachable' / 'Effective Reachability'. U15: a row with no listener shows the registered name in parentheses (PROCESS '-' stays the authority). U5: every section is there once and in order, and counts are port/protocol entries, not rules. U4: --active omits rows with no listener from the exposure section with a 'Hidden: N' footer (words of the v1.243 screen); NFTBAN_PORT_COLLAPSE_RANGES (no reader) is removed. Set PRP_SUBJECT_ROOT to an older tree: the U3, U7, U15a, U5a-c and U4a,b,d arms FAIL there."
 # meta:inventory.files="cli/lib/nftban/core/nftban_report_port.sh"
 # meta:inventory.binaries="bash,mktemp"
 # meta:inventory.env_vars="PRP_SUBJECT_ROOT"
@@ -112,13 +112,13 @@ table(){
 LISTEN22='NFTBAN_PORT_LISTEN_MAP["tcp_22_ipv4"]="sshd"; NFTBAN_PORT_BIND_ADDR["tcp_22_ipv4"]="0.0.0.0"'
 t="$(table "$RS" "$LISTEN22")"
 row="$(grep -E '^22 ' <<<"$t" || true)"
-[[ "$row" == *EXPOSED* && "$row" == *"external reachability not tested"* ]] && ok "U7a EXPOSED row: local view, external reachability not tested" || no "U7a row" "${row:-<no 22 row>}"
+[[ "$row" == *LISTENING* && "$t" == *"NOT VERIFIED (this report looks from inside the server)"* ]] && ok "U7a LISTENING row; the external check is NOT VERIFIED" || no "U7a row" "${row:-<no 22 row>}"
 [[ "$t" != *"Publicly reachable"* && "$t" != *"Effective Reachability"* ]] && ok "U7b no 'Publicly reachable' / 'Effective Reachability' anywhere" || no "U7b reachability wording still present"
-[[ "$t" == *"SERVICE EXPOSURE (local view)"* ]] && ok "U7c section 1 is titled 'local view'" || no "U7c title"
+[[ "$t" != *EXPOSED* && "$t" != *INTERNAL* ]] && ok "U7c no alarm word for a normal service" || no "U7c alarm word"
 
 echo "[U15] service name without a listener"
 # tcp 22 allowed, nothing listening: the name is the registered one, not an installed service.
-t="$(table "$RS" ":")"
+t="$(table "$RS" "NFTBAN_PORT_FULL=1")"
 row="$(grep -E '^22 ' <<<"$t" || true)"
 IFS=' ' read -r -a f <<<"$row" || true
 [[ "${f[2]:-}" == "(SSH)" || "${f[2]:-}" == "(ssh)" ]] && ok "U15a no listener: SERVICE shows '(registered name)'" || no "U15a service column" "${row:-<no 22 row>}"
@@ -128,13 +128,13 @@ row="$(grep -E '^22 ' <<<"$t" || true)"
 IFS=' ' read -r -a f <<<"$row" || true
 [[ "${f[2]:-}" != \(* && "${f[3]:-}" == sshd ]] && ok "U15c with a listener: plain service name, PROCESS sshd" || no "U15c listener row" "$row"
 
-echo "[U5] section numbers follow what is shown; entries, not rules"
+echo "[U5] sections in order; entries, not rules"
 t="$(table "$RS" ":")"
-s="$(grep -oE 'SECTION [0-9]+: [A-Z -]+' <<<"$t" | sed 's/ *$//' | tr '\n' ';' || true)"
-[[ "$s" == "SECTION 1: SERVICE EXPOSURE;SECTION 2: OUTBOUND FIREWALL POLICY;SECTION 3: PER-IP ACCESS RULES;" ]] \
-    && ok "U5a default view numbered 1,2,3 (no gap for the hidden inbound section)" || no "U5a numbering" "$s"
-[[ "$t" == *"1 port/protocol entries are allowed by NFTBan with no running service"* && "$t" != *"firewall rule(s) allow ports"* ]] \
-    && ok "U5b UNUSED note counts port/protocol entries, not rules" || no "U5b note" "$(grep -E 'NOTE' <<<"$t" || true)"
+s="$(grep -B1 -E '^(─)+$' <<<"$t" | grep -E '^[A-Z]' | tr '\n' ';' || true)"
+[[ "$s" == "PORT OVERVIEW;INBOUND SERVICES;CONFIGURED PORT RANGES;ALLOWED, NO LISTENER NOW;OUTBOUND POLICY;PER-IP ACCESS RULES;EXPORTS;NOTES;" ]] \
+    && ok "U5a default view: every section, once, in order" || no "U5a numbering" "$s"
+[[ "$(grep -E '^  (allowed, no listener|total) ' <<<"$t" | tr -s ' ' | tr '\n' ';')" == " allowed, no listener 1; total 1;" ]] \
+    && ok "U5b the overview counts port/protocol entries" || no "U5b overview" "$(grep -E '^  ' <<<"$t" || true)"
 t="$(table "$RS" "NFTBAN_PORT_SECTION=outbound")"
 [[ "$t" == *"SECTION 1: OUTBOUND FIREWALL POLICY"* && "$t" == *"Total outbound port/protocol entries allowed: 0"* ]] \
     && ok "U5c outbound-only view: SECTION 1, total counts entries" || no "U5c outbound view" "$(grep -E 'SECTION|Total' <<<"$t" || true)"
@@ -148,10 +148,10 @@ R2="$(mk ruleset2)"
 printf 'table ip nftban {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 22 accept\n\t\ttcp dport 8080 accept\n\t}\n}\n' > "$R2/text"
 cp "$RS/json" "$R2/json"
 t="$(table "$R2" "$LISTEN22; NFTBAN_PORT_ACTIVE_ONLY=1")"
-[[ -n "$(grep -E '^22 ' <<<"$t" || true)" && -z "$(grep -E '^8080 ' <<<"$t" || true)" ]] && ok "U4a --active: listener row kept, UNUSED 8080 row omitted" || no "U4a rows" "$(grep -E '^(22|8080) ' <<<"$t" || true)"
-[[ "$t" == *"Hidden: 1 (no listener; --active)"* ]] && ok "U4b footer: Hidden: 1" || no "U4b footer" "$(grep -E 'Total:' <<<"$t" || true)"
+[[ -n "$(grep -E '^22 ' <<<"$t" || true)" && -z "$(grep -E '^8080 ' <<<"$t" || true)" ]] && ok "U4a --active: listener row kept, no 8080" || no "U4a rows" "$(grep -E '^(22|8080) ' <<<"$t" || true)"
+[[ "$t" == *"Hidden: 1 (no listener; --active)"* ]] && ok "U4b footer: Hidden: 1" || no "U4b footer" "$(grep -E 'Hidden:' <<<"$t" || true)"
 t="$(table "$R2" "$LISTEN22")"
-[[ -n "$(grep -E '^8080 ' <<<"$t" || true)" && "$t" != *"Hidden:"* ]] && ok "U4c default view: 8080 shown, no Hidden footer" || no "U4c default" "$(grep -E '^(22|8080) |Total:' <<<"$t" || true)"
+[[ -n "$(grep -E '^TCP +8080$' <<<"$t" || true)" && "$t" != *"Hidden:"* ]] && ok "U4c default view: 8080 shown, no Hidden footer" || no "U4c default" "$(grep -E '^(22|8080) |Total:' <<<"$t" || true)"
 c="$(env -i PATH="/usr/bin:/bin" MOD="$MOD" bash -c 'source "$MOD"; declare -p NFTBAN_PORT_COLLAPSE_RANGES >/dev/null 2>&1 && echo defined || echo absent' 2>/dev/null || true)"
 [[ "$c" == absent ]] && ok "U4d NFTBAN_PORT_COLLAPSE_RANGES (no reader) is gone" || no "U4d dead key still defined" "$c"
 

@@ -113,7 +113,7 @@ nftban_snapshot_create() {
         local _ver
         _ver=$(tr -d '[:space:]' < "${NFTBAN_LIB_DIR:-/usr/lib/nftban}/VERSION" 2>/dev/null) || _ver=""
         echo "  \"version\": \"${_ver:-unknown}\","
-        echo "  \"hostname\": \"$(hostname -f 2>/dev/null || hostname)\","
+        echo "  \"hostname\": \"$(timeout 2 hostname -f 2>/dev/null || hostname)\","
 
         # NFT stats (v1.18.0: use ip/ip6 tables, not inet)
         # v1.241 R4/R7 (OPEN_NFT_TRUTH_AND_COUNT_SINGLE_AUTHORITY): `grep -c "elements"`

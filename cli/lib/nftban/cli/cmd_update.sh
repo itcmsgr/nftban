@@ -655,7 +655,7 @@ _cmd_update_main_locked() {
 
     # Log context for audit trail
     local _update_hostname
-    _update_hostname=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
+    _update_hostname=$(timeout 2 hostname -f 2>/dev/null || hostname 2>/dev/null || echo "unknown")
     _update_log INFO "=== Update started on ${_update_hostname} ==="
     _update_log INFO "From: v${current_version} | Type: ${install_type} | Source: ${source}"
     local _update_start_seconds=$SECONDS
@@ -2088,7 +2088,10 @@ _cmd_update_verify() {
     local _health_exit=0
     # v1.240: read-only protection truth (exit 0 protected/idle/converging, 1 degraded, 2 down);
     # the --auto-heal it used to pass was ignored, so the check names what it is.
+    local _vf_wait=0
+    if declare -F nftban_progress_start >/dev/null && nftban_progress_start "health check"; then _vf_wait=1; fi
     nftban health check --cache-status &>/dev/null || _health_exit=$?
+    [[ $_vf_wait -eq 0 ]] || nftban_progress_end
     if [[ $_health_exit -eq 0 ]]; then
         _vf_check "nftban health check: exit 0 (protected, idle or converging)" "PASS"
     elif [[ $_health_exit -eq 1 ]]; then
@@ -3199,7 +3202,7 @@ _update_notify_email() {
     [[ -z "$recipient" ]] && return 0
 
     local hostname_val
-    hostname_val=$(hostname -f 2>/dev/null || hostname)
+    hostname_val=$(timeout 2 hostname -f 2>/dev/null || hostname)
 
     local subject body
 
@@ -3356,7 +3359,7 @@ nftban_cmd_update() {
     # trailing `nftban update auto --dry-run` lands in "$@") and emit the
     # canonical 3-line ERROR/Hint/Run via _v144_error_with_hint instead of
     # routing it to the generic "Unknown command" path. rc=1.
-    if [[ "$cmd" == "--dry-run" ]] || printf '%s\n' "$@" | grep -qx -- '--dry-run'; then
+    if [[ "$cmd" == "--dry-run" ]] || printf '%s\n' "$@" | grep -x >/dev/null -- '--dry-run'; then
         _v144_error_with_hint \
             "--dry-run is not supported for 'nftban update'" \
             "package transactions cannot be safely simulated" \

@@ -25,12 +25,12 @@ PASS=0; FAIL=0
 ok(){ echo "[PASS] $1"; PASS=$((PASS+1)); }
 bad(){ echo "[FAIL] $1"; FAIL=$((FAIL+1)); }
 
-# Build a well-formed base assembly (12 touched files) in a fresh dir.
+# Build a well-formed base assembly (13 touched files) in a fresh dir.
 mkfixture() {
     local d; d="$(mktemp -d)"
     ( cd "$d" || exit 1
       for i in ubuntu22.04 ubuntu24.04 ubuntu26.04 debian12 debian13; do : > "nftban-${i}-amd64.deb"; done
-      for i in el9 el10; do : > "nftban-${i}-x86_64.rpm"; done
+      for i in el9 el10 suse16; do : > "nftban-${i}-x86_64.rpm"; done
       : > nftband-linux-amd64
       # v1.240: the SBOM must record the source commit (verify_sbom_source).
       printf '{"spdxVersion":"SPDX-2.3","packages":[{"name":"x"}],"annotations":[{"annotationType":"OTHER","annotator":"Tool: nftban-release-workflow","annotationDate":"2026-12-06T00:00:00Z","comment":"source_commit=%s source_ref=refs/tags/v1.240.0"}]}\n' \
@@ -85,17 +85,17 @@ run_case_raw() {
 # --- Positive: push mode exits 0 (THE v1.221.1 regression) ---
 d="$(mkfixture)"
 run_case push "$d" 0
-{ [ "$RC" = 0 ] && grep -q 'EVIDENCE_ASSEMBLY_ASSET_COUNT=12' <<<"$LAST_OUT" && grep -q 'PASS (mode=push)' <<<"$LAST_OUT"; } \
-  && ok "push mode: exit 0 (regression), assembly count 12" || bad "push mode positive (RC=$RC)"
+{ [ "$RC" = 0 ] && grep -q 'EVIDENCE_ASSEMBLY_ASSET_COUNT=13' <<<"$LAST_OUT" && grep -q 'PASS (mode=push)' <<<"$LAST_OUT"; } \
+  && ok "push mode: exit 0 (regression), assembly count 13" || bad "push mode positive (RC=$RC)"
 grep -q 'EVIDENCE_SHA256SUMS_DEFERRED_TO_VERIFY_RELEASE=YES' <<<"$LAST_OUT" \
   && ok "push mode: SHA256SUMS deferred to verify-release" || bad "push mode SHA256SUMS deferral"
 rm -rf "$d"
 
-# --- Positive: dry-run mode exits 0, count 13, generates SHA256SUMS ---
+# --- Positive: dry-run mode exits 0, count 14, generates SHA256SUMS ---
 d="$(mkfixture)"
 run_case dry-run "$d" 0
-{ [ "$RC" = 0 ] && grep -q 'EVIDENCE_ASSEMBLY_ASSET_COUNT=13' <<<"$LAST_OUT" && grep -q 'EVIDENCE_SHA256SUMS_GENERATED=YES' <<<"$LAST_OUT"; } \
-  && ok "dry-run mode: exit 0, assembly count 13, SHA256SUMS generated" || bad "dry-run mode positive (RC=$RC)"
+{ [ "$RC" = 0 ] && grep -q 'EVIDENCE_ASSEMBLY_ASSET_COUNT=14' <<<"$LAST_OUT" && grep -q 'EVIDENCE_SHA256SUMS_GENERATED=YES' <<<"$LAST_OUT"; } \
+  && ok "dry-run mode: exit 0, assembly count 14, SHA256SUMS generated" || bad "dry-run mode positive (RC=$RC)"
 [ -f "$d/SHA256SUMS" ] && ok "dry-run mode: SHA256SUMS actually written" || bad "dry-run SHA256SUMS not written"
 rm -rf "$d"
 
@@ -126,7 +126,7 @@ rm -rf "$d"
 # --- Negative: wrong count (extra RPM) ---
 d="$(mkfixture)"; : > "$d/nftban-el11-x86_64.rpm"
 run_case push "$d" 0
-{ [ "$RC" != 0 ] && grep -q 'expected RPM_COUNT=2' <<<"$LAST_OUT"; } \
+{ [ "$RC" != 0 ] && grep -q 'expected RPM_COUNT=3' <<<"$LAST_OUT"; } \
   && ok "negative: extra RPM fails closed" || bad "negative extra RPM (RC=$RC)"
 rm -rf "$d"
 
