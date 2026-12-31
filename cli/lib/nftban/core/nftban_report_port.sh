@@ -78,12 +78,6 @@ declare -g NFTBAN_PORT_DNAT_STATE="unread"      # read | unreadable (JSON rulese
 declare -g NFTBAN_PORT_LISTEN_STATE="unread"    # read | unreadable (ss / netstat / lsof)
 declare -g -A NFTBAN_PORT_SEEN=()          # key: port_proto -> 1
 declare -g -A NFTBAN_PORT_SERVICE_NAME=()  # key: port_proto -> service name
-# v1.229.15: this array had eight writes and zero reads. Its only reader sat inside
-# the HTML generator's table loop, which never ran because that loop iterated an
-# array that was never declared -- a dead loop concealing a dead array. The HTML
-# generator now populates and reads it, which is what "populated in caller" always
-# intended: the state survives the call so a caller can inspect it.
-declare -g -A NFTBAN_PORT_STATUS=()        # key: port/proto/family/direction -> status (populated in caller, not subshell)
 
 # shellcheck disable=SC2034  # Reserved for report headers
 NFTBAN_PORT_TIMESTAMP="$(date --iso-8601=seconds)"
@@ -1019,10 +1013,6 @@ nftban_port_render_json() {
         _nftban_port_json_action "$port" "$proto" output ipv4; v4out="$_PJ"
         _nftban_port_json_action "$port" "$proto" input ipv6;  v6in="$_PJ"
         _nftban_port_json_action "$port" "$proto" output ipv6; v6out="$_PJ"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$v4in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$v4out"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$v6in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$v6out"
 
         direction=IN
         if [[ "$v4out" == Allowed || "$v6out" == Allowed ]]; then
@@ -1095,13 +1085,13 @@ nftban_port_render_json() {
         done < "$per_ip_config"
     fi
 
-    local ov="" rg="" a c n li pur fw
+    local ov="" ranges_json="" a c n li pur fw
     for k in service published filtered local range idle closed unknown total; do ov+="${ov:+,}\"$k\":${_PV_CNT[$k]}"; done
     ov+=",\"outbound_only\":$outonly"   # total + outbound_only = the entries of "ports"
     for x in "${_PV_RANGES[@]}"; do
         IFS=' ' read -r a c b n li pur <<<"${x%%|*}"; fw="${x#*|}"; o="${fw#*|}"; fw="${fw%%|*}"
         _nftban_port_json_text "$pur"
-        rg+="${rg:+,}{\"from\":$a,\"to\":$c,\"protocol\":\"${b^^}\",\"ports\":$n,\"listening\":$li,\"purpose\":\"$_PJ\",\"firewall\":\"$fw\",\"origin\":\"$o\"}"
+        ranges_json+="${ranges_json:+,}{\"from\":$a,\"to\":$c,\"protocol\":\"${b^^}\",\"ports\":$n,\"listening\":$li,\"purpose\":\"$_PJ\",\"firewall\":\"$fw\",\"origin\":\"$o\"}"
     done
 
     echo "{"
@@ -1110,7 +1100,7 @@ nftban_port_render_json() {
     (IFS=','; printf '  "ports":[%s],\n' "${items[*]}")
     echo "  \"per_ip_access\":[$per_ip_json],"
     echo "  \"overview\":{$ov},"
-    echo "  \"ranges\":[$rg],"
+    echo "  \"ranges\":[$ranges_json],"
     echo "  \"external_check\":\"NOT_VERIFIED\""
     echo "}"
 
@@ -1556,12 +1546,6 @@ nftban_port_render_table() {
         IFS='|' read -r _exp_label _ _ _ <<< "$exp_result_legacy"
         [[ -n "$_exp_label" ]] && notes="$(nftban_port_trim "$notes $_exp_label")"
 
-        # Populate array in caller scope
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$v4in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$v4out"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$v6in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$v6out"
-
         # Add note if port is open but not listening
         if [[ "$running" != "yes" ]] && [[ "$in_firewall" == "true" ]]; then
             notes="$(nftban_port_trim "$notes OPEN-NO-LISTENER")"
@@ -1782,10 +1766,6 @@ nftban_port_generate_html_report() {
         _nftban_port_json_action "$port" "$proto" output ipv4; ipv4_out="$_PJ"
         _nftban_port_json_action "$port" "$proto" input ipv6;  ipv6_in="$_PJ"
         _nftban_port_json_action "$port" "$proto" output ipv6; ipv6_out="$_PJ"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/in"]="$ipv4_in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv4/out"]="$ipv4_out"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/in"]="$ipv6_in"
-        NFTBAN_PORT_STATUS["${port}/${proto}/ipv6/out"]="$ipv6_out"
 
         local status_badge="<span class=\"badge badge-stopped\">Stopped</span>"
         [[ "$running" == "yes" ]] && status_badge="<span class=\"badge badge-running\">Running</span>"

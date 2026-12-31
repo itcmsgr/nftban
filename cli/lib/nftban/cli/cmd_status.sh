@@ -2638,7 +2638,7 @@ _status_section_health() {
 
     # Check binary integrity (show warning if corrupted)
     local binary_warning
-    binary_warning=$(_status_check_binaries 2>&1)
+    binary_warning=$(_status_check_binaries 2>&1) || true   # 1 = a damaged program: named below
     if [[ -n "$binary_warning" ]]; then
         # Display each warning line
         while IFS= read -r warning_line; do
@@ -3063,16 +3063,16 @@ _status_auto_reports_state() {
     local cron_file="${NFTBAN_CRON_FILE:-/etc/cron.d/nftban-stats}"
     local dir="${NFTBAN_REPORTS_DIR:-${STATS_REPORTS_DIR:-${NFTBAN_LOG_DIR:-/var/log/nftban}/reports}}"
     local t_active="" t_enabled="" line freq
-    local -a src=() unknown=() off=()
+    local -a src_rows=() unknown=() off_rows=()
 
     if command -v systemctl >/dev/null 2>&1; then
         t_active=$(systemctl is-active "$timer" 2>/dev/null) || true
         t_enabled=$(systemctl is-enabled "$timer" 2>/dev/null) || true
     fi
     case "$t_active" in
-        active) src+=("daily timer") ;;
+        active) src_rows+=("daily timer") ;;
         inactive|failed|activating|deactivating)
-            [[ "$t_enabled" == "enabled" ]] && off+=("daily timer enabled but ${t_active}") ;;
+            [[ "$t_enabled" == "enabled" ]] && off_rows+=("daily timer enabled but ${t_active}") ;;
         *) unknown+=("timer state unreadable") ;;
     esac
 
@@ -3082,7 +3082,7 @@ _status_auto_reports_state() {
                 while IFS= read -r line; do
                     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
                     if [[ "$line" =~ nftban.*report.*run.*${freq} ]]; then
-                        src+=("cron ${freq}"); break
+                        src_rows+=("cron ${freq}"); break
                     fi
                 done < "$cron_file"
             done
@@ -3101,12 +3101,12 @@ _status_auto_reports_state() {
     [[ "$count" == "0" ]] && cnt_txt="no reports yet"
 
     local IFS=','
-    if (( ${#src[@]} > 0 )); then
-        printf 'ENABLED|%s; %s|%s\n' "${src[*]}" "$cnt_txt" "$dir"
+    if (( ${#src_rows[@]} > 0 )); then
+        printf 'ENABLED|%s; %s|%s\n' "${src_rows[*]}" "$cnt_txt" "$dir"
     elif (( ${#unknown[@]} > 0 )); then
         printf 'UNKNOWN|%s|%s\n' "${unknown[*]}" "$dir"
     else
-        printf 'DISABLED|%s|%s\n' "${off[*]:-no report timer or schedule}" "$dir"
+        printf 'DISABLED|%s|%s\n' "${off_rows[*]:-no report timer or schedule}" "$dir"
     fi
 }
 

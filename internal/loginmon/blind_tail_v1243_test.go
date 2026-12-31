@@ -33,25 +33,25 @@ import (
 
 func TestFileWatcher_TailThatCannotWatchIsDown(t *testing.T) {
 	const log = "/var/log/plesk-roundcube/errors"
-	run := func(message string, wait time.Duration) (error, *Module) {
+	run := func(message string, wait time.Duration) error {
 		m, ctx := scanModule(t)
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		m.newWatcherCmd = func(ctx context.Context, _ string) *exec.Cmd {
 			return exec.CommandContext(ctx, "sh", "-c", "echo \"$0\" >&2; exec sleep 30", message)
 		}
-		return m.runFileWatcherOnce(ctx, "roundcube", detector.SourceRoundcubeErrors, log, 0), m
+		return m.runFileWatcherOnce(ctx, "roundcube", detector.SourceRoundcubeErrors, log, 0)
 	}
 	start := time.Now()
-	err, _ := run("tail: cannot watch '"+log+"': Permission denied", 10*time.Second)
+	err := run("tail: cannot watch '"+log+"': Permission denied", 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "Permission denied") || time.Since(start) > 5*time.Second {
 		t.Errorf("a blind tail: err=%v after %s", err, time.Since(start))
 	}
 	// It polls: only the end of the context ends it.
-	if err, _ := run("tail: inotify resources exhausted\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
+	if err := run("tail: inotify resources exhausted\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
 		t.Errorf("a polling tail was ended: %v", err)
 	}
-	if err, _ := run("tail: cannot watch parent directory of '"+log+"': Permission denied\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
+	if err := run("tail: cannot watch parent directory of '"+log+"': Permission denied\ntail: inotify cannot be used, reverting to polling", 500*time.Millisecond); err != nil {
 		t.Errorf("a tail that polls because of the directory was ended: %v", err)
 	}
 }

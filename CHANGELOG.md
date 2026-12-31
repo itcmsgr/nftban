@@ -75,6 +75,7 @@ Commands and services
 - `nftban config doctor` no longer calls GeoBan missing and LoginMon orphaned when both are right.
 - `nftban system status` no longer shows login monitoring as inactive while it is switched on.
 - Commands that ask for the full host name wait at most 2 seconds when DNS does not answer. Before, `nftban zabbix status`, mail and reports could wait 15 seconds.
+- `nftban status` stopped in the middle when a program of NFTBan was damaged. Now it names the program and goes on.
 - The health check of the CLI error log took 21 seconds with a log of 23 MB. Now it reads the log in one pass.
 - `nftban-update-check.service` can write to `/var/log/nftban/update.log`. Before, each run left a warning in the journal.
 - HestiaCP is found in its own folder, and `nftban enable` gets its panel port.
