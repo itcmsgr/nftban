@@ -889,10 +889,8 @@ nftban_health_cmd_truth() {
     # Render each standard module
     for mod in botguard ddos portscan loginmon; do
         local config structural runtime effective
-        config=$(echo "$output" | jq -r ".modules.${mod}.config // \"-\"" 2>/dev/null)
-        structural=$(echo "$output" | jq -r ".modules.${mod}.structural // \"-\"" 2>/dev/null)
-        runtime=$(echo "$output" | jq -r ".modules.${mod}.runtime // \"-\"" 2>/dev/null)
-        effective=$(echo "$output" | jq -r ".modules.${mod}.effective // \"-\"" 2>/dev/null)
+        { IFS= read -r config; IFS= read -r structural; IFS= read -r runtime; IFS= read -r effective; } \
+            < <(jq -r --arg m "$mod" '.modules[$m] | .config // "-", .structural // "-", .runtime // "-", .effective // "-"' <<<"$output" 2>/dev/null) || true
 
         # Fix null rendering
         [[ "$config" == "null" ]] && config="-"
@@ -916,14 +914,14 @@ nftban_health_cmd_truth() {
     echo "  ───────────  ─────────  ───────"
     for sub in manual feeds geoban; do
         local state entries
-        state=$(echo "$output" | jq -r ".modules.blacklist.${sub}.state // \"-\"" 2>/dev/null)
         # v1.235 (BUG-STATS-COUNTERS-MIXED-BASES): an ABSENT entries field is NOT
         # zero. The validator never counts feeds/geoban per source — both load into
         # the shared blacklist_ipv4/_ipv6 interval set (internal/validator/
         # module_health.go, "Feeds share blacklist_ipv4 with geoban") — and the
         # field is `omitempty`, so `// 0` rendered "feeds loaded 0" next to a
         # stats page reporting 1,396 feed entries. Only manual idle is a true 0.
-        entries=$(echo "$output" | jq -r ".modules.blacklist.${sub}.entries // \"\"" 2>/dev/null) || entries=""
+        { IFS= read -r state; IFS= read -r entries; } \
+            < <(jq -r --arg s "$sub" '.modules.blacklist[$s] | .state // "-", .entries // ""' <<<"$output" 2>/dev/null) || true
         [[ "$state" == "null" ]] && state="-"
         [[ "$entries" == "null" ]] && entries=""
         if [[ -z "$entries" ]]; then

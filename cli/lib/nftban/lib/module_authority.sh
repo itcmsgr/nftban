@@ -126,7 +126,12 @@ _nftban_module_enable_var() {
 _nftban_module_read_key() {
     local file="$1" key="$2"
     [[ -f "$file" ]] || return 0
-    grep -oP "^[[:space:]]*${key}=\"?\K[^\"]+" "$file" 2>/dev/null | tail -1
+    local out rc=0
+    out=$(grep -oP "^[[:space:]]*${key}=\"?\K[^\"]+" "$file" 2>/dev/null) || rc=$?
+    [[ -z "$out" ]] || printf '%s\n' "${out##*$'\n'}"
+    # The exit code of `grep | tail -1`, which this was: grep's own only with pipefail.
+    [[ -o pipefail ]] || rc=0
+    return "$rc"
 }
 
 # nftban_module_effective_enabled <module> [KEY]

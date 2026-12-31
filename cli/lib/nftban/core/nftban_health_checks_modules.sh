@@ -1028,7 +1028,11 @@ _nftban_health_botscan_facts() {
     conf="$cfgdir/conf.d/botscan/main.conf"
     local enabled="false" mode="both"
     if [[ -f "$conf" ]]; then
-        enabled=$(grep -m1 '^BOTSCAN_ENABLED=' "$conf" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo false)
+        if enabled=$(grep -m1 '^BOTSCAN_ENABLED=' "$conf" 2>/dev/null); then
+            enabled="${enabled#*=}"; enabled="${enabled//\"/}"
+        else
+            enabled=false
+        fi
         local lconf="$conf.local" le
         if [[ -f "$lconf" ]]; then
             # v1.235 H1 — a .local that does not set the key is the normal case (our own
@@ -1036,7 +1040,8 @@ _nftban_health_botscan_facts() {
             # no-match exit 1 under pipefail failed the assignment, errexit killed the
             # process substitution the callers read from, and BotScan rendered DISABLED
             # with empty fields. No match = keep the main.conf value, as above.
-            le=$(grep -m1 '^BOTSCAN_ENABLED=' "$lconf" 2>/dev/null | cut -d= -f2- | tr -d '"' || true); [[ -n "$le" ]] && enabled="$le"
+            le=$(grep -m1 '^BOTSCAN_ENABLED=' "$lconf" 2>/dev/null) || true
+            le="${le#*=}"; le="${le//\"/}"; [[ -n "$le" ]] && enabled="$le"
         fi
     fi
     # v1.239 (BUG-BOTSCAN-CENTRAL-ACTION-MODE-NOT-READ-BY-SCANNER): the action mode from THE
@@ -1055,10 +1060,12 @@ _nftban_health_botscan_facts() {
     if [[ -r "$rs" ]] && command -v jq &>/dev/null; then
         # v1.235 H1 — same failure class: jq exits non-zero on a truncated or
         # malformed file, which must not abort the facts line either.
-        hs=$(jq -r '.health_state//"UNKNOWN"' "$rs" 2>/dev/null) || hs="UNKNOWN"
-        local lt; lt=$(jq -r '.last_run_ts//0' "$rs" 2>/dev/null) || lt=0
-        [[ "$lt" =~ ^[0-9]+$ && "$lt" -gt 0 ]] && last="$(( $(date +%s) - lt ))s"
-        bans=$(jq -r '.bans_emitted_total//0' "$rs" 2>/dev/null) || bans="-"
+        local lt=0 _now _rs
+        if _rs=$(jq -r '.health_state//"UNKNOWN", .last_run_ts//0, .bans_emitted_total//0' "$rs" 2>/dev/null); then
+            { IFS= read -r hs; IFS= read -r lt; IFS= read -r bans; } <<<"$_rs" || true
+        fi
+        printf -v _now '%(%s)T' -1
+        [[ "$lt" =~ ^[0-9]+$ && "$lt" -gt 0 ]] && last="$(( _now - lt ))s"
     fi
     local spool="${BOTSCAN_SPOOL_DIR:-${NFTBAN_DATA_DIR:-/var/lib/nftban}/botscan/spool}" spool_state="absent"
     [[ -d "$spool" ]] && { spool_state="present"; [[ -r "$spool" ]] || spool_state="present/UNREADABLE"; }
@@ -1083,8 +1090,10 @@ _nftban_health_botscan_facts() {
     local cs="${NFTBAN_DATA_DIR:-/var/lib/nftban}/state/botscan_consumer_status.json"
     local handoff="UNKNOWN" stale="UNKNOWN"
     if [[ -r "$cs" ]] && command -v jq &>/dev/null; then
-        handoff=$(jq -r '.batch_handoff_errors//0' "$cs" 2>/dev/null) || handoff="UNKNOWN"
-        stale=$(jq -r '.batch_consumer_stale_backlog//false' "$cs" 2>/dev/null) || stale="UNKNOWN"
+        local _cs
+        if _cs=$(jq -r '.batch_handoff_errors//0, .batch_consumer_stale_backlog//false' "$cs" 2>/dev/null); then
+            { IFS= read -r handoff; IFS= read -r stale; } <<<"$_cs" || true
+        fi
     fi
     printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$enabled" "$mode" "$timer" "$hs" "$last" "$bans" "$spool_state" "$handoff" "$stale"
 }
@@ -1121,7 +1130,8 @@ _nftban_health_botscan_stale_threshold() {
     local cfgdir="${NFTBAN_CONFIG_DIR:-/etc/nftban}" v="" f
     for f in "$cfgdir/conf.d/botguard/main.conf.local" "$cfgdir/conf.d/botguard/main.conf"; do
         [[ -n "$v" || ! -r "$f" ]] && continue
-        v=$(grep -m1 '^HTTP_BOT_BOTSCAN_INTERVAL=' "$f" 2>/dev/null | cut -d= -f2- | tr -d '"') || v=""
+        v=$(grep -m1 '^HTTP_BOT_BOTSCAN_INTERVAL=' "$f" 2>/dev/null) || v=""
+        v="${v#*=}"; v="${v//\"/}"
     done
     [[ "$v" =~ ^[0-9]+$ && "$v" -gt 0 ]] || v="$_NFTBAN_BOTSCAN_CADENCE_FALLBACK_SEC"
     printf '%s' "$(( v * _NFTBAN_BOTSCAN_STALE_CYCLES ))"
