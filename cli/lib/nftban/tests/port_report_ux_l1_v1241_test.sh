@@ -130,7 +130,7 @@ IFS=' ' read -r -a f <<<"$row" || true
 
 echo "[U5] sections in order; entries, not rules"
 t="$(table "$RS" ":")"
-s="$(grep -B1 -E '^─+$' <<<"$t" | grep -E '^[A-Z]' | tr '\n' ';' || true)"
+s="$(grep -B1 -E '^(─)+$' <<<"$t" | grep -E '^[A-Z]' | tr '\n' ';' || true)"
 [[ "$s" == "PORT OVERVIEW;INBOUND SERVICES;CONFIGURED PORT RANGES;ALLOWED, NO LISTENER NOW;OUTBOUND POLICY;PER-IP ACCESS RULES;EXPORTS;NOTES;" ]] \
     && ok "U5a default view: every section, once, in order" || no "U5a numbering" "$s"
 [[ "$(grep -E '^  (allowed, no listener|total) ' <<<"$t" | tr -s ' ' | tr '\n' ';')" == " allowed, no listener 1; total 1;" ]] \
