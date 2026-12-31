@@ -124,7 +124,7 @@ verify_inventory() {
       echo "EVIDENCE_RPM_COUNT=$rpm_count"
       echo "EVIDENCE_PACKAGE_COUNT=$((deb_count + rpm_count))"
       if [ "$deb_count" != 5 ]; then echo "::error::expected DEB_COUNT=5, got $deb_count"; exit 1; fi
-      if [ "$rpm_count" != 2 ]; then echo "::error::expected RPM_COUNT=2, got $rpm_count"; exit 1; fi
+      if [ "$rpm_count" != 3 ]; then echo "::error::expected RPM_COUNT=3, got $rpm_count"; exit 1; fi
 
       # Standalone binary: create-release owns ONLY nftband; nftban-core is a
       # downstream SLSA asset, NOT produced here by design.
@@ -145,18 +145,18 @@ verify_inventory() {
           # verify-release publishes. This local SHA256SUMS is dry-run evidence only.
           sha256sum ./*.rpm ./*.deb nftband-linux-amd64 > SHA256SUMS
           echo "EVIDENCE_SHA256SUMS_GENERATED=YES (covers $(wc -l < SHA256SUMS | tr -d ' ') release assets: packages + nftband)"
-          echo "EVIDENCE_ASSEMBLY_ASSET_COUNT=$((base_count + 1))"    # 13
-          echo "EVIDENCE_EXPECTED_ASSEMBLY_COUNT=13"
+          echo "EVIDENCE_ASSEMBLY_ASSET_COUNT=$((base_count + 1))"    # 14
+          echo "EVIDENCE_EXPECTED_ASSEMBLY_COUNT=14"
       else
           # push: SHA256SUMS is produced downstream by verify-release (Gate 3),
           # so it is NOT expected in the assembled dir at this stage.
           if [ -f SHA256SUMS ]; then echo "::error::SHA256SUMS must NOT be pre-present on the push path (verify-release generates it)"; exit 1; fi
           echo "EVIDENCE_SHA256SUMS_DEFERRED_TO_VERIFY_RELEASE=YES"
-          echo "EVIDENCE_ASSEMBLY_ASSET_COUNT=$base_count"           # 12
-          echo "EVIDENCE_EXPECTED_ASSEMBLY_COUNT=12"
+          echo "EVIDENCE_ASSEMBLY_ASSET_COUNT=$base_count"           # 13
+          echo "EVIDENCE_EXPECTED_ASSEMBLY_COUNT=13"
       fi
-      echo "EVIDENCE_PUBLISHED_PRE_SLSA_ASSET_COUNT=13"
-      echo "EVIDENCE_FINAL_POST_SLSA_ASSET_COUNT=15"
+      echo "EVIDENCE_PUBLISHED_PRE_SLSA_ASSET_COUNT=14"
+      echo "EVIDENCE_FINAL_POST_SLSA_ASSET_COUNT=16"
     )
 }
 

@@ -1245,7 +1245,7 @@ jobs:
           cat dist/packages/RELEASE_NOTES.md
 
       # v1.221.1: assert the assembled release directory (runs on every path; the
-      # authoritative dry-run evidence). Proves 7 packages + binary + supply-chain
+      # authoritative dry-run evidence). Proves 8 packages + binary + supply-chain
       # files exist and that the DEB and RPM package byte-identical daemons.
       - name: Verify assembled release directory
         # Verifies the PRE-SLSA asset set that this workflow (Release Packages) owns.
@@ -1626,7 +1626,7 @@ jobs:
           fi
 
           echo ""
-          echo "GATE 2 PASSED: All 6 packages contain identical nftband binary"
+          echo "GATE 2 PASSED: All packages contain identical nftband binary"
           echo "Reference hash: $REFERENCE_HASH"
 
       # =====================================================================
