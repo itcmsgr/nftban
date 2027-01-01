@@ -1,5 +1,5 @@
 {
-  "snapshot_at": "2026-12-31T10:45:08Z",
+  "snapshot_at": "2027-01-01T10:57:53Z",
   "platforms": [
     "Ubuntu 22.04",
     "Ubuntu 24.04",
@@ -12,6 +12,11 @@
     "Fedora 43"
   ],
   "unclassified_legacy": [
+    {
+      "name": "nftban-suse16-x86_64.rpm",
+      "downloads": 5,
+      "tag": "v1.243.0"
+    },
     {
       "name": "nftban-core_1.0.0_amd64.deb",
       "downloads": 5,
