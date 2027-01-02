@@ -1,6 +1,6 @@
 {
-  "snapshot_at": "2027-01-01T10:57:53Z",
-  "snapshot_date": "2027-01-01",
+  "snapshot_at": "2027-01-02T10:15:23Z",
+  "snapshot_date": "2027-01-02",
   "disclosure": "GitHub Release asset download requests and repository traffic counters. These INCLUDE NFTBan-operated infrastructure: an ~11-host fleet (dns1-4, srv1-4, monitor, lab2, lab4) self-updates by downloading DEB/RPM assets from GitHub Releases, and package-native validation downloads official assets too. GitHub exposes aggregate counts only, with no downloader identity or IP, so NFTBan-owned traffic cannot be identified or removed and historical counts are NOT retroactively adjusted. Do not read raw package downloads or clones as purely external adoption, or as unique users, installations, active systems, mirrors, CI jobs, or fleet size. Unique visitors are substantially less fleet-contaminated (automated hosts do not browse the repository web UI); non-release-day package-download deltas are the cleanest external-interest signal. A typical release-day internal baseline is approximately 11 fleet hosts plus validation downloads -- this is an ESTIMATE and is never subtracted from the reported counts. Future mirror routing of fleet updates can reduce this contamination prospectively (see OPEN_FLEET_UPDATE_MIRROR_SOURCE_SCOPE).",
   "fleet_contamination": {
     "raw_counts_include_nftban_infrastructure": true,
@@ -29,7 +29,7 @@
     "fabricated_fleet_excluded_metric": false
   },
   "package_downloads": 13087,
-  "package_delta": 60,
+  "package_delta": 0,
   "deb_downloads": 9083,
   "rpm_downloads": 4004,
   "standalone_binary_downloads": 2137,
@@ -52,44 +52,44 @@
   "forks": 2,
   "open_issues": 11,
   "rolling_14d": {
-    "clones": 13605,
-    "unique_cloners": 426,
-    "views": 343,
-    "unique_visitors": 146
+    "clones": 13642,
+    "unique_cloners": 436,
+    "views": 366,
+    "unique_visitors": 154
   },
   "traffic_auth": "PASS",
   "reconciles": true,
   "rolling_derived": {
-    "rolling_7d_views": 210,
-    "rolling_7d_visitor_days": 80,
-    "rolling_7d_clones": 2712,
-    "rolling_7d_cloner_days": 188,
-    "rolling_7d_views_per_visitor_day": 2.62,
+    "rolling_7d_views": 230,
+    "rolling_7d_visitor_days": 89,
+    "rolling_7d_clones": 2700,
+    "rolling_7d_cloner_days": 190,
+    "rolling_7d_views_per_visitor_day": 2.58,
     "rolling_7d_days_observed": 7,
     "rolling_7d_population_state": "KNOWN",
     "rolling_7d_population_observed": 7,
     "rolling_7d_population_expected": 7,
-    "rolling_14d_views": 343,
-    "rolling_14d_visitor_days": 167,
-    "rolling_14d_clones": 13605,
-    "rolling_14d_cloner_days": 530,
-    "rolling_14d_views_per_visitor_day": 2.05,
+    "rolling_14d_views": 366,
+    "rolling_14d_visitor_days": 177,
+    "rolling_14d_clones": 13642,
+    "rolling_14d_cloner_days": 543,
+    "rolling_14d_views_per_visitor_day": 2.07,
     "rolling_14d_days_observed": 14,
     "rolling_14d_population_state": "KNOWN",
     "rolling_14d_population_observed": 14,
     "rolling_14d_population_expected": 14,
-    "rolling_45d_views": 580,
-    "rolling_45d_visitor_days": 312,
-    "rolling_45d_clones": 65735,
-    "rolling_45d_cloner_days": 2546,
-    "rolling_45d_views_per_visitor_day": 1.86,
+    "rolling_45d_views": 605,
+    "rolling_45d_visitor_days": 327,
+    "rolling_45d_clones": 65317,
+    "rolling_45d_cloner_days": 2524,
+    "rolling_45d_views_per_visitor_day": 1.85,
     "rolling_45d_days_observed": 45,
     "rolling_45d_population_state": "KNOWN",
     "rolling_45d_population_observed": 45,
     "rolling_45d_population_expected": 45
   },
   "ci_workflow_runs_14d": 2500,
-  "clones_per_workflow_run": 5.44,
+  "clones_per_workflow_run": 5.46,
   "external_referrer_views_14d": 16,
   "referrers_14d": [
     {
@@ -100,7 +100,7 @@
     {
       "referrer": "nftban.com",
       "views": 10,
-      "uniques": 6
+      "uniques": 5
     },
     {
       "referrer": "Bing",
